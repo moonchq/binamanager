@@ -86,6 +86,9 @@ def _is_chat_error(e: TelegramBadRequest) -> bool:
 # --- запасной вариант: Rich HTML -> обычный Telegram HTML ---
 _BUTTON = re.compile(r"<tg-button(?![-\w])([^>]*)>(.*?)</tg-button>", re.S | re.I)
 _ATTR_URL = re.compile(r'\burl="([^"]*)"', re.I)
+_ATTR_STYLE = re.compile(r'\bstyle="([^"]*)"', re.I)
+_EMOJI_ID = re.compile(r'<tg-emoji\s+emoji-id="(\d+)"', re.I)
+_EMOJI_TAG = re.compile(r"<tg-emoji\b[^>]*>.*?</tg-emoji>", re.S | re.I)
 
 _RULES: list[tuple[str, str]] = [
     (r"</?tg-button-row[^>]*>", ""),
@@ -108,27 +111,31 @@ _RULES: list[tuple[str, str]] = [
 def to_legacy(text: str, keyboard=None) -> tuple[str, object]:
     """Rich HTML -> (обычный HTML, клавиатура). Кнопки <tg-button type="url">
     становятся inline-кнопками, а если у сообщения уже есть клавиатура — ссылками."""
-    buttons: list[tuple[str, str]] = []
+    buttons: list[InlineKeyboardButton] = []
 
     def take(m: re.Match) -> str:
         url = _ATTR_URL.search(m.group(1))
-        label = re.sub(r"<[^>]+>", "", m.group(2)).strip()
+        label = re.sub(r"<[^>]+>", "", _EMOJI_TAG.sub("", m.group(2))).strip()
         if not url:
             return ""
         href = _html.unescape(url.group(1))
         if keyboard is None:
-            buttons.append((_html.unescape(label), href))
+            icon = _EMOJI_ID.search(m.group(2))
+            style = _ATTR_STYLE.search(m.group(1))
+            buttons.append(InlineKeyboardButton(
+                text=_html.unescape(label), url=href,
+                icon_custom_emoji_id=icon.group(1) if icon else None,
+                style=style.group(1) if style and style.group(1) != "link" else None,
+            ))
             return ""
-        return f'\n<a href="{esc(href)}">{label}</a>'
+        return f'\n<a href="{esc(href)}">{m.group(2).strip()}</a>'
 
     out = _BUTTON.sub(take, text)
     for pattern, repl in _RULES:
         out = re.sub(pattern, repl, out, flags=re.S | re.I)
     out = re.sub(r"\n{3,}", "\n\n", out).strip()
     if buttons:
-        keyboard = InlineKeyboardMarkup(
-            inline_keyboard=[[InlineKeyboardButton(text=t, url=u)] for t, u in buttons]
-        )
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[[b] for b in buttons])
     return out, keyboard
 
 

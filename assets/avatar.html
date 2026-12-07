@@ -1,47 +1,123 @@
 <!DOCTYPE html>
-<html><head><meta charset="utf-8"><style>
-html,body{margin:0;padding:0;background:#000}
-svg{display:block}
-</style></head><body>
+<html><head><meta charset="utf-8"><style>html,body{margin:0;width:640px;height:640px;background:#07080c;overflow:hidden}</style></head>
+<body>
 <svg width="640" height="640" viewBox="0 0 640 640" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#3B82F6"/>
-      <stop offset="0.55" stop-color="#4F46E5"/>
-      <stop offset="1" stop-color="#7C3AED"/>
-    </linearGradient>
-    <radialGradient id="glow" cx="0.3" cy="0.22" r="0.75">
-      <stop offset="0" stop-color="#ffffff" stop-opacity="0.28"/>
-      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    <!-- фон: обсидиан с мягким прожектором -->
+    <radialGradient id="bg" cx="50%" cy="38%" r="75%">
+      <stop offset="0" stop-color="#1b2033"/>
+      <stop offset="0.45" stop-color="#0e111b"/>
+      <stop offset="1" stop-color="#050609"/>
     </radialGradient>
-    <linearGradient id="shield" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFFFFF"/>
-      <stop offset="1" stop-color="#E6E9FF"/>
+    <radialGradient id="halo" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#7f8cff" stop-opacity="0.32"/>
+      <stop offset="0.55" stop-color="#5a4bd6" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#000" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="top" cx="50%" cy="0%" r="100%">
+      <stop offset="0" stop-color="#ffe7b8" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#ffe7b8" stop-opacity="0"/>
+    </radialGradient>
+    <!-- металлический кант (шампань-золото) -->
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff4dc"/>
+      <stop offset="0.22" stop-color="#d9b77c"/>
+      <stop offset="0.48" stop-color="#8a6a3a"/>
+      <stop offset="0.70" stop-color="#e8cf9c"/>
+      <stop offset="1" stop-color="#6d5229"/>
     </linearGradient>
-    <linearGradient id="mark" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#3B82F6"/>
-      <stop offset="1" stop-color="#7C3AED"/>
+    <linearGradient id="rimInner" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5b4422"/>
+      <stop offset="0.5" stop-color="#f3dfb4"/>
+      <stop offset="1" stop-color="#7a5c2f"/>
     </linearGradient>
-    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
-      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#1E1B4B" flood-opacity="0.45"/>
+
+    <!-- тело щита: тёмное стекло -->
+    <linearGradient id="body" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#2a3150"/>
+      <stop offset="0.5" stop-color="#151a2c"/>
+      <stop offset="1" stop-color="#0a0c15"/>
+    </linearGradient>
+    <radialGradient id="bodyGlow" cx="50%" cy="58%" r="55%">
+      <stop offset="0" stop-color="#6c63ff" stop-opacity="0.45"/>
+      <stop offset="0.6" stop-color="#3b2fa8" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="0.55" stop-color="#ffffff" stop-opacity="0.03"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- галочка: светящийся металл -->
+    <linearGradient id="check" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff8e8"/>
+      <stop offset="0.5" stop-color="#ecd29e"/>
+      <stop offset="1" stop-color="#b98d4c"/>
+    </linearGradient>
+
+    <filter id="softShadow" x="-30%" y="-30%" width="160%" height="170%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="18"/>
+      <feOffset dy="22"/>
+      <feComponentTransfer><feFuncA type="linear" slope="0.75"/></feComponentTransfer>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
     </filter>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="9" result="b"/>
+      <feColorMatrix in="b" type="matrix" values="0 0 0 0 1  0 0 0 0 0.82  0 0 0 0 0.55  0 0 0 0.85 0"/>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="grain" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+      <feComponentTransfer><feFuncA type="linear" slope="0.05"/></feComponentTransfer>
+    </filter>
+
+    <!-- форма щита -->
+    <path id="shield" d="M320 112
+      C 372 146, 428 160, 482 160
+      C 486 300, 452 418, 320 520
+      C 188 418, 154 300, 158 160
+      C 212 160, 268 146, 320 112 Z"/>
+    <clipPath id="shieldClip"><use href="#shield"/></clipPath>
   </defs>
+
   <rect width="640" height="640" fill="url(#bg)"/>
-  <rect width="640" height="640" fill="url(#glow)"/>
-  <!-- тонкие кольца — «периметр защиты» -->
-  <circle cx="320" cy="326" r="236" fill="none" stroke="#fff" stroke-opacity="0.10" stroke-width="3"/>
-  <circle cx="320" cy="326" r="268" fill="none" stroke="#fff" stroke-opacity="0.06" stroke-width="2"/>
-  <!-- щит -->
-  <g filter="url(#shadow)">
-    <path d="M320 128
-             C 372 160, 432 176, 486 178
-             C 490 300, 452 420, 320 500
-             C 188 420, 150 300, 154 178
-             C 208 176, 268 160, 320 128 Z"
-          fill="url(#shield)"/>
+  <circle cx="320" cy="320" r="300" fill="url(#halo)"/>
+  <ellipse cx="320" cy="40" rx="260" ry="170" fill="url(#top)"/>
+  <!-- тонкие орбиты -->
+  <circle cx="320" cy="322" r="252" fill="none" stroke="#d9b77c" stroke-opacity="0.10" stroke-width="1.5"/>
+  <circle cx="320" cy="322" r="282" fill="none" stroke="#8c96ff" stroke-opacity="0.06" stroke-width="1"/>
+
+  <g filter="url(#softShadow)">
+    <!-- кант -->
+    <use href="#shield" fill="url(#rim)"/>
+    <!-- тело, чуть меньше канта -->
+    <g transform="translate(320 316) scale(0.9) translate(-320 -316)">
+      <use href="#shield" fill="url(#rimInner)"/>
+      <g transform="translate(320 316) scale(0.975) translate(-320 -316)">
+        <use href="#shield" fill="url(#body)"/>
+        <g clip-path="url(#shieldClip)">
+          <rect x="140" y="100" width="360" height="440" fill="url(#bodyGlow)"/>
+          <!-- центральная грань -->
+          <path d="M320 100 L320 540 L520 540 L520 100 Z" fill="#000" fill-opacity="0.18"/>
+          <!-- блик -->
+          <path d="M150 100 L500 100 L500 250 C 400 215, 260 230, 150 300 Z" fill="url(#gloss)"/>
+        </g>
+      </g>
+    </g>
   </g>
-  <!-- галочка: подписан — проходишь -->
-  <path d="M248 318 L 300 370 L 398 268" fill="none" stroke="url(#mark)"
-        stroke-width="38" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- галочка -->
+  <g filter="url(#glow)">
+    <path d="M250 318 L302 368 L398 262" fill="none" stroke="url(#check)" stroke-width="34"
+          stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <path d="M250 318 L302 368 L398 262" fill="none" stroke="#fffdf6" stroke-opacity="0.7" stroke-width="7"
+        stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- зерно -->
+  <rect width="640" height="640" filter="url(#grain)"/>
 </svg>
 </body></html>

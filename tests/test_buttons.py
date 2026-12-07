@@ -234,3 +234,58 @@ async def test_stale_button_press_does_not_crash(world, caplog):
     session.make_request = stale
     await feed(_cb(ADMIN, "cap:unknown:0"))  # не должно бросить исключение
     assert "Traceback" not in caplog.text
+
+
+# ---------- премиум-эмодзи ----------
+_PLAIN_EMOJI = __import__("re").compile(r"[☀-➿⬀-⯿\U0001F000-\U0001FAFF]")
+
+
+def _visible_text(html: str) -> str:
+    """Текст без <tg-emoji>…</tg-emoji>: в нём не должно остаться обычных эмодзи."""
+    import re
+
+    return re.sub(r"<tg-emoji\b[^>]*>.*?</tg-emoji>", "", html, flags=re.S)
+
+
+def _all_buttons(session) -> list:
+    out = []
+    for m in session.of(SendMessage) + session.of(SendRichMessage):
+        if m.reply_markup is not None:
+            out += _buttons(m.reply_markup)
+    return out
+
+
+async def test_screens_use_only_premium_emoji(world):
+    session, app, feed, message = world
+    await feed(message(USER, USER, "/start"))
+    await feed(message(USER, USER, f"/start sub_{GROUP}"))
+    await feed(message(USER, USER, kbm.BTN_HELP))
+    await feed(message(ADMIN, ADMIN, kbm.BTN_GROUPS))
+    await feed(message(ADMIN, ADMIN, kbm.BTN_STATUS))
+    for action in ("add", "list", "cth", "mute", "trust", "del"):
+        await feed(_cb(ADMIN, f"pa:{GROUP}:{action}"))
+        await feed(message(ADMIN, ADMIN, kbm.BTN_CANCEL))
+    texts = [m.text for m in session.of(SendMessage)] + [m.rich_message.html for m in session.of(SendRichMessage)]
+    assert any("<tg-emoji" in t for t in texts)
+    for t in texts:
+        assert not _PLAIN_EMOJI.search(_visible_text(t)), t
+    buttons = _all_buttons(session)
+    assert buttons
+    for b in buttons:
+        assert not _PLAIN_EMOJI.search(b.text), b.text
+        if not getattr(b, "callback_data", None) or not b.callback_data.startswith("cap:"):
+            assert b.icon_custom_emoji_id, b.text
+
+
+async def test_old_keyboard_labels_still_work(world):
+    session, app, feed, message = world
+    await feed(message(ADMIN, ADMIN, "⚙️ Мои группы"))
+    assert "<table" in session.of(SendRichMessage)[-1].rich_message.html
+
+
+async def test_rich_fallback_keeps_button_icon(world):
+    session, app, feed, message = world
+    session.reject_rich = True
+    await feed(message(USER, USER, kbm.BTN_HELP))
+    btn = session.of(SendMessage)[-1].reply_markup.inline_keyboard[0][0]
+    assert btn.icon_custom_emoji_id and btn.text == "Добавить в группу"

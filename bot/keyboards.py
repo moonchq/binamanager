@@ -21,17 +21,30 @@ from aiogram.types import ChatAdministratorRights, KeyboardButton, KeyboardButto
 from aiogram.types import InlineKeyboardButton as Btn
 from aiogram.types import InlineKeyboardMarkup, ReplyKeyboardMarkup
 
+from . import emoji as ce
 from .models import Group, Resource
 
 # ---------- подписи кнопок главного меню ----------
-BTN_GROUPS = "⚙️ Мои группы"
-BTN_STATUS = "📊 Статус"
-BTN_CONNECT = "➕ Подключить группу"
-BTN_HELP = "ℹ️ Помощь"
-BTN_CANCEL = "❌ Отмена"
-BTN_PICK_CHANNEL = "📢 Выбрать канал"
-BTN_PICK_GROUP = "👥 Выбрать группу"
-BTN_PICK_USER = "👤 Выбрать пользователя"
+# Иконки — премиум-эмодзи через icon_custom_emoji_id, в тексте кнопки эмодзи нет.
+BTN_GROUPS = "Мои группы"
+BTN_STATUS = "Статус"
+BTN_CONNECT = "Подключить группу"
+BTN_HELP = "Помощь"
+BTN_CANCEL = "Отмена"
+BTN_PICK_CHANNEL = "Выбрать канал"
+BTN_PICK_GROUP = "Выбрать группу"
+BTN_PICK_USER = "Выбрать пользователя"
+
+# Подписи прошлых версий: у пользователей может остаться старая клавиатура.
+_LEGACY = {
+    "⚙️ Мои группы": BTN_GROUPS, "📊 Статус": BTN_STATUS, "➕ Подключить группу": BTN_CONNECT,
+    "ℹ️ Помощь": BTN_HELP, "❌ Отмена": BTN_CANCEL,
+}
+
+
+def menu_text(label: str):
+    """Фильтр текста кнопки reply-клавиатуры (новая и старая подпись)."""
+    return lambda text: isinstance(text, str) and _LEGACY.get(text, text) == label
 
 # request_id для request_chat / request_users
 REQ_CONNECT_GROUP = 1
@@ -59,6 +72,14 @@ GROUP_RIGHTS = _rights(can_delete_messages=True, can_restrict_members=True, can_
 RESOURCE_RIGHTS = _rights(can_invite_users=True)
 
 
+def _key(text: str, icon: ce.Emoji, **kw) -> KeyboardButton:
+    return KeyboardButton(text=text, icon_custom_emoji_id=icon.id, **kw)
+
+
+def _btn(text: str, icon: ce.Emoji | None = None, **kw) -> Btn:
+    return Btn(text=text, icon_custom_emoji_id=icon.id if icon else None, **kw)
+
+
 def _reply(rows: list[list[KeyboardButton]], placeholder: str) -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
         keyboard=rows, resize_keyboard=True, is_persistent=True, input_field_placeholder=placeholder
@@ -68,16 +89,16 @@ def _reply(rows: list[list[KeyboardButton]], placeholder: str) -> ReplyKeyboardM
 def main_menu() -> ReplyKeyboardMarkup:
     return _reply(
         [
-            [KeyboardButton(text=BTN_GROUPS), KeyboardButton(text=BTN_STATUS)],
-            [KeyboardButton(
-                text=BTN_CONNECT,
+            [_key(BTN_GROUPS, ce.GEAR), _key(BTN_STATUS, ce.GAUGE)],
+            [_key(
+                BTN_CONNECT, ce.PLUS,
                 request_chat=KeyboardButtonRequestChat(
                     request_id=REQ_CONNECT_GROUP, chat_is_channel=False,
                     user_administrator_rights=GROUP_RIGHTS, bot_administrator_rights=GROUP_RIGHTS,
                     request_title=True,
                 ),
             )],
-            [KeyboardButton(text=BTN_HELP)],
+            [_key(BTN_HELP, ce.INFO)],
         ],
         "Выберите действие",
     )
@@ -87,16 +108,16 @@ def pick_resource() -> ReplyKeyboardMarkup:
     return _reply(
         [
             [
-                KeyboardButton(
-                    text=BTN_PICK_CHANNEL,
+                _key(
+                    BTN_PICK_CHANNEL, ce.MEGAPHONE,
                     request_chat=KeyboardButtonRequestChat(
                         request_id=REQ_RES_CHANNEL, chat_is_channel=True,
                         user_administrator_rights=RESOURCE_RIGHTS, bot_administrator_rights=RESOURCE_RIGHTS,
                         request_title=True, request_username=True,
                     ),
                 ),
-                KeyboardButton(
-                    text=BTN_PICK_GROUP,
+                _key(
+                    BTN_PICK_GROUP, ce.PEOPLE,
                     request_chat=KeyboardButtonRequestChat(
                         request_id=REQ_RES_GROUP, chat_is_channel=False,
                         user_administrator_rights=RESOURCE_RIGHTS, bot_administrator_rights=RESOURCE_RIGHTS,
@@ -104,7 +125,7 @@ def pick_resource() -> ReplyKeyboardMarkup:
                     ),
                 ),
             ],
-            [KeyboardButton(text=BTN_CANCEL)],
+            [_key(BTN_CANCEL, ce.CROSS)],
         ],
         "Выберите канал или группу",
     )
@@ -113,18 +134,18 @@ def pick_resource() -> ReplyKeyboardMarkup:
 def pick_trusted() -> ReplyKeyboardMarkup:
     return _reply(
         [
-            [KeyboardButton(
-                text=BTN_PICK_USER,
+            [_key(
+                BTN_PICK_USER, ce.PERSON_ADD,
                 request_users=KeyboardButtonRequestUsers(request_id=REQ_TRUSTED, user_is_bot=False, max_quantity=10),
             )],
-            [KeyboardButton(text=BTN_CANCEL)],
+            [_key(BTN_CANCEL, ce.CROSS)],
         ],
         "Выберите пользователей",
     )
 
 
 def cancel_only() -> ReplyKeyboardMarkup:
-    return _reply([[KeyboardButton(text=BTN_CANCEL)]], "Введите значение")
+    return _reply([[_key(BTN_CANCEL, ce.CROSS)]], "Введите значение")
 
 
 # ---------- inline ----------
@@ -137,19 +158,24 @@ def add_to_group_url(bot_username: str) -> str:
 
 
 def resources(items: Iterable[Resource]) -> InlineKeyboardMarkup:
-    return _kb([[Btn(text=f"📢 {r.title}"[:60], url=r.url, style="primary")] for r in items])
+    return _kb([
+        [_btn(r.title[:60], ce.MEGAPHONE if r.kind == "channel" else ce.PEOPLE, url=r.url, style="primary")]
+        for r in items
+    ])
 
 
-def start_link(bot_username: str, payload: str, text: str = "🛡 Пройти проверку") -> InlineKeyboardMarkup:
-    return _kb([[Btn(text=text, url=f"https://t.me/{bot_username}?start={payload}", style="primary")]])
+def start_link(
+    bot_username: str, payload: str, text: str = "Пройти проверку", icon: ce.Emoji = ce.SHIELD_CHECK
+) -> InlineKeyboardMarkup:
+    return _kb([[_btn(text, icon, url=f"https://t.me/{bot_username}?start={payload}", style="primary")]])
 
 
 def open_settings(bot_username: str) -> InlineKeyboardMarkup:
-    return start_link(bot_username, "setup", "⚙️ Открыть настройки")
+    return start_link(bot_username, "setup", "Открыть настройки", ce.GEAR)
 
 
 def group_connect(group_id: int) -> InlineKeyboardMarkup:
-    return _kb([[Btn(text="🛡 Подключить защиту", callback_data=f"gs:{group_id}", style="success")]])
+    return _kb([[_btn("Подключить защиту", ce.SHIELD_CHECK, callback_data=f"gs:{group_id}", style="success")]])
 
 
 def captcha(captcha_id: str, options: Sequence[str]) -> InlineKeyboardMarkup:
@@ -159,20 +185,20 @@ def captcha(captcha_id: str, options: Sequence[str]) -> InlineKeyboardMarkup:
 
 def panel(group: Group) -> InlineKeyboardMarkup:
     g = group.chat_id
-    sub = ("✅ Подписка", "success") if group.sub_enabled else ("⛔ Подписка", "danger")
-    flood = ("✅ Антифлуд", "success") if group.flood_enabled else ("⛔ Антифлуд", "danger")
+    sub = (ce.BADGE, "success") if group.sub_enabled else (ce.STOP, "danger")
+    flood = (ce.BADGE, "success") if group.flood_enabled else (ce.STOP, "danger")
     return _kb(
         [
-            [Btn(text="➕ Добавить ресурс", callback_data=f"pa:{g}:add", style="primary"),
-             Btn(text="➖ Удалить", callback_data=f"pa:{g}:del")],
-            [Btn(text="📋 Ресурсы", callback_data=f"pa:{g}:list"),
-             Btn(text="📊 Статус", callback_data=f"pa:{g}:status")],
-            [Btn(text=sub[0], callback_data=f"pa:{g}:tsub", style=sub[1]),
-             Btn(text=flood[0], callback_data=f"pa:{g}:tflood", style=flood[1])],
-            [Btn(text="🛡 Порог CAPTCHA", callback_data=f"pa:{g}:cth"),
-             Btn(text="🔇 Мут", callback_data=f"pa:{g}:mute")],
-            [Btn(text="👤 Доверенные", callback_data=f"pa:{g}:trust")],
-            [Btn(text="← Мои группы", callback_data="pg")],
+            [_btn("Добавить ресурс", ce.PLUS, callback_data=f"pa:{g}:add", style="primary"),
+             _btn("Удалить", ce.MINUS, callback_data=f"pa:{g}:del")],
+            [_btn("Ресурсы", ce.LIST, callback_data=f"pa:{g}:list"),
+             _btn("Статус", ce.GAUGE, callback_data=f"pa:{g}:status")],
+            [_btn("Подписка", sub[0], callback_data=f"pa:{g}:tsub", style=sub[1]),
+             _btn("Антифлуд", flood[0], callback_data=f"pa:{g}:tflood", style=flood[1])],
+            [_btn("Порог CAPTCHA", ce.PUZZLE, callback_data=f"pa:{g}:cth"),
+             _btn("Мут", ce.MUTE, callback_data=f"pa:{g}:mute")],
+            [_btn("Доверенные", ce.PERSON, callback_data=f"pa:{g}:trust")],
+            [_btn("Мои группы", ce.BACK, callback_data="pg")],
         ]
     )
 
@@ -181,10 +207,10 @@ def captcha_presets(group_id: int) -> InlineKeyboardMarkup:
     g = group_id
     return _kb(
         [
-            [Btn(text="🟢 Мягко · 12 за 10 с", callback_data=f"pv:{g}:c:12:10")],
-            [Btn(text="🟡 Обычно · 8 за 10 с", callback_data=f"pv:{g}:c:8:10")],
-            [Btn(text="🔴 Строго · 5 за 10 с", callback_data=f"pv:{g}:c:5:10")],
-            [Btn(text="← Назад", callback_data=f"pn:{g}")],
+            [_btn("Мягко · 12 за 10 с", ce.SHIELD, callback_data=f"pv:{g}:c:12:10", style="success")],
+            [_btn("Обычно · 8 за 10 с", ce.SHIELD_CHECK, callback_data=f"pv:{g}:c:8:10", style="primary")],
+            [_btn("Строго · 5 за 10 с", ce.SHIELD_ALERT, callback_data=f"pv:{g}:c:5:10", style="danger")],
+            [_back(g)],
         ]
     )
 
@@ -193,24 +219,28 @@ def mute_presets(group: Group) -> InlineKeyboardMarkup:
     g = group.chat_id
     n = max(group.mute_threshold, group.captcha_threshold + 1)
     rows = [
-        [Btn(text="10 мин", callback_data=f"pv:{g}:m:{n}:10"),
-         Btn(text="30 мин", callback_data=f"pv:{g}:m:{n}:30")],
-        [Btn(text="1 час", callback_data=f"pv:{g}:m:{n}:60"),
-         Btn(text="1 день", callback_data=f"pv:{g}:m:{n}:1440")],
-        [Btn(text="← Назад", callback_data=f"pn:{g}")],
+        [_btn("10 мин", ce.TIMER, callback_data=f"pv:{g}:m:{n}:10"),
+         _btn("30 мин", ce.TIMER, callback_data=f"pv:{g}:m:{n}:30")],
+        [_btn("1 час", ce.CLOCK, callback_data=f"pv:{g}:m:{n}:60"),
+         _btn("1 день", ce.CLOCK, callback_data=f"pv:{g}:m:{n}:1440")],
+        [_back(g)],
     ]
     return _kb(rows)
 
 
 def delete_resources(group_id: int, items: Sequence[Resource]) -> InlineKeyboardMarkup:
-    rows = [[Btn(text=f"🗑 {r.title}"[:60], callback_data=f"pd:{group_id}:{r.id}", style="danger")] for r in items]
-    rows.append([Btn(text="← Назад", callback_data=f"pn:{group_id}")])
+    rows = [[_btn(r.title[:60], ce.TRASH, callback_data=f"pd:{group_id}:{r.id}", style="danger")] for r in items]
+    rows.append([_back(group_id)])
     return _kb(rows)
 
 
+def _back(group_id: int) -> Btn:
+    return _btn("Назад", ce.BACK, callback_data=f"pn:{group_id}")
+
+
 def back(group_id: int) -> InlineKeyboardMarkup:
-    return _kb([[Btn(text="← Назад", callback_data=f"pn:{group_id}")]])
+    return _kb([[_back(group_id)]])
 
 
 def groups(items: Sequence[Group]) -> InlineKeyboardMarkup:
-    return _kb([[Btn(text=f"🛡 {g.title}"[:60] or str(g.chat_id), callback_data=f"pn:{g.chat_id}")] for g in items])
+    return _kb([[_btn(g.title[:60] or str(g.chat_id), ce.SHIELD, callback_data=f"pn:{g.chat_id}")] for g in items])

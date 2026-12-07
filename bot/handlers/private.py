@@ -12,6 +12,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import Message, MessageOriginUser
 
+from .. import emoji as ce
 from .. import keyboards as kb
 from .. import texts
 from ..context import AppContext
@@ -98,21 +99,21 @@ async def _start_captcha(app: AppContext, group_id: int, user_id: int) -> None:
 
 
 # ---------- главное меню (кнопки и команды) ----------
-@router.message(F.text == kb.BTN_CANCEL)
+@router.message(F.text.func(kb.menu_text(kb.BTN_CANCEL)))
 @router.message(Command("cancel"))
 async def cancel(message: Message, app: AppContext, state: FSMContext) -> None:
     await state.clear()
     await app.gw.send_message(message.chat.id, texts.CANCELLED, kb.main_menu())
 
 
-@router.message(F.text == kb.BTN_HELP)
+@router.message(F.text.func(kb.menu_text(kb.BTN_HELP)))
 @router.message(Command("help"))
 async def help_cmd(message: Message, app: AppContext, state: FSMContext) -> None:
     await state.clear()
     await app.gw.send_message(message.chat.id, texts.help_private(app.bot_username))
 
 
-@router.message(F.text == kb.BTN_GROUPS)
+@router.message(F.text.func(kb.menu_text(kb.BTN_GROUPS)))
 @router.message(Command("setup"))
 async def my_groups(message: Message, app: AppContext, state: FSMContext) -> None:
     await state.clear()
@@ -127,7 +128,7 @@ async def my_groups(message: Message, app: AppContext, state: FSMContext) -> Non
     await app.gw.send_message(message.chat.id, texts.choose_group(), kb.groups(groups))
 
 
-@router.message(F.text == kb.BTN_STATUS)
+@router.message(F.text.func(kb.menu_text(kb.BTN_STATUS)))
 @router.message(Command("status"))
 async def status(message: Message, app: AppContext, state: FSMContext) -> None:
     await state.clear()
@@ -288,7 +289,7 @@ async def input_captcha(message: Message, app: AppContext, state: FSMContext) ->
         await app.gw.send_message(message.chat.id, texts.error(problem), kb.cancel_only())
         return
     await app.repo.update_group(gid, captcha_threshold=values[0], flood_window=values[1])
-    await _back_to_panel(message, app, state, gid, "✅ Порог CAPTCHA обновлён.")
+    await _back_to_panel(message, app, state, gid, f"{ce.BADGE} Порог CAPTCHA обновлён.")
 
 
 @router.message(PanelInput.mute)
@@ -303,4 +304,4 @@ async def input_mute(message: Message, app: AppContext, state: FSMContext) -> No
         await app.gw.send_message(message.chat.id, texts.error(problem), kb.cancel_only())
         return
     await app.repo.update_group(gid, mute_threshold=values[0], mute_minutes=values[1])
-    await _back_to_panel(message, app, state, gid, "✅ Настройки мута обновлены.")
+    await _back_to_panel(message, app, state, gid, f"{ce.BADGE} Настройки мута обновлены.")

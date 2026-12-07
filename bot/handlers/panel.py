@@ -166,7 +166,7 @@ async def preset_value(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
     await app.repo.update_group(gid, **fields)
     await state.clear()
     await _show_panel(cb, app, gid)
-    await cb.answer("Сохранено ✅")
+    await cb.answer("Сохранено")
 
 
 @router.callback_query(F.data.startswith("pd:"))
