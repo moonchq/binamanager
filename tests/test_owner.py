@@ -33,6 +33,6 @@ async def test_regular_user_is_not_owner(env):
 
 
 def test_parse_owner_ids():
-    assert _parse_ids("6714200331") == {6714200331}
+    assert _parse_ids("7000000001") == {7000000001}
     assert _parse_ids(" 1, 2 ;3 ") == {1, 2, 3}
     assert _parse_ids("") == frozenset()

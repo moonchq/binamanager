@@ -208,7 +208,7 @@ async def test_owner_setup_and_panel_without_group_rights(tmp_path):
     bot = Bot("123456:TEST", session=session)
     engine = await create_engine(f"sqlite+aiosqlite:///{tmp_path / 'owner.db'}")
     repo = Repository(make_sessionmaker(engine))
-    owner = 6714200331
+    owner = 7000000001
     app = build_context(repo, AiogramGateway(bot, BOT_ID, "testbot"), owner_ids=frozenset({owner}))
     session.statuses[(GROUP, BOT_ID)] = "creator"  # владелец в группе — обычный «left»
     try:
