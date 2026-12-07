@@ -218,3 +218,19 @@ async def test_rules_message_has_subscribe_buttons_inside(world):
     await feed(message(USER, USER, f"/start sub_{GROUP}"))
     html = session.of(SendRichMessage)[-1].rich_message.html
     assert 'url="https://t.me/chan"' in html and "<tg-button-row" in html
+
+
+async def test_stale_button_press_does_not_crash(world, caplog):
+    from aiogram.exceptions import TelegramBadRequest
+
+    session, app, feed, message = world
+    original = session.make_request
+
+    async def stale(bot, method, timeout=None):
+        if isinstance(method, AnswerCallbackQuery):
+            raise TelegramBadRequest(method=method, message="Bad Request: query is too old and response timeout expired")
+        return await original(bot, method, timeout)
+
+    session.make_request = stale
+    await feed(_cb(ADMIN, "cap:unknown:0"))  # не должно бросить исключение
+    assert "Traceback" not in caplog.text

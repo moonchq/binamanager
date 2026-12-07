@@ -7,7 +7,9 @@ import logging
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.types import ErrorEvent
 from aiogram.types import BotCommand, BotCommandScopeAllGroupChats, BotCommandScopeAllPrivateChats
 
 from .config import load_config
@@ -28,9 +30,23 @@ GROUP_COMMANDS = [
 ]
 
 
+async def on_error(event: ErrorEvent) -> bool:
+    """Ошибки Telegram, которые не должны прерывать работу и засорять лог."""
+    exc = event.exception
+    if isinstance(exc, TelegramBadRequest) and "query is too old" in exc.message.lower():
+        log.info("Пропущено устаревшее нажатие кнопки")
+        return True
+    if isinstance(exc, TelegramForbiddenError):
+        log.info("Telegram отказал в доступе: %s", exc.message)
+        return True
+    log.error("Ошибка при обработке обновления", exc_info=exc)
+    return True
+
+
 def build_dispatcher() -> Dispatcher:
     dp = Dispatcher(storage=MemoryStorage())
     dp.include_routers(group.router, private.router, panel.router, captcha.router, members.router)
+    dp.errors.register(on_error)
     return dp
 
 
