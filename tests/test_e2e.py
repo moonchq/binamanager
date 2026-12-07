@@ -10,6 +10,9 @@ from aiogram.client.session.base import BaseSession
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.methods import (
     AnswerCallbackQuery,
+    AnswerInlineQuery,
+    BanChatMember,
+    UnbanChatMember,
     DeleteMessage,
     EditMessageText,
     GetChat,
@@ -70,7 +73,8 @@ class FakeSession(BaseSession):
             self._mid += 1
             ctype = "private" if method.chat_id > 0 else "supergroup"
             return Message(message_id=self._mid, date=dt.datetime.now(), chat=Chat(id=method.chat_id, type=ctype))
-        if isinstance(method, (DeleteMessage, RestrictChatMember, AnswerCallbackQuery, EditMessageText)):
+        if isinstance(method, (DeleteMessage, RestrictChatMember, AnswerCallbackQuery, EditMessageText,
+                               BanChatMember, UnbanChatMember, AnswerInlineQuery)):
             return True
         if isinstance(method, GetChat):
             if method.chat_id not in self.chats:
@@ -128,6 +132,7 @@ async def world(tmp_path):
         }
 
     yield session, app, feed, message
+    await app.tidy.close()
     await engine.dispose()
 
 

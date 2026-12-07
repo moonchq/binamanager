@@ -17,7 +17,14 @@ from aiogram.exceptions import (
     TelegramNetworkError,
     TelegramRetryAfter,
 )
-from aiogram.types import ChatPermissions, ForceReply, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove
+from aiogram.types import (
+    ChatPermissions,
+    EphemeralMessageParameters,
+    ForceReply,
+    InlineKeyboardMarkup,
+    ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
+)
 
 from .rich import edit_html, send_html
 
@@ -57,6 +64,20 @@ class Gateway(Protocol):
     async def edit_message(
         self, chat_id: int, message_id: int, text: str, keyboard: InlineKeyboardMarkup | None = None
     ) -> bool: ...
+    async def unrestrict(self, chat_id: int, user_id: int) -> bool: ...
+    async def ban(self, chat_id: int, user_id: int, until: int = 0) -> bool: ...
+    async def unban(self, chat_id: int, user_id: int) -> bool: ...
+    async def send_ephemeral(self, chat_id: int, user_id: int, text: str) -> bool: ...
+
+
+# Все права участника: так Telegram снимает ограничения (мут) полностью,
+# дальше действуют обычные права группы.
+FULL_PERMISSIONS = ChatPermissions(
+    can_send_messages=True, can_send_audios=True, can_send_documents=True, can_send_photos=True,
+    can_send_videos=True, can_send_video_notes=True, can_send_voice_notes=True, can_send_polls=True,
+    can_send_other_messages=True, can_add_web_page_previews=True, can_change_info=True,
+    can_invite_users=True, can_pin_messages=True, can_manage_topics=True,
+)
 
 
 def member_info_from(member) -> MemberInfo:
@@ -134,6 +155,39 @@ class AiogramGateway:
             return True
         except (TelegramBadRequest, TelegramForbiddenError) as e:
             log.debug("edit %s/%s: %s", chat_id, message_id, e.message)
+            return False
+
+    async def unrestrict(self, chat_id: int, user_id: int) -> bool:
+        try:
+            return bool(await self.bot.restrict_chat_member(chat_id, user_id, permissions=FULL_PERMISSIONS))
+        except (TelegramBadRequest, TelegramForbiddenError) as e:
+            log.warning("unrestrict %s/%s: %s", chat_id, user_id, e.message)
+            return False
+
+    async def ban(self, chat_id: int, user_id: int, until: int = 0) -> bool:
+        try:
+            return bool(await self.bot.ban_chat_member(chat_id, user_id, until_date=until or None))
+        except (TelegramBadRequest, TelegramForbiddenError) as e:
+            log.warning("banChatMember %s/%s: %s", chat_id, user_id, e.message)
+            return False
+
+    async def unban(self, chat_id: int, user_id: int) -> bool:
+        try:
+            return bool(await self.bot.unban_chat_member(chat_id, user_id, only_if_banned=True))
+        except (TelegramBadRequest, TelegramForbiddenError) as e:
+            log.warning("unbanChatMember %s/%s: %s", chat_id, user_id, e.message)
+            return False
+
+    async def send_ephemeral(self, chat_id: int, user_id: int, text: str) -> bool:
+        """Сообщение в группе, которое видит только user_id; исчезает само."""
+        try:
+            await self.bot.send_message(
+                chat_id, text, parse_mode="HTML", disable_web_page_preview=True,
+                ephemeral_message_parameters=EphemeralMessageParameters(receiver_user_id=user_id),
+            )
+            return True
+        except (TelegramBadRequest, TelegramForbiddenError) as e:
+            log.info("ephemeral %s/%s: %s", chat_id, user_id, e.message)
             return False
 
 

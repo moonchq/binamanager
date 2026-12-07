@@ -14,7 +14,7 @@ from .. import texts
 from ..context import AppContext
 from ..services.permissions import missing_group_rights
 from .common import admin_groups, render_status
-from .private import PanelInput, validate_captcha, validate_mute
+from .private import PICKER_STATES, PanelInput, validate_captcha, validate_mute
 
 log = logging.getLogger(__name__)
 router = Router(name="panel")
@@ -49,10 +49,14 @@ async def _show_panel(cb: CallbackQuery, app: AppContext, gid: int) -> None:
 
 
 async def _leave_input(cb: CallbackQuery, app: AppContext, state: FSMContext) -> None:
-    """Выходим из режима ввода и возвращаем главное меню под полем ввода."""
-    if await state.get_state() is not None:
-        await state.clear()
-        await app.gw.send_message(cb.message.chat.id, texts.CANCELLED, kb.main_menu())
+    """Выходим из режима ввода. Если внизу были кнопки выбора канала или
+    пользователя — возвращаем главное меню (короткой строкой «Отменено»)."""
+    current = await state.get_state()
+    if current is None:
+        return
+    await state.clear()
+    if current in PICKER_STATES:
+        await app.tidy.anchor(cb.message.chat.id, texts.CANCELLED, kb.main_menu())
 
 
 # ---------- группа: кнопка «Подключить защиту» ----------
@@ -112,6 +116,11 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
         await _show_panel(cb, app, gid)
         await cb.answer("Антифлуд " + ("выключен" if group.flood_enabled else "включён"))
         return
+    if action == "tads":
+        await app.repo.update_group(gid, ads_enabled=not group.ads_enabled)
+        await _show_panel(cb, app, gid)
+        await cb.answer("Чистка рекламы ботов " + ("выключена" if group.ads_enabled else "включена"))
+        return
     if action == "list":
         await _edit(cb, app, texts.resources_list(group, await app.repo.list_resources(gid)), kb.back(gid))
     elif action == "status":
@@ -126,12 +135,12 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
         await state.set_state(PanelInput.resource)
         await state.update_data(group_id=gid)
         await _edit(cb, app, texts.ASK_RESOURCE, kb.back(gid))
-        await app.gw.send_message(chat_id, texts.PICK_RESOURCE, kb.pick_resource())
+        app.tidy.junk(chat_id, await app.gw.send_message(chat_id, texts.PICK_RESOURCE, kb.pick_resource()))
     elif action == "trust":
         await state.set_state(PanelInput.trusted)
         await state.update_data(group_id=gid)
         await _edit(cb, app, texts.ASK_TRUSTED, kb.back(gid))
-        await app.gw.send_message(chat_id, texts.PICK_TRUSTED, kb.pick_trusted())
+        app.tidy.junk(chat_id, await app.gw.send_message(chat_id, texts.PICK_TRUSTED, kb.pick_trusted()))
     elif action == "cth":
         await state.set_state(PanelInput.captcha)
         await state.update_data(group_id=gid)

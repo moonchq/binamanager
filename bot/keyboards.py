@@ -35,16 +35,25 @@ BTN_PICK_CHANNEL = "Выбрать канал"
 BTN_PICK_GROUP = "Выбрать группу"
 BTN_PICK_USER = "Выбрать пользователя"
 
-# Подписи прошлых версий: у пользователей может остаться старая клавиатура.
-_LEGACY = {
-    "⚙️ Мои группы": BTN_GROUPS, "📊 Статус": BTN_STATUS, "➕ Подключить группу": BTN_CONNECT,
-    "ℹ️ Помощь": BTN_HELP, "❌ Отмена": BTN_CANCEL,
+# Подписи прошлых версий (у пользователей может остаться старая клавиатура)
+# и текстовые алиасы: вместо кнопки можно написать слово или /команду.
+_ALIASES: dict[str, str] = {
+    "⚙️ мои группы": BTN_GROUPS, "📊 статус": BTN_STATUS, "➕ подключить группу": BTN_CONNECT,
+    "ℹ️ помощь": BTN_HELP, "❌ отмена": BTN_CANCEL,
+    "группы": BTN_GROUPS, "мои группы": BTN_GROUPS, "настройки": BTN_GROUPS, "панель": BTN_GROUPS,
+    "меню": BTN_GROUPS, "статус": BTN_STATUS, "помощь": BTN_HELP, "справка": BTN_HELP,
+    "отмена": BTN_CANCEL, "отменить": BTN_CANCEL, "стоп": BTN_CANCEL, "назад": BTN_CANCEL,
 }
 
 
 def menu_text(label: str):
-    """Фильтр текста кнопки reply-клавиатуры (новая и старая подпись)."""
-    return lambda text: isinstance(text, str) and _LEGACY.get(text, text) == label
+    """Фильтр текста кнопки reply-клавиатуры: подпись, старая подпись или алиас."""
+    def check(text: object) -> bool:
+        if not isinstance(text, str):
+            return False
+        key = text.strip().lower()
+        return text == label or _ALIASES.get(key) == label or key == label.lower()
+    return check
 
 # request_id для request_chat / request_users
 REQ_CONNECT_GROUP = 1
@@ -81,8 +90,10 @@ def _btn(text: str, icon: ce.Emoji | None = None, **kw) -> Btn:
 
 
 def _reply(rows: list[list[KeyboardButton]], placeholder: str) -> ReplyKeyboardMarkup:
+    # is_persistent=False: свайп «назад» прячет кнопки (а не закрывает чат),
+    # открыть их снова — значком клавиатуры в поле ввода.
     return ReplyKeyboardMarkup(
-        keyboard=rows, resize_keyboard=True, is_persistent=True, input_field_placeholder=placeholder
+        keyboard=rows, resize_keyboard=True, is_persistent=False, input_field_placeholder=placeholder
     )
 
 
@@ -136,16 +147,13 @@ def pick_trusted() -> ReplyKeyboardMarkup:
         [
             [_key(
                 BTN_PICK_USER, ce.PERSON_ADD,
-                request_users=KeyboardButtonRequestUsers(request_id=REQ_TRUSTED, user_is_bot=False, max_quantity=10),
+                # user_is_bot не задан: можно выбрать и людей, и ботов (их реклама не удаляется).
+                request_users=KeyboardButtonRequestUsers(request_id=REQ_TRUSTED, max_quantity=10),
             )],
             [_key(BTN_CANCEL, ce.CROSS)],
         ],
         "Выберите пользователей",
     )
-
-
-def cancel_only() -> ReplyKeyboardMarkup:
-    return _reply([[_key(BTN_CANCEL, ce.CROSS)]], "Введите значение")
 
 
 # ---------- inline ----------
@@ -187,6 +195,7 @@ def panel(group: Group) -> InlineKeyboardMarkup:
     g = group.chat_id
     sub = (ce.BADGE, "success") if group.sub_enabled else (ce.STOP, "danger")
     flood = (ce.BADGE, "success") if group.flood_enabled else (ce.STOP, "danger")
+    ads = (ce.BADGE, "success") if group.ads_enabled else (ce.STOP, "danger")
     return _kb(
         [
             [_btn("Добавить ресурс", ce.PLUS, callback_data=f"pa:{g}:add", style="primary"),
@@ -195,6 +204,7 @@ def panel(group: Group) -> InlineKeyboardMarkup:
              _btn("Статус", ce.GAUGE, callback_data=f"pa:{g}:status")],
             [_btn("Подписка", sub[0], callback_data=f"pa:{g}:tsub", style=sub[1]),
              _btn("Антифлуд", flood[0], callback_data=f"pa:{g}:tflood", style=flood[1])],
+            [_btn("Реклама ботов", ads[0], callback_data=f"pa:{g}:tads", style=ads[1])],
             [_btn("Порог CAPTCHA", ce.PUZZLE, callback_data=f"pa:{g}:cth"),
              _btn("Мут", ce.MUTE, callback_data=f"pa:{g}:mute")],
             [_btn("Доверенные", ce.PERSON, callback_data=f"pa:{g}:trust")],
@@ -244,3 +254,11 @@ def back(group_id: int) -> InlineKeyboardMarkup:
 
 def groups(items: Sequence[Group]) -> InlineKeyboardMarkup:
     return _kb([[_btn(g.title[:60] or str(g.chat_id), ce.SHIELD, callback_data=f"pn:{g.chat_id}")] for g in items])
+
+
+def help_links(guide_url: str | None, bot_username: str) -> InlineKeyboardMarkup | None:
+    rows = []
+    if guide_url:
+        rows.append([_btn("Полная справка", ce.LIST, url=guide_url, style="primary")])
+    rows.append([_btn("Поиск в любом чате", ce.INFO, switch_inline_query_current_chat="")])
+    return _kb(rows)

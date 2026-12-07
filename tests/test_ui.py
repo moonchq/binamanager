@@ -1,0 +1,131 @@
+"""Удобство в личке: свайп прячет кнопки, служебные сообщения исчезают,
+алиасы вместо кнопок, краткая и полная справка, поиск по справке."""
+
+from __future__ import annotations
+
+import sqlite3
+
+from aiogram.methods import AnswerInlineQuery, DeleteMessage, SendMessage, SendRichMessage
+from aiogram.types import InlineQuery, ReplyKeyboardMarkup, User
+
+from bot import keyboards as kbm
+from bot.database import create_engine
+from bot.help_docs import SECTIONS, search
+from bot.services.telegraph import anchor, build_content, to_nodes
+
+from . import test_e2e
+from .test_buttons import _cb
+from .test_e2e import ADMIN, GROUP, USER
+
+world = test_e2e.world
+
+
+def _deleted(session, chat_id: int) -> set[int]:
+    return {d.message_id for d in session.of(DeleteMessage) if d.chat_id == chat_id}
+
+
+def test_reply_keyboards_can_be_hidden_by_swipe():
+    for markup in (kbm.main_menu(), kbm.pick_resource(), kbm.pick_trusted()):
+        assert markup.is_persistent is False
+
+
+async def test_menu_press_is_removed_from_chat(world):
+    session, app, feed, message = world
+    upd = message(ADMIN, ADMIN, kbm.BTN_GROUPS)
+    await feed(upd)
+    assert upd["message"].message_id in _deleted(session, ADMIN)
+
+
+async def test_cancel_returns_menu_and_keeps_one_line(world):
+    session, app, feed, message = world
+    await feed(_cb(ADMIN, f"pa:{GROUP}:add"))
+    prompt_id = session._mid  # подсказка с кнопками выбора канала
+    await feed(message(ADMIN, ADMIN, kbm.BTN_CANCEL))
+    first = session.of(SendMessage)[-1]
+    assert first.text == "Отменено." and isinstance(first.reply_markup, ReplyKeyboardMarkup)
+    first_id = session._mid
+    assert prompt_id in _deleted(session, ADMIN)  # кнопки выбора убраны
+    # Ещё раз — предыдущая строка «Отменено» удаляется, в чате остаётся одна.
+    await feed(_cb(ADMIN, f"pa:{GROUP}:trust"))
+    await feed(message(ADMIN, ADMIN, "отмена"))
+    assert first_id in _deleted(session, ADMIN)
+
+
+async def test_short_notes_disappear(world):
+    session, app, feed, message = world
+    await feed(_cb(ADMIN, f"pa:{GROUP}:cth"))
+    await feed(message(ADMIN, ADMIN, "1 1"))  # ошибка ввода
+    error_id = session._mid
+    assert error_id not in _deleted(session, ADMIN)
+    await app.tidy.flush()  # таймер истёк
+    assert error_id in _deleted(session, ADMIN)
+
+
+async def test_text_aliases_work_like_buttons(world):
+    session, app, feed, message = world
+    await feed(message(ADMIN, ADMIN, "группы"))
+    assert "<table" in session.of(SendRichMessage)[-1].rich_message.html
+    await feed(message(ADMIN, ADMIN, "Статус"))
+    assert "Статус" in session.of(SendRichMessage)[-1].rich_message.html
+
+
+async def test_brief_help_with_full_guide_button(world):
+    session, app, feed, message = world
+    app.help_url = "https://telegra.ph/Spravka-test"
+    await feed(message(USER, USER, "помощь"))
+    sent = session.of(SendRichMessage)[-1]
+    assert "Кратко" in sent.rich_message.html
+    urls = [b.url for row in sent.reply_markup.inline_keyboard for b in row]
+    assert "https://telegra.ph/Spravka-test" in urls
+
+
+async def test_help_search_variants(world):
+    session, app, feed, message = world
+    for query, title in (("помощь мут", "Мут"), ("/help бан", "Бан"), ("?реклама", "Чистка рекламы ботов")):
+        await feed(message(USER, USER, query))
+        assert f"<h4>{title}</h4>" in session.of(SendRichMessage)[-1].rich_message.html, query
+
+
+async def test_search_ranking():
+    assert search("мут")[0].key == "mute"
+    assert search("как подключить")[0].key == "start"
+    assert search("ничего такого xyz") == []
+
+
+async def test_inline_search(world):
+    session, app, feed, message = world
+    q = InlineQuery(id="q1", from_user=User(id=USER, is_bot=False, first_name="u"), query="бан", offset="")
+    await feed({"inline_query": q})
+    answer = session.of(AnswerInlineQuery)[-1]
+    assert answer.results[0].title == "Бан"
+
+
+async def test_group_help_is_ephemeral(world):
+    session, app, feed, message = world
+    await feed(message(GROUP, USER, "/help"))
+    eph = [m for m in session.of(SendMessage) if m.ephemeral_message_parameters]
+    assert eph and eph[-1].ephemeral_message_parameters.receiver_user_id == USER
+
+
+def test_telegraph_page_has_contents_with_anchors():
+    content = build_content("testbot", SECTIONS)
+    flat = str(content)
+    assert f"#{anchor('Чистка рекламы ботов')}" in flat and "Содержание" in flat
+    assert to_nodes("a <b>b</b> <code>c</code>") == ["a ", {"tag": "b", "children": ["b"]}, " ",
+                                                    {"tag": "code", "children": ["c"]}]
+
+
+async def test_old_database_gets_new_column(tmp_path):
+    path = tmp_path / "old.db"
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE groups (chat_id BIGINT PRIMARY KEY, title VARCHAR(255), sub_enabled BOOLEAN,"
+                " flood_enabled BOOLEAN, flood_window INTEGER, captcha_threshold INTEGER, mute_threshold INTEGER,"
+                " mute_minutes INTEGER, created_at BIGINT)")
+    con.execute("INSERT INTO groups VALUES (-1, 'Старая', 1, 1, 10, 8, 14, 30, 0)")
+    con.commit()
+    con.close()
+    engine = await create_engine(f"sqlite+aiosqlite:///{path}")
+    await engine.dispose()
+    con = sqlite3.connect(path)
+    assert con.execute("SELECT ads_enabled FROM groups").fetchone() == (1,)
+    con.close()

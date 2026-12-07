@@ -14,6 +14,7 @@ from ..context import AppContext
 from ..services.guard import Incoming
 from ..services.permissions import missing_group_rights
 from .common import render_status
+from .moderation import remove_bot_ad
 
 log = logging.getLogger(__name__)
 router = Router(name="group")
@@ -68,9 +69,14 @@ async def group_status(message: Message, app: AppContext) -> None:
     await app.gw.send_message(message.chat.id, await render_status(app, group), keyboards.open_settings(app.bot_username))
 
 
-@router.message(Command("help"), GroupAdmin())
+@router.message(Command("help"))
 async def group_help(message: Message, app: AppContext) -> None:
-    await app.gw.send_message(message.chat.id, texts.help_private(app.bot_username))
+    """Справку видит только тот, кто спросил (эфемерное сообщение), чат не засоряется."""
+    if message.from_user is None or message.sender_chat is not None:
+        return
+    text = texts.help_group(app.bot_username, app.help_url)
+    if not await app.gw.send_ephemeral(message.chat.id, message.from_user.id, text):
+        await app.tidy.transient(message.chat.id, text, delay=20)
 
 
 @router.message()
@@ -80,10 +86,15 @@ async def group_message(message: Message, app: AppContext) -> None:
         await app.repo.migrate_group(message.chat.id, message.migrate_to_chat_id)
         log.info("Миграция группы %s → %s", message.chat.id, message.migrate_to_chat_id)
         return
+    # Реклама в сообщениях ботов (от бота или «via @бот»).
+    if await remove_bot_ad(app, message):
+        return
     # Анонимные админы, посты привязанного канала и сообщения от имени
     # каналов приходят с sender_chat — пользователя для проверки там нет.
     if message.sender_chat is not None or message.from_user is None or message.from_user.is_bot:
         return
+    # Для команд вида «мут @username»: Telegram не ищет людей по username.
+    await app.repo.remember_username(message.from_user.username, message.from_user.id)
     if message.content_type not in CHECKED:
         return
     await app.guard.handle(

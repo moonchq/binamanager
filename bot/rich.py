@@ -110,7 +110,9 @@ _RULES: list[tuple[str, str]] = [
 
 def to_legacy(text: str, keyboard=None) -> tuple[str, object]:
     """Rich HTML -> (обычный HTML, клавиатура). Кнопки <tg-button type="url">
-    становятся inline-кнопками, а если у сообщения уже есть клавиатура — ссылками."""
+    становятся inline-кнопками (добавляются к уже имеющимся inline-кнопкам),
+    а если у сообщения reply-клавиатура — ссылками в тексте."""
+    as_buttons = keyboard is None or isinstance(keyboard, InlineKeyboardMarkup)
     buttons: list[InlineKeyboardButton] = []
 
     def take(m: re.Match) -> str:
@@ -119,7 +121,7 @@ def to_legacy(text: str, keyboard=None) -> tuple[str, object]:
         if not url:
             return ""
         href = _html.unescape(url.group(1))
-        if keyboard is None:
+        if as_buttons:
             icon = _EMOJI_ID.search(m.group(2))
             style = _ATTR_STYLE.search(m.group(1))
             buttons.append(InlineKeyboardButton(
@@ -135,7 +137,8 @@ def to_legacy(text: str, keyboard=None) -> tuple[str, object]:
         out = re.sub(pattern, repl, out, flags=re.S | re.I)
     out = re.sub(r"\n{3,}", "\n\n", out).strip()
     if buttons:
-        keyboard = InlineKeyboardMarkup(inline_keyboard=[[b] for b in buttons])
+        existing = keyboard.inline_keyboard if isinstance(keyboard, InlineKeyboardMarkup) else []
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[[b] for b in buttons] + list(existing))
     return out, keyboard
 
 

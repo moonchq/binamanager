@@ -33,7 +33,21 @@ async def create_engine(url: str) -> AsyncEngine:
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_add_missing_columns)
     return engine
+
+
+def _add_missing_columns(conn) -> None:
+    """Простая миграция: новые столбцы добавляются в существующие таблицы
+    (create_all создаёт только недостающие таблицы)."""
+    for table in Base.metadata.sorted_tables:
+        existing = {row[1] for row in conn.exec_driver_sql(f'PRAGMA table_info("{table.name}")')}
+        for column in table.columns:
+            if column.name in existing:
+                continue
+            ddl = column.type.compile(dialect=conn.dialect)
+            default = f" DEFAULT {column.server_default.arg}" if column.server_default is not None else ""
+            conn.exec_driver_sql(f'ALTER TABLE "{table.name}" ADD COLUMN "{column.name}" {ddl}{default}')
 
 
 def make_sessionmaker(engine: AsyncEngine) -> async_sessionmaker:

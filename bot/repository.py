@@ -9,7 +9,7 @@ from typing import Callable
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from .models import BotUser, Captcha, Group, MemberState, Punishment, Resource, TrustedUser
+from .models import BotUser, Captcha, Group, KeyValue, KnownUser, MemberState, Punishment, Resource, TrustedUser
 
 Clock = Callable[[], float]
 
@@ -21,6 +21,7 @@ GROUP_FIELDS = {
     "captcha_threshold",
     "mute_threshold",
     "mute_minutes",
+    "ads_enabled",
 }
 
 
@@ -33,6 +34,7 @@ class Repository:
         self._resource_index: dict[int, set[int]] | None = None  # resource chat -> groups
         self._trusted: dict[tuple[int, int], bool] = {}
         self._started: set[int] = set()
+        self._usernames: dict[str, int] = {}
 
     def now(self) -> int:
         return int(self._clock())
@@ -156,6 +158,14 @@ class Repository:
             s.add(TrustedUser(group_id=group_id, user_id=user_id, added_by=added_by, created_at=self.now()))
         self._trusted[(group_id, user_id)] = True
         return True
+
+    async def remove_trusted(self, group_id: int, user_id: int) -> bool:
+        async with self._sm() as s, s.begin():
+            result = await s.execute(
+                delete(TrustedUser).where(TrustedUser.group_id == group_id, TrustedUser.user_id == user_id)
+            )
+        self._trusted[(group_id, user_id)] = False
+        return (result.rowcount or 0) > 0
 
     async def count_trusted(self, group_id: int) -> int:
         async with self._sm() as s:
@@ -301,6 +311,47 @@ class Repository:
             q = q.where(Punishment.kind == kind)
         async with self._sm() as s:
             return int(await s.scalar(q) or 0)
+
+    # ---------- @username -> ID ----------
+    async def remember_username(self, username: str | None, user_id: int) -> None:
+        if not username:
+            return
+        key = username.lower()
+        if self._usernames.get(key) == user_id:
+            return  # запись в БД только при изменении
+        if len(self._usernames) > 200_000:
+            self._usernames.clear()
+        async with self._sm() as s, s.begin():
+            row = await s.get(KnownUser, key)
+            if row is None:
+                s.add(KnownUser(username=key, user_id=user_id, updated_at=self.now()))
+            else:
+                row.user_id, row.updated_at = user_id, self.now()
+        self._usernames[key] = user_id
+
+    async def user_by_username(self, username: str) -> int | None:
+        key = username.lstrip("@").lower()
+        if key in self._usernames:
+            return self._usernames[key]
+        async with self._sm() as s:
+            row = await s.get(KnownUser, key)
+        if row is not None:
+            self._usernames[key] = row.user_id
+        return row.user_id if row else None
+
+    # ---------- служебные значения ----------
+    async def kv_get(self, key: str) -> str | None:
+        async with self._sm() as s:
+            row = await s.get(KeyValue, key)
+        return row.value if row else None
+
+    async def kv_set(self, key: str, value: str) -> None:
+        async with self._sm() as s, s.begin():
+            row = await s.get(KeyValue, key)
+            if row is None:
+                s.add(KeyValue(key=key, value=value))
+            else:
+                row.value = value
 
     # ---------- кэш ----------
     def _invalidate_resources(self, group_id: int) -> None:

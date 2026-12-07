@@ -1,6 +1,9 @@
 """Личные сообщения: главное меню (кнопки под полем ввода), выбор групп,
-каналов и пользователей встроенными окнами Telegram, ввод значений.
-Команды /start /setup /status /help /cancel тоже работают."""
+каналов и пользователей встроенными окнами Telegram, ввод значений, справка.
+
+Вместо кнопок можно писать слова («группы», «статус», «помощь», «отмена»)
+или команды /setup /status /help /cancel. Короткие служебные ответы
+исчезают сами (см. services/tidy.py)."""
 
 from __future__ import annotations
 
@@ -13,6 +16,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import Message, MessageOriginUser
 
 from .. import emoji as ce
+from .. import help_docs
 from .. import keyboards as kb
 from .. import texts
 from ..context import AppContext
@@ -48,11 +52,24 @@ async def send_panel(app: AppContext, chat_id: int, gid: int) -> None:
     await app.gw.send_message(chat_id, texts.panel(group, resources), kb.panel(group))
 
 
+PICKER_STATES = {PanelInput.resource.state, PanelInput.trusted.state}
+
+
 async def _back_to_panel(message: Message, app: AppContext, state: FSMContext, gid: int, note: str) -> None:
-    """Короткое подтверждение (возвращает главное меню) и свежая панель."""
+    """Короткое подтверждение и свежая панель. После выбора канала или
+    пользователя подтверждение возвращает главное меню вместо кнопок выбора."""
+    picker = await state.get_state() in PICKER_STATES
     await state.clear()
-    await app.gw.send_message(message.chat.id, note, kb.main_menu())
+    if picker:
+        await app.tidy.anchor(message.chat.id, note, kb.main_menu())
+    else:
+        await app.tidy.transient(message.chat.id, note)
     await send_panel(app, message.chat.id, gid)
+
+
+async def _consume(message: Message, app: AppContext) -> None:
+    """Нажатие кнопки меню — служебное сообщение, убираем его из чата."""
+    await app.gw.delete_message(message.chat.id, message.message_id)
 
 
 # ---------- /start ----------
@@ -69,11 +86,14 @@ async def start(message: Message, command: CommandObject, app: AppContext, state
     if payload == "setup":
         await my_groups(message, app, state)
         return
+    if payload == "help":
+        await help_cmd(message, app, state)
+        return
 
     # Приветствие всегда приходит с главным меню под полем ввода.
     group_ids = [gid] if (gid := _group_id_from(payload, "sub_")) is not None else []
     if not group_ids:
-        await app.gw.send_message(user_id, texts.welcome_generic(app.bot_username), kb.main_menu())
+        await _welcome(app, user_id)
         # Правила групп, где пользователя уже не пустило.
         group_ids = await app.repo.blocked_groups_for_user(user_id, limit=3)
     shown = False
@@ -85,13 +105,20 @@ async def start(message: Message, command: CommandObject, app: AppContext, state
         await app.gw.send_message(user_id, texts.welcome_group(group, resources))
         shown = True
     if payload.startswith("sub_") and not shown:
-        await app.gw.send_message(user_id, texts.welcome_generic(app.bot_username), kb.main_menu())
+        await _welcome(app, user_id)
+
+
+async def _welcome(app: AppContext, user_id: int) -> None:
+    """Приветствие с главным меню — постоянное сообщение; прежние
+    служебные строки больше не нужны."""
+    await app.gw.send_message(user_id, texts.welcome_generic(app.bot_username), kb.main_menu())
+    await app.tidy.reset(user_id)
 
 
 async def _start_captcha(app: AppContext, group_id: int, user_id: int) -> None:
     group = await app.repo.get_group(group_id)
     if group is None or await app.repo.get_flood_state(group_id, user_id) != "suspicious":
-        await app.gw.send_message(user_id, texts.CAPTCHA_NOT_NEEDED, kb.main_menu())
+        await app.tidy.anchor(user_id, texts.CAPTCHA_NOT_NEEDED, kb.main_menu())
         return
     result = await app.captcha.issue(group_id, user_id, group.title, force=True)
     if result is Issue.LIMIT:
@@ -102,25 +129,58 @@ async def _start_captcha(app: AppContext, group_id: int, user_id: int) -> None:
 @router.message(F.text.func(kb.menu_text(kb.BTN_CANCEL)))
 @router.message(Command("cancel"))
 async def cancel(message: Message, app: AppContext, state: FSMContext) -> None:
+    picker = await state.get_state() in PICKER_STATES
     await state.clear()
-    await app.gw.send_message(message.chat.id, texts.CANCELLED, kb.main_menu())
+    await _consume(message, app)
+    if picker:
+        # Вместо кнопок выбора — снова главное меню.
+        await app.tidy.anchor(message.chat.id, texts.CANCELLED, kb.main_menu())
+    else:
+        await app.tidy.transient(message.chat.id, texts.CANCELLED)
 
 
 @router.message(F.text.func(kb.menu_text(kb.BTN_HELP)))
-@router.message(Command("help"))
+@router.message(Command("help"), F.text.func(lambda t: len(t.split()) == 1))
 async def help_cmd(message: Message, app: AppContext, state: FSMContext) -> None:
     await state.clear()
-    await app.gw.send_message(message.chat.id, texts.help_private(app.bot_username))
+    if not (message.text or "").startswith("/start"):
+        await _consume(message, app)
+    await app.gw.send_message(
+        message.chat.id, texts.help_private(app.bot_username, app.help_url), kb.help_links(app.help_url, app.bot_username)
+    )
+
+
+# ---------- поиск по справке: «помощь мут», «/help бан», «?реклама» ----------
+_SEARCH_PREFIXES = ("/help ", "помощь ", "справка ", "поиск ", "найти ", "?")
+
+
+def _search_query(text: str | None) -> str | None:
+    low = (text or "").strip().lower()
+    for prefix in _SEARCH_PREFIXES:
+        if low.startswith(prefix) and len(low) > len(prefix):
+            return text.strip()[len(prefix):].strip()
+    return None
+
+
+@router.message(F.text.func(_search_query))
+async def help_search(message: Message, app: AppContext) -> None:
+    query = _search_query(message.text) or ""
+    found = help_docs.search(query)
+    await app.gw.send_message(
+        message.chat.id, texts.help_results(query, found), kb.help_links(app.help_url, app.bot_username)
+    )
 
 
 @router.message(F.text.func(kb.menu_text(kb.BTN_GROUPS)))
 @router.message(Command("setup"))
 async def my_groups(message: Message, app: AppContext, state: FSMContext) -> None:
     await state.clear()
+    if not (message.text or "").startswith("/start"):
+        await _consume(message, app)
     await app.repo.mark_started(message.from_user.id)
     groups = await admin_groups(app, message.from_user.id)
     if not groups:
-        await app.gw.send_message(message.chat.id, texts.NO_GROUPS, kb.main_menu())
+        await app.tidy.anchor(message.chat.id, texts.NO_GROUPS, kb.main_menu())
         return
     if len(groups) == 1:
         await send_panel(app, message.chat.id, groups[0].chat_id)
@@ -132,9 +192,10 @@ async def my_groups(message: Message, app: AppContext, state: FSMContext) -> Non
 @router.message(Command("status"))
 async def status(message: Message, app: AppContext, state: FSMContext) -> None:
     await state.clear()
+    await _consume(message, app)
     groups = await admin_groups(app, message.from_user.id)
     if not groups:
-        await app.gw.send_message(message.chat.id, texts.NO_GROUPS, kb.main_menu())
+        await app.tidy.anchor(message.chat.id, texts.NO_GROUPS, kb.main_menu())
         return
     for group in groups[:5]:
         await app.gw.send_message(message.chat.id, await render_status(app, group), kb.back(group.chat_id))
@@ -151,24 +212,26 @@ async def chat_shared(message: Message, app: AppContext, state: FSMContext, bot:
         gid = shared.chat_id
         rights = await app.perms.bot_rights(gid)
         if rights is None or rights.status in ("left", "kicked"):
-            await app.gw.send_message(
-                message.chat.id, texts.error("Бот не попал в группу. Попробуйте ещё раз."), kb.main_menu()
-            )
+            await app.tidy.transient(message.chat.id, texts.error("Бот не попал в группу. Попробуйте ещё раз."))
             return
         if not await app.perms.is_admin(gid, user_id, fresh=True):
-            await app.gw.send_message(message.chat.id, texts.NOT_ADMIN, kb.main_menu())
+            await app.tidy.transient(message.chat.id, texts.NOT_ADMIN)
             return
         group = await app.repo.register_group(gid, shared.title or str(gid))
         need = missing_group_rights(rights)
         note = texts.setup_done(group, need, in_group=False)
         log.info("Группа %s подключена через выбор чата (%s)", gid, user_id)
-        await app.gw.send_message(message.chat.id, note, kb.main_menu())
+        # Если не хватает прав — сообщение остаётся, иначе исчезает само.
+        if need:
+            await app.gw.send_message(message.chat.id, note)
+        else:
+            await app.tidy.transient(message.chat.id, note)
         await send_panel(app, message.chat.id, gid)
         return
 
     if shared.request_id in (kb.REQ_RES_CHANNEL, kb.REQ_RES_GROUP):
         if await state.get_state() != PanelInput.resource.state:
-            await app.gw.send_message(message.chat.id, texts.NOT_IN_INPUT, kb.main_menu())
+            await app.tidy.transient(message.chat.id, texts.NOT_IN_INPUT)
             return
         await _add_resource(message, app, state, bot, shared.chat_id)
 
@@ -176,7 +239,7 @@ async def chat_shared(message: Message, app: AppContext, state: FSMContext, bot:
 @router.message(F.users_shared)
 async def users_shared(message: Message, app: AppContext, state: FSMContext) -> None:
     if await state.get_state() != PanelInput.trusted.state:
-        await app.gw.send_message(message.chat.id, texts.NOT_IN_INPUT, kb.main_menu())
+        await app.tidy.transient(message.chat.id, texts.NOT_IN_INPUT)
         return
     gid = await _target_group(message, app, state)
     if gid is None:
@@ -197,8 +260,12 @@ async def _target_group(message: Message, app: AppContext, state: FSMContext) ->
     """ID группы из состояния, если пользователь всё ещё её администратор."""
     gid = (await state.get_data()).get("group_id")
     if gid is None or not await app.perms.is_admin(gid, message.from_user.id, fresh=True):
+        picker = await state.get_state() in PICKER_STATES
         await state.clear()
-        await app.gw.send_message(message.chat.id, texts.NOT_ADMIN, kb.main_menu())
+        if picker:
+            await app.tidy.anchor(message.chat.id, texts.NOT_ADMIN, kb.main_menu())
+        else:
+            await app.tidy.transient(message.chat.id, texts.NOT_ADMIN)
         return None
     return gid
 
@@ -210,7 +277,7 @@ async def _add_resource(message: Message, app: AppContext, state: FSMContext, bo
     try:
         res = await resolve(bot, app.gw, ident, gid, message.from_user.id)
     except ResourceError as e:
-        await app.gw.send_message(message.chat.id, texts.error(str(e)), kb.pick_resource())
+        await app.tidy.transient(message.chat.id, texts.error(str(e)), delay=8)
         return
     added = await app.repo.add_resource(gid, res.chat_id, res.kind, res.title, res.url, message.from_user.id)
     log.info("Ресурс %s добавлен в группу %s", res.chat_id, gid)
@@ -222,7 +289,7 @@ async def input_resource(message: Message, app: AppContext, state: FSMContext, b
     try:
         ident = parse_identifier(message)
     except ResourceError as e:
-        await app.gw.send_message(message.chat.id, texts.error(str(e)), kb.pick_resource())
+        await app.tidy.transient(message.chat.id, texts.error(str(e)), delay=8)
         return
     await _add_resource(message, app, state, bot, ident)
 
@@ -237,16 +304,16 @@ async def input_trusted(message: Message, app: AppContext, state: FSMContext) ->
     if isinstance(origin, MessageOriginUser):
         user_id = origin.sender_user.id
     elif origin is not None:
-        await app.gw.send_message(
+        await app.tidy.transient(
             message.chat.id,
             texts.error("Пользователь скрыл аккаунт при пересылке. Выберите его кнопкой или пришлите ID."),
-            kb.pick_trusted(),
+            delay=8,
         )
         return
     elif (message.text or "").strip().isdigit():
         user_id = int(message.text.strip())
     if not user_id:
-        await app.gw.send_message(message.chat.id, texts.PICK_TRUSTED, kb.pick_trusted())
+        await app.tidy.transient(message.chat.id, texts.PICK_TRUSTED, delay=8)
         return
     added = await app.repo.add_trusted(gid, user_id, message.from_user.id)
     await _back_to_panel(message, app, state, gid, texts.added_trusted(int(added), int(not added)))
@@ -286,7 +353,7 @@ async def input_captcha(message: Message, app: AppContext, state: FSMContext) ->
     values = _two_ints(message.text)
     problem = validate_captcha(group, *values) if values else "Пришлите два числа, например: 8 10"
     if problem:
-        await app.gw.send_message(message.chat.id, texts.error(problem), kb.cancel_only())
+        await app.tidy.transient(message.chat.id, texts.error(problem), delay=8)
         return
     await app.repo.update_group(gid, captcha_threshold=values[0], flood_window=values[1])
     await _back_to_panel(message, app, state, gid, f"{ce.BADGE} Порог CAPTCHA обновлён.")
@@ -301,7 +368,7 @@ async def input_mute(message: Message, app: AppContext, state: FSMContext) -> No
     values = _two_ints(message.text)
     problem = validate_mute(group, *values) if values else "Пришлите два числа, например: 14 30"
     if problem:
-        await app.gw.send_message(message.chat.id, texts.error(problem), kb.cancel_only())
+        await app.tidy.transient(message.chat.id, texts.error(problem), delay=8)
         return
     await app.repo.update_group(gid, mute_threshold=values[0], mute_minutes=values[1])
     await _back_to_panel(message, app, state, gid, f"{ce.BADGE} Настройки мута обновлены.")

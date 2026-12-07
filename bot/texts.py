@@ -112,7 +112,6 @@ PICK_TRUSTED = (
     f"{ce.PERSON_ADD} <b>Выберите пользователей</b> кнопкой ниже (до 10 сразу).\n"
     "<i>Можно также прислать числовой ID или переслать сообщение пользователя.</i>"
 )
-TYPE_VALUE = f"{ce.SLIDERS} Выберите вариант в сообщении выше или пришлите свои числа."
 
 
 def added_resource(title: str, existed: bool) -> str:
@@ -160,25 +159,97 @@ def welcome_group(group: Group, resources: Sequence[Resource]) -> str:
     return out
 
 
-def help_private(bot_username: str) -> str:
+def help_private(bot_username: str, guide_url: str | None = None) -> str:
+    """Краткая справка; полная — статья в Telegraph (кнопка под сообщением)."""
     return (
-        f"<h3>{ce.INFO} Как пользоваться</h3>"
+        f"<h3>{ce.INFO} Кратко</h3>"
         "<table bordered compact>"
-        "<tr><th>Кнопка</th><th>Что делает</th></tr>"
-        f"<tr><td>{ce.PLUS} {BTN_CONNECT}</td><td>Выбрать группу — Telegram сам добавит бота с правами</td></tr>"
-        f"<tr><td>{ce.GEAR} {BTN_GROUPS}</td><td>Панель настроек ваших групп</td></tr>"
-        f"<tr><td>{ce.GAUGE} {BTN_STATUS}</td><td>Права бота и состояние защиты</td></tr>"
+        f"<tr><td>{ce.MEGAPHONE} Подписка</td><td>пишут только подписчики нужных каналов и групп</td></tr>"
+        f"<tr><td>{ce.SHIELD} Антифлуд</td><td>проверка в личке, затем временный мут</td></tr>"
+        f"<tr><td>{ce.TRASH} Реклама ботов</td><td>удаляет рекламу только в сообщениях ботов</td></tr>"
+        f"<tr><td>{ce.HAND} Модерация</td><td>мут, размут, бан, разбан, кик, удалить, доверие</td></tr>"
         "</table>"
-        "<h4>Обязательные ресурсы</h4>"
-        "<ul>"
-        "<li>Канал — бот должен быть администратором (минимальных прав достаточно).</li>"
-        "<li>Группа — бот должен быть участником.</li>"
-        f"<li>Кнопка «{ce.MEGAPHONE} {BTN_PICK_CHANNEL}» в панели выдаст эти права сама.</li>"
-        "</ul>"
+        "<h4>Команды в группе</h4>"
+        "<p>Ответом на сообщение или с <code>@username</code>: <code>мут 1ч</code>, <code>размут</code>, "
+        "<code>бан 7д спам</code>, <code>разбан</code>, <code>кик</code>, <code>удалить</code>. "
+        "Работают и <code>/mute</code>, <code>!мут</code>, <code>.ban</code>.</p>"
+        "<h4>Поиск</h4>"
+        f"<p>Напишите <code>помощь мут</code> или <code>?реклама</code> — пришлю нужный раздел. "
+        f"В любом чате: <code>@{esc(bot_username)} бан</code>.</p>"
         + _button_rows([_button(add_to_group_url(bot_username), "Добавить в группу", "success", ce.PLUS)])
-        + "<footer>Отписку бот видит сразу, если он администратор ресурса. "
-        "Иначе — при следующем сообщении пользователя.</footer>"
+        + (
+            "<footer>Полная справка со всеми командами — кнопка ниже.</footer>"
+            if guide_url else "<footer>Кнопки внизу экрана прячутся свайпом назад.</footer>"
+        )
     )
+
+
+def help_group(bot_username: str, guide_url: str | None) -> str:
+    text = (
+        f"{ce.INFO} <b>Команды администраторов</b> (ответом на сообщение или с @username):\n"
+        "<code>мут 1ч</code> · <code>размут</code> · <code>бан 7д</code> · <code>разбан</code> · "
+        "<code>кик</code> · <code>удалить</code> · <code>доверие</code>\n"
+        f"Поиск по справке: <code>@{esc(bot_username)} мут</code>"
+    )
+    if guide_url:
+        text += f'\n<a href="{esc(guide_url)}">Полная справка</a>'
+    return text
+
+
+def help_section(section, guide_url: str | None = None) -> str:
+    out = f"<h4>{esc(section.title)}</h4><p><i>{esc(section.summary)}</i></p><ul>"
+    out += "".join(f"<li>{item}</li>" for item in section.items) + "</ul>"
+    return out
+
+
+def help_results(query: str, sections) -> str:
+    if not sections:
+        return (
+            f"<h4>{ce.INFO} Ничего не нашлось</h4>"
+            f"<p>По запросу «{esc(query)}» разделов нет. Попробуйте: <code>мут</code>, <code>бан</code>, "
+            "<code>реклама</code>, <code>подписка</code>, <code>капча</code>.</p>"
+        )
+    return "".join(help_section(sec) for sec in sections)
+
+
+# =====================================================================
+# Модерация (в группе)
+# =====================================================================
+def mod_done(action: str, target: str, duration: str = "", reason: str = "") -> str:
+    lines = {
+        "mute": f"{ce.MUTE} {target} — мут {duration}.",
+        "unmute": f"{ce.BADGE} {target} — мут снят.",
+        "ban": f"{ce.STOP} {target} — бан {duration}.",
+        "unban": f"{ce.BADGE} {target} — бан снят, можно вернуться в группу.",
+        "kick": f"{ce.HAND} {target} — исключён из группы.",
+        "trust": f"{ce.SHIELD_CHECK} {target} — в доверенных.",
+        "untrust": f"{ce.SHIELD} {target} — больше не в доверенных.",
+    }
+    text = lines[action]
+    if reason:
+        text += f"\n<i>Причина: {esc(reason)}</i>"
+    return text
+
+
+MOD_NO_TARGET = (
+    "Кому? Ответьте этой командой на сообщение человека или укажите <code>@username</code> или ID."
+)
+MOD_UNKNOWN_USER = (
+    "Не знаю такого @username: бот запоминает только тех, кто писал при нём. "
+    "Ответьте командой на сообщение человека или укажите его ID."
+)
+MOD_NOT_ADMIN = "Команды модерации доступны только администраторам группы."
+MOD_NO_RIGHT = {
+    "restrict": "Нужно право администратора «Блокировка участников».",
+    "delete": "Нужно право администратора «Удаление сообщений».",
+}
+MOD_PROTECTED = "Эту команду нельзя применить к администратору группы или к самому боту."
+MOD_NO_REPLY = "Ответьте этой командой на сообщение, которое нужно удалить."
+MOD_FAILED = "Telegram не выполнил действие. Проверьте права бота в группе."
+
+
+def mod_bot_rights(need: str) -> str:
+    return f"Боту не хватает прав в группе: {need}."
 
 
 def captcha(group_title: str, question: str) -> str:
@@ -212,6 +283,7 @@ def panel(group: Group, resources: Sequence[Resource]) -> str:
         f"<tr><td>{ce.SHIELD} Антифлуд</td><td>{_on(group.flood_enabled)}</td></tr>"
         f"<tr><td>{ce.PUZZLE} CAPTCHA</td><td>от {group.captcha_threshold} сообщ. за {group.flood_window} с</td></tr>"
         f"<tr><td>{ce.MUTE} Мут</td><td>от {group.mute_threshold} сообщ. → {group.mute_minutes} мин</td></tr>"
+        f"<tr><td>{ce.TRASH} Реклама ботов</td><td>{_on(group.ads_enabled)}</td></tr>"
         "</table>"
     )
 
@@ -274,6 +346,7 @@ def status(
     trusted: int,
     mutes_24h: int,
     captchas_24h: int,
+    ads_24h: int = 0,
 ) -> str:
     rights = f"{ce.BADGE} все нужные права есть" if not need_rights else f"{ce.WARN} не хватает: " + ", ".join(esc(n) for n in need_rights)
     res_rows = "".join(
@@ -285,11 +358,13 @@ def status(
         f"<tr><td>Права бота</td><td>{rights}</td></tr>"
         f"<tr><td>Обязательная подписка</td><td>{_on(group.sub_enabled)}</td></tr>"
         f"<tr><td>Антифлуд</td><td>{_on(group.flood_enabled)}</td></tr>"
+        f"<tr><td>Чистка рекламы ботов</td><td>{_on(group.ads_enabled)}</td></tr>"
         f"<tr><td>Порог CAPTCHA</td><td>{group.captcha_threshold} сообщ. / {group.flood_window} с</td></tr>"
         f"<tr><td>Мут</td><td>от {group.mute_threshold} сообщ. → {group.mute_minutes} мин</td></tr>"
         f"<tr><td>Доверенных</td><td>{trusted}</td></tr>"
         f"<tr><td>CAPTCHA за 24 ч</td><td>{captchas_24h}</td></tr>"
         f"<tr><td>Мутов за 24 ч</td><td>{mutes_24h}</td></tr>"
+        f"<tr><td>Рекламы удалено за 24 ч</td><td>{ads_24h}</td></tr>"
         "</table>"
         f"<h4>Обязательные ресурсы</h4><ul>{res_rows}</ul>"
     )

@@ -104,7 +104,9 @@ async def test_connect_group_via_chat_picker(world):
     group = await app.repo.get_group(GROUP2)
     assert group is not None and group.title == "Новая"
     note = [m for m in session.of(SendMessage) if m.chat_id == ADMIN][-1]
-    assert "подключена" in note.text and isinstance(note.reply_markup, ReplyKeyboardMarkup)
+    # Главное меню не менялось (кнопка выбора — в нём же), поэтому подтверждение
+    # без клавиатуры и исчезает само.
+    assert "подключена" in note.text and note.reply_markup is None
     assert "<table" in session.of(SendRichMessage)[-1].rich_message.html  # панель
 
 

@@ -47,6 +47,10 @@ class FakeGateway:
     sent: list[tuple[int, str, object]] = field(default_factory=list)
     deleted: list[tuple[int, int]] = field(default_factory=list)
     restricted: list[tuple[int, int, int]] = field(default_factory=list)
+    unrestricted: list[tuple[int, int]] = field(default_factory=list)
+    banned: list[tuple[int, int, int]] = field(default_factory=list)
+    unbanned: list[tuple[int, int]] = field(default_factory=list)
+    ephemeral: list[tuple[int, int, str]] = field(default_factory=list)
     member_calls: int = 0
     _next_id: int = 1000
 
@@ -84,6 +88,22 @@ class FakeGateway:
         return True
 
     async def edit_message(self, chat_id: int, message_id: int, text: str, keyboard=None) -> bool:
+        return True
+
+    async def unrestrict(self, chat_id: int, user_id: int) -> bool:
+        self.unrestricted.append((chat_id, user_id))
+        return True
+
+    async def ban(self, chat_id: int, user_id: int, until: int = 0) -> bool:
+        self.banned.append((chat_id, user_id, until))
+        return True
+
+    async def unban(self, chat_id: int, user_id: int) -> bool:
+        self.unbanned.append((chat_id, user_id))
+        return True
+
+    async def send_ephemeral(self, chat_id: int, user_id: int, text: str) -> bool:
+        self.ephemeral.append((chat_id, user_id, text))
         return True
 
     # помощники для проверок

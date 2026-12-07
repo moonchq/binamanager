@@ -26,6 +26,8 @@ class Group(Base):
     # Сообщений за окно (включая уже отправленные), после которых выдаётся мут.
     mute_threshold: Mapped[int] = mapped_column(Integer, default=14)
     mute_minutes: Mapped[int] = mapped_column(Integer, default=30)
+    # Удалять рекламу из сообщений других ботов.
+    ads_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     created_at: Mapped[int] = mapped_column(BigInteger, default=0)
 
 
@@ -100,7 +102,27 @@ class Punishment(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     group_id: Mapped[int] = mapped_column(BigInteger)
     user_id: Mapped[int] = mapped_column(BigInteger)
-    kind: Mapped[str] = mapped_column(String(32))  # captcha | mute | captcha_failed
+    kind: Mapped[str] = mapped_column(String(32))  # captcha | mute | captcha_failed | ad | mod_*
     reason: Mapped[str] = mapped_column(String(255), default="")
     duration: Mapped[int | None] = mapped_column(Integer, nullable=True)  # секунды
     created_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class KnownUser(Base):
+    """@username -> ID для команд модерации («мут @user»): Telegram не даёт
+    ботам искать пользователей по username, поэтому запоминаем тех, кто писал."""
+
+    __tablename__ = "known_users"
+
+    username: Mapped[str] = mapped_column(String(64), primary_key=True)  # в нижнем регистре
+    user_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    updated_at: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class KeyValue(Base):
+    """Служебные значения (страница справки в Telegraph и т.п.)."""
+
+    __tablename__ = "kv"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str] = mapped_column(Text)

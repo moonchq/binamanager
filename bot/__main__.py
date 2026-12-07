@@ -15,18 +15,30 @@ from aiogram.types import BotCommand, BotCommandScopeAllGroupChats, BotCommandSc
 from .config import load_config
 from .context import build_context
 from .database import create_engine, make_sessionmaker
-from .handlers import captcha, group, members, panel, private
+from .handlers import captcha, group, inline, members, moderation, panel, private
+from .help_docs import SECTIONS
 from .repository import Repository
+from .services.telegraph import publish_help
 from .telegram_gateway import AiogramGateway, RateLimitMiddleware
 
 log = logging.getLogger("bot")
 
-# Команды оставлены для привычки, но всё доступно кнопками:
-# в личке — главное меню под полем ввода, в группе — inline-кнопки.
-PRIVATE_COMMANDS = [BotCommand(command="start", description="Главное меню")]
+# В личке всё доступно кнопками; команды — для привычки.
+PRIVATE_COMMANDS = [
+    BotCommand(command="start", description="Главное меню"),
+    BotCommand(command="help", description="Справка и поиск: /help мут"),
+]
+# В группе у каждой команды есть русские алиасы без слэша: мут, бан, кик…
 GROUP_COMMANDS = [
+    BotCommand(command="mute", description="Мут: ответом или @user, срок 30м/2ч/1д"),
+    BotCommand(command="unmute", description="Снять мут"),
+    BotCommand(command="ban", description="Бан (срок необязателен)"),
+    BotCommand(command="unban", description="Снять бан"),
+    BotCommand(command="kick", description="Исключить, можно вернуться"),
+    BotCommand(command="del", description="Удалить сообщение (ответом)"),
     BotCommand(command="setup", description="Подключить защиту"),
     BotCommand(command="status", description="Состояние защиты"),
+    BotCommand(command="help", description="Справка"),
 ]
 
 
@@ -43,9 +55,27 @@ async def on_error(event: ErrorEvent) -> bool:
     return True
 
 
+async def _configure_bot(bot: Bot) -> None:
+    """Режимы бота, без которых не работают новые функции:
+    * Bot-to-Bot — чтобы видеть сообщения других ботов (чистка рекламы;
+      Telegram присылает их ботам-администраторам группы);
+    * inline — поиск по справке «@бот мут» в любом чате."""
+    try:
+        await bot.set_my_settings(
+            can_communicate_with_bots=True,
+            supports_inline_queries=True,
+            inline_query_placeholder="Поиск по справке: мут, бан, реклама…",
+        )
+    except TelegramBadRequest as e:
+        log.warning("setMySettings: %s — включите Bot-to-Bot и inline в @BotFather", e.message)
+
+
 def build_dispatcher() -> Dispatcher:
     dp = Dispatcher(storage=MemoryStorage())
-    dp.include_routers(group.router, private.router, panel.router, captcha.router, members.router)
+    # moderation раньше group: команды обрабатываются до общей проверки сообщений.
+    dp.include_routers(
+        moderation.router, group.router, private.router, panel.router, captcha.router, members.router, inline.router
+    )
     dp.errors.register(on_error)
     return dp
 
@@ -70,6 +100,8 @@ async def main() -> None:
 
     await bot.set_my_commands(PRIVATE_COMMANDS, scope=BotCommandScopeAllPrivateChats())
     await bot.set_my_commands(GROUP_COMMANDS, scope=BotCommandScopeAllGroupChats())
+    await _configure_bot(bot)
+    app.help_url = await publish_help(repo, me.username or "", SECTIONS)
 
     dp = build_dispatcher()
     allowed = dp.resolve_used_update_types()  # включает chat_member — без него Telegram его не пришлёт
@@ -77,6 +109,7 @@ async def main() -> None:
     try:
         await dp.start_polling(bot, app=app, allowed_updates=allowed)
     finally:
+        await app.tidy.close()
         await bot.session.close()
         await engine.dispose()
 
