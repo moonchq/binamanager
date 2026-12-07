@@ -43,7 +43,7 @@ def sub_notice(user_id: int, name: str, missing: Sequence[Resource], rules_url: 
     return (
         f"🔒 {mention(user_id, name)}, сообщение удалено.\n"
         f"Чтобы писать в группе, подпишитесь:\n{items}\n\n"
-        f'<i>После подписки просто отправьте сообщение ещё раз.</i> <a href="{esc(rules_url)}">Правила</a>'
+        f'<a href="{esc(rules_url)}">Правила</a>'
     )
 
 
