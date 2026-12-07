@@ -3,9 +3,13 @@
 Формат:  <команда> [кто] [срок] [причина]
   команда  — /mute, !мут, .мут или просто «мут» (см. ALIASES);
   кто      — ответ на сообщение, @username, ID или упоминание;
-  срок     — 30м, 2ч, 1д, 1н, «1 час», «навсегда» (по умолчанию: мут — из
-             настроек группы, бан — навсегда);
+  срок     — число без единицы — часы: «мут 30» = 30 часов;
+             минуты: 30м, 30 м, 30мин, 30 мин, 30минут, 30 минут;
+             часы: 2ч, 2 часа; дни: 1д, 1 день, 3дня; недели: 1н, 2 недели;
+             «навсегда». Без срока: мут — 1 час, бан — навсегда;
   причина  — остальной текст.
+
+«мут?» (любая команда со знаком вопроса) — подсказка, как пользоваться.
 
 Команда без префикса («мут») срабатывает, только если понятно, к кому она
 относится: в ответ на сообщение или с @username/ID — иначе это обычная речь."""
@@ -23,32 +27,46 @@ ALIASES: dict[str, tuple[str, ...]] = {
     "unban": ("unban", "разбан", "разбанить", "анбан", "разблок"),
     "kick": ("kick", "кик", "кикнуть", "выгнать", "исключить"),
     "del": ("del", "удалить", "дел", "delete"),
+    "warn": ("warn", "варн", "пред", "предупреждение", "предупредить"),
+    "unwarn": ("unwarn", "разварн", "анварн", "снять варн"),
+    "warns": ("warns", "варны", "преды", "предупреждения"),
     "trust": ("trust", "доверие", "доверять", "+доверие"),
     "untrust": ("untrust", "недоверие", "-доверие", "убрать доверие"),
+    "promote": ("promote", "назначить", "повысить", "дать ранг"),
+    "demote": ("demote", "разжаловать", "понизить", "снять ранг"),
+    "staff": ("staff", "ранги", "админы", "модераторы", "состав"),
+    "rank": ("rank", "ранг", "мой ранг", "кто я"),
+    "report": ("report", "репорт", "жалоба", "пожаловаться"),
 }
-_LOOKUP = {alias: action for action, names in ALIASES.items() for alias in names if " " not in alias}
+_LOOKUP = {alias: action for action, names in ALIASES.items() for alias in names}
 
-# Какое право администратора нужно для действия.
-NEEDS_RIGHT = {
+# Команды, которым нужен адресат.
+NEEDS_TARGET = {"mute", "unmute", "ban", "unban", "kick", "warn", "unwarn", "trust", "untrust", "promote", "demote"}
+# Команды, которые работают без адресата и без префикса только как отдельное слово.
+STANDALONE = {"staff", "rank", "warns"}
+# Какое право нужно самому боту в Telegram.
+BOT_RIGHT = {
     "mute": "restrict", "unmute": "restrict", "ban": "restrict", "unban": "restrict", "kick": "restrict",
-    "del": "delete", "trust": None, "untrust": None,
+    "del": "delete", "warn": "restrict",
 }
-# Действия, которые нельзя применять к администраторам.
-PUNISHING = {"mute", "ban", "kick"}
+# Действия, которые нельзя применять к администраторам Telegram (Telegram не даст).
+PUNISHING = {"mute", "ban", "kick", "warn"}
 
 FOREVER = 0
+MUTE_DEFAULT = 3600  # «мут» без срока — на час
+BAN_DEFAULT = FOREVER  # «бан» без срока — навсегда
 MIN_SECONDS = 60
 MAX_SECONDS = 366 * 86400  # дольше Telegram считает «навсегда»
 
-_UNITS = {
-    "s": 1, "с": 1, "сек": 1, "секунд": 1, "секунды": 1, "секунду": 1,
-    "m": 60, "min": 60, "м": 60, "мин": 60, "минут": 60, "минуты": 60, "минуту": 60,
-    "h": 3600, "ч": 3600, "час": 3600, "часа": 3600, "часов": 3600,
-    "d": 86400, "д": 86400, "дн": 86400, "день": 86400, "дня": 86400, "дней": 86400,
-    "w": 604800, "н": 604800, "нед": 604800, "неделя": 604800, "недели": 604800, "недель": 604800, "неделю": 604800,
-}
+_MINUTE = ("м", "мин", "минута", "минуты", "минут", "минуту", "m", "min", "mins", "minute", "minutes")
+_HOUR = ("ч", "час", "часа", "часов", "h", "hr", "hour", "hours")
+_DAY = ("д", "дн", "день", "дня", "дней", "сут", "суток", "сутки", "d", "day", "days")
+_WEEK = ("н", "нед", "неделя", "недели", "недель", "неделю", "w", "week", "weeks")
+_SECOND = ("с", "сек", "секунд", "секунды", "секунду", "s", "sec")
+_UNITS = {u: size for units, size in ((_SECOND, 1), (_MINUTE, 60), (_HOUR, 3600), (_DAY, 86400), (_WEEK, 604800))
+          for u in units}
 _FOREVER_WORDS = {"навсегда", "forever", "perm", "вечно", "0"}
-_DURATION = re.compile(r"^(\d{1,6})([a-zа-я]*)$")
+_DURATION = re.compile(r"^(\d{1,4})([a-zа-я]*)\.?$")
 _USER_ID = re.compile(r"^\d{5,}$")
 _USERNAME = re.compile(r"^@[A-Za-z][A-Za-z0-9_]{3,31}$")
 
@@ -57,17 +75,19 @@ _USERNAME = re.compile(r"^@[A-Za-z][A-Za-z0-9_]{3,31}$")
 class ModCommand:
     action: str
     explicit: bool  # с префиксом / ! .
+    hint: bool = False  # «мут?» — показать подсказку
     username: str | None = None
     user_id: int | None = None
     duration: int | None = None  # секунды, 0 — навсегда, None — по умолчанию
     reason: str = ""
+    rank_text: str = ""  # для «назначить»
 
 
 def parse_duration(tokens: list[str]) -> tuple[int | None, int]:
-    """(секунды или None, сколько токенов занято)."""
+    """(секунды или None, сколько токенов занято). Число без единицы — часы."""
     if not tokens:
         return None, 0
-    first = tokens[0].lower()
+    first = tokens[0].lower().rstrip(",")
     if first in _FOREVER_WORDS:
         return FOREVER, 1
     m = _DURATION.match(first)
@@ -75,10 +95,12 @@ def parse_duration(tokens: list[str]) -> tuple[int | None, int]:
         return None, 0
     value, unit = int(m.group(1)), m.group(2)
     used = 1
-    if not unit and len(tokens) > 1 and tokens[1].lower() in _UNITS:
-        unit, used = tokens[1].lower(), 2
+    if not unit and len(tokens) > 1:
+        nxt = tokens[1].lower().rstrip(".,")
+        if nxt in _UNITS:
+            unit, used = nxt, 2
     if not unit:
-        unit = "м"  # просто число — минуты
+        unit = "ч"
     if unit not in _UNITS:
         return None, 0
     return value * _UNITS[unit], used
@@ -90,17 +112,6 @@ def clamp_duration(seconds: int) -> int:
     return max(seconds, MIN_SECONDS)
 
 
-def format_duration(seconds: int) -> str:
-    if seconds == FOREVER:
-        return "навсегда"
-    for size, names in ((604800, ("неделю", "недели", "недель")), (86400, ("день", "дня", "дней")),
-                        (3600, ("час", "часа", "часов")), (60, ("минуту", "минуты", "минут"))):
-        if seconds % size == 0 or (size == 60 and seconds >= 60):
-            n = seconds // size
-            return f"на {n} {_plural(n, names)}"
-    return f"на {seconds} с"
-
-
 def _plural(n: int, forms: tuple[str, str, str]) -> str:
     if n % 10 == 1 and n % 100 != 11:
         return forms[0]
@@ -109,37 +120,69 @@ def _plural(n: int, forms: tuple[str, str, str]) -> str:
     return forms[2]
 
 
+def format_duration(seconds: int) -> str:
+    if seconds == FOREVER:
+        return "навсегда"
+    for size, names in ((604800, ("неделю", "недели", "недель")), (86400, ("день", "дня", "дней")),
+                        (3600, ("час", "часа", "часов"))):
+        if seconds % size == 0:
+            n = seconds // size
+            return f"на {n} {_plural(n, names)}"
+    n = max(1, seconds // 60)
+    return f"на {n} {_plural(n, ('минуту', 'минуты', 'минут'))}"
+
+
+def _head(tokens: list[str], bot_username: str) -> tuple[str | None, int, bool, bool]:
+    """(действие, сколько слов заняла команда, explicit, hint)."""
+    first = tokens[0]
+    explicit = first[0] in "/!."
+    if explicit:
+        first = first[1:]
+    hint = False
+    if first.endswith("?"):
+        first, hint = first.rstrip("?"), True
+    if "@" in first:  # /mute@botname
+        first, _, mentioned = first.partition("@")
+        if mentioned.lower() != bot_username.lower():
+            return None, 0, explicit, hint
+    first = first.lower()
+    if len(tokens) > 1:
+        second = tokens[1].lower()
+        two = f"{first} {second.rstrip('?')}"
+        if two in _LOOKUP:
+            return _LOOKUP[two], 2, explicit, hint or second.endswith("?")
+    return _LOOKUP.get(first), 1, explicit, hint
+
+
 def parse(text: str | None, bot_username: str) -> ModCommand | None:
-    if not text:
+    if not text or not text.strip():
         return None
     tokens = text.split()
-    if not tokens:
-        return None
-    head = tokens[0]
-    explicit = head[0] in "/!."
-    if explicit:
-        head = head[1:]
-    if "@" in head:  # /mute@botname
-        head, _, mentioned = head.partition("@")
-        if mentioned.lower() != bot_username.lower():
-            return None
-    action = _LOOKUP.get(head.lower())
-    rest = tokens[1:]
-    if action is None and len(tokens) > 1:
-        # «убрать доверие» — алиас из двух слов
-        two = f"{tokens[0].lower()} {tokens[1].lower()}"
-        if two in ("убрать доверие",):
-            action, rest = "untrust", tokens[2:]
+    action, used, explicit, hint = _head(tokens, bot_username)
     if action is None:
         return None
-    cmd = ModCommand(action=action, explicit=explicit)
-    if rest and _USERNAME.match(rest[0]):
-        cmd.username, rest = rest[0][1:], rest[1:]
-    elif rest and _USER_ID.match(rest[0]):
-        cmd.user_id, rest = int(rest[0]), rest[1:]
+    rest = tokens[used:]
+    if rest and rest[0] == "?":  # «мут ?»
+        hint, rest = True, rest[1:]
+    cmd = ModCommand(action=action, explicit=explicit, hint=hint)
+    if hint:
+        return cmd
+    # Адресат может стоять где угодно среди первых слов: «назначить модератором @user».
+    for i, tok in enumerate(rest[:3]):
+        if _USERNAME.match(tok):
+            cmd.username = tok[1:]
+        elif _USER_ID.match(tok):
+            cmd.user_id = int(tok)
+        else:
+            continue
+        rest = rest[:i] + rest[i + 1:]
+        break
     if action in ("mute", "ban"):
-        seconds, used = parse_duration(rest)
-        if used:
-            cmd.duration, rest = seconds, rest[used:]
+        seconds, n = parse_duration(rest)
+        if n:
+            cmd.duration, rest = seconds, rest[n:]
+    if action == "promote":
+        cmd.rank_text = " ".join(rest)
+        return cmd
     cmd.reason = " ".join(rest)[:200]
     return cmd

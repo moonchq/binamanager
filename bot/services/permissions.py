@@ -20,6 +20,7 @@ class Permissions:
     ) -> None:
         self.gw = gw
         self._admins: TTLCache[bool] = TTLCache(clock=clock)
+        self._members: TTLCache[MemberInfo] = TTLCache(clock=clock)
         self.owner_ids = frozenset(owner_ids)
 
     def is_owner(self, user_id: int) -> bool:
@@ -44,8 +45,24 @@ class Permissions:
         self._admins.set(key, info.is_admin, ADMIN_TTL)
         return info.is_admin
 
+    async def member(self, chat_id: int, user_id: int, fresh: bool = False) -> MemberInfo | None:
+        """Статус участника в Telegram (кэш на ADMIN_TTL). None — чат недоступен."""
+        key = (chat_id, user_id)
+        if not fresh:
+            cached = self._members.get(key)
+            if cached is not None:
+                return cached
+        try:
+            info = await self.gw.get_member(chat_id, user_id)
+        except ChatUnavailable:
+            return None
+        self._members.set(key, info, ADMIN_TTL)
+        self._admins.set(key, info.is_admin, ADMIN_TTL)
+        return info
+
     def invalidate(self, chat_id: int, user_id: int) -> None:
         self._admins.pop((chat_id, user_id))
+        self._members.pop((chat_id, user_id))
 
     async def bot_rights(self, chat_id: int) -> MemberInfo | None:
         try:

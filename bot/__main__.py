@@ -15,7 +15,7 @@ from aiogram.types import BotCommand, BotCommandScopeAllGroupChats, BotCommandSc
 from .config import load_config
 from .context import build_context
 from .database import create_engine, make_sessionmaker
-from .handlers import captcha, group, inline, members, moderation, panel, private
+from .handlers import captcha, group, inline, members, moderation, panel, private, reports
 from .help_docs import SECTIONS
 from .repository import Repository
 from .services.telegraph import publish_help
@@ -30,15 +30,22 @@ PRIVATE_COMMANDS = [
 ]
 # В группе у каждой команды есть русские алиасы без слэша: мут, бан, кик…
 GROUP_COMMANDS = [
-    BotCommand(command="mute", description="Мут: ответом или @user, срок 30м/2ч/1д"),
+    BotCommand(command="report", description="Пожаловаться модераторам (ответом)"),
+    BotCommand(command="mute", description="Мут: без срока — 1 час, 30 — 30 часов, 30м"),
     BotCommand(command="unmute", description="Снять мут"),
-    BotCommand(command="ban", description="Бан (срок необязателен)"),
+    BotCommand(command="ban", description="Бан: без срока — навсегда"),
     BotCommand(command="unban", description="Снять бан"),
     BotCommand(command="kick", description="Исключить, можно вернуться"),
+    BotCommand(command="warn", description="Предупреждение"),
+    BotCommand(command="unwarn", description="Снять предупреждение"),
     BotCommand(command="del", description="Удалить сообщение (ответом)"),
+    BotCommand(command="staff", description="Состав модерации"),
+    BotCommand(command="rank", description="Мой ранг"),
+    BotCommand(command="promote", description="Назначить ранг"),
+    BotCommand(command="demote", description="Снять ранг"),
     BotCommand(command="setup", description="Подключить защиту"),
     BotCommand(command="status", description="Состояние защиты"),
-    BotCommand(command="help", description="Справка"),
+    BotCommand(command="help", description="Справка; подсказка по команде: /mute?"),
 ]
 
 
@@ -74,7 +81,8 @@ def build_dispatcher() -> Dispatcher:
     dp = Dispatcher(storage=MemoryStorage())
     # moderation раньше group: команды обрабатываются до общей проверки сообщений.
     dp.include_routers(
-        moderation.router, group.router, private.router, panel.router, captcha.router, members.router, inline.router
+        moderation.router, group.router, private.router, panel.router, reports.router, captcha.router,
+        members.router, inline.router
     )
     dp.errors.register(on_error)
     return dp

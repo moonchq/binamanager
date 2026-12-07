@@ -13,7 +13,8 @@ from .. import keyboards as kb
 from .. import texts
 from ..context import AppContext
 from ..services.permissions import missing_group_rights
-from .common import admin_groups, render_status
+from ..services.ranks import TITLES
+from .common import admin_groups, can_configure, connect_group, render_status
 from .private import PICKER_STATES, PanelInput, validate_captcha, validate_mute
 
 log = logging.getLogger(__name__)
@@ -32,8 +33,8 @@ async def _authorized(cb: CallbackQuery, app: AppContext, gid: int) -> bool:
     if await app.repo.get_group(gid) is None:
         await cb.answer("Группа не подключена.", show_alert=True)
         return False
-    if not await app.perms.is_admin(gid, cb.from_user.id, fresh=True):
-        await cb.answer("Только для администраторов этой группы.", show_alert=True)
+    if not await can_configure(app, gid, cb.from_user.id):
+        await cb.answer("Настройки доступны владельцу, заместителю и главному администратору.", show_alert=True)
         return False
     return True
 
@@ -69,7 +70,7 @@ async def connect_from_group(cb: CallbackQuery, app: AppContext) -> None:
     if not await app.perms.is_admin(gid, cb.from_user.id, fresh=True):
         await cb.answer("Подключить защиту может только администратор группы.", show_alert=True)
         return
-    group = await app.repo.register_group(gid, cb.message.chat.title or str(gid))
+    group = await connect_group(app, gid, cb.message.chat.title or str(gid), cb.from_user.id, cb.from_user.full_name)
     need = missing_group_rights(await app.perms.bot_rights(gid))
     await _edit(cb, app, texts.setup_done(group, need), kb.open_settings(app.bot_username))
     await cb.answer("Готово! Настройки — в личке с ботом.")
@@ -121,6 +122,12 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
         await _show_panel(cb, app, gid)
         await cb.answer("Чистка рекламы ботов " + ("выключена" if group.ads_enabled else "включена"))
         return
+    if action == "logoff":
+        await app.repo.update_group(gid, log_chat_id=None)
+        await _leave_input(cb, app, state)
+        await _show_panel(cb, app, gid)
+        await cb.answer(texts.JOURNAL_OFF)
+        return
     if action == "list":
         await _edit(cb, app, texts.resources_list(group, await app.repo.list_resources(gid)), kb.back(gid))
     elif action == "status":
@@ -145,6 +152,15 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
         await state.set_state(PanelInput.captcha)
         await state.update_data(group_id=gid)
         await _edit(cb, app, texts.ask_captcha(group), kb.captcha_presets(gid))
+    elif action == "warns":
+        await _edit(cb, app, texts.warns_view(group), kb.warn_presets(group))
+    elif action == "ranks":
+        await _edit(cb, app, texts.ranks_view(group, await app.ranks.staff(gid), TITLES), kb.back(gid))
+    elif action == "log":
+        await state.set_state(PanelInput.journal)
+        await state.update_data(group_id=gid)
+        await _edit(cb, app, texts.journal_view(group), kb.journal(group))
+        app.tidy.junk(chat_id, await app.gw.send_message(chat_id, texts.PICK_LOG, kb.pick_log()))
     elif action == "mute":
         await state.set_state(PanelInput.mute)
         await state.update_data(group_id=gid)
@@ -166,6 +182,10 @@ async def preset_value(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
     if kind == "c":
         problem = validate_captcha(group, a, b)
         fields = dict(captcha_threshold=a, flood_window=b)
+    elif kind == "w":
+        ok = (a, b) in kb.WARN_PRESETS
+        problem = None if ok else "Неизвестный вариант."
+        fields = dict(warn_limit=a, warn_mute_minutes=b)
     else:
         problem = validate_mute(group, a, b)
         fields = dict(mute_threshold=a, mute_minutes=b)

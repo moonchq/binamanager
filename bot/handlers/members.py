@@ -15,6 +15,7 @@ from .. import keyboards, texts
 from ..context import AppContext
 from ..services.permissions import missing_group_rights
 from ..telegram_gateway import member_info_from
+from .common import connect_group
 
 log = logging.getLogger(__name__)
 router = Router(name="members")
@@ -51,7 +52,7 @@ async def on_my_chat_member(event: ChatMemberUpdated, app: AppContext) -> None:
         adder = event.from_user
         if adder and await app.perms.is_admin(chat_id, adder.id, fresh=True):
             # Добавил администратор — подключаем сразу, без команд.
-            group = await app.repo.register_group(chat_id, event.chat.title or str(chat_id))
+            group = await connect_group(app, chat_id, event.chat.title or str(chat_id), adder.id, adder.full_name)
             await app.gw.send_message(
                 chat_id, texts.setup_done(group, missing_group_rights(info)), keyboards.open_settings(app.bot_username)
             )

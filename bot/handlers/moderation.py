@@ -1,4 +1,8 @@
-"""Группа: команды модерации (мут, бан, кик…) и чистка рекламы ботов."""
+"""Группа: команды модерации (мут, бан, кик, варны, ранги, жалобы),
+подсказки «мут?» и чистка рекламы ботов.
+
+Кто что может — services/ranks.py. Команда без префикса от участника без
+ранга — обычное сообщение (его проверит защита группы)."""
 
 from __future__ import annotations
 
@@ -9,18 +13,33 @@ from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.filters import Filter
 from aiogram.types import Message, User
 
-from .. import texts
+from .. import help_docs, texts
+from .. import keyboards as kb
 from ..context import AppContext
 from ..rich import mention
 from ..services import ads
-from ..services.moderation import NEEDS_RIGHT, PUNISHING, ModCommand, clamp_duration, format_duration, parse
+from ..services.moderation import (
+    BAN_DEFAULT,
+    BOT_RIGHT,
+    FOREVER,
+    MUTE_DEFAULT,
+    PUNISHING,
+    ModCommand,
+    clamp_duration,
+    format_duration,
+    parse,
+)
+from ..services.ranks import MODERATOR_MAX_MUTE, REQUIRED, TITLES, Rank, can_act_on, can_assign, parse_rank
+from ..services.reports import MAX_RECIPIENTS, Report, message_link
 
 log = logging.getLogger(__name__)
 router = Router(name="moderation")
 router.message.filter(F.chat.type.in_({"group", "supergroup"}))
 router.edited_message.filter(F.chat.type.in_({"group", "supergroup"}))
 
-DEFAULT_MUTE_MINUTES = 30
+WARN_TTL = 30 * 86400  # предупреждение действует 30 дней
+DEFAULT_WARN_LIMIT = 3
+DEFAULT_WARN_MUTE = 1440  # минут
 
 
 # ---------- чистка рекламы ботов ----------
@@ -44,6 +63,10 @@ async def remove_bot_ad(app: AppContext, message: Message) -> bool:
     if await app.gw.delete_message(message.chat.id, message.message_id):
         await app.repo.add_punishment(group.chat_id, author.id, "ad", verdict.reason)
         log.info("Реклама бота @%s удалена в %s: %s", author.username, group.chat_id, verdict.reason)
+        bot_name = f"@{author.username}" if author.username else author.full_name
+        await app.journal.write(group.chat_id, texts.log_entry("ad", group.title, [
+            f"Бот: {mention(author.id, bot_name)}", f"Признак: {verdict.reason}",
+        ]))
     return True
 
 
@@ -53,7 +76,7 @@ async def edited_bot_message(message: Message, app: AppContext) -> None:
     await remove_bot_ad(app, message)
 
 
-# ---------- команды модерации ----------
+# ---------- общее ----------
 class ModCommandFilter(Filter):
     async def __call__(self, message: Message, app: AppContext) -> bool | dict:
         if message.from_user is None or message.from_user.is_bot:
@@ -74,6 +97,15 @@ def _name(user: User) -> str:
     return user.full_name or (f"@{user.username}" if user.username else str(user.id))
 
 
+def _real_reply(message: Message) -> Message | None:
+    """В темах форума Telegram подставляет «ответ» на служебное сообщение
+    о создании темы — это не ответ человеку."""
+    reply = message.reply_to_message
+    if reply is None or reply.forum_topic_created is not None:
+        return None
+    return reply
+
+
 async def _resolve_target(app: AppContext, message: Message, cmd: ModCommand) -> tuple[int, str] | str | None:
     """(id, имя) цели, текст ошибки или None — цель не указана."""
     reply = _real_reply(message)
@@ -90,28 +122,6 @@ async def _resolve_target(app: AppContext, message: Message, cmd: ModCommand) ->
     return None
 
 
-def _real_reply(message: Message) -> Message | None:
-    """В темах форума Telegram подставляет «ответ» на служебное сообщение
-    о создании темы — это не ответ человеку."""
-    reply = message.reply_to_message
-    if reply is None or reply.forum_topic_created is not None:
-        return None
-    return reply
-
-
-async def _actor_allowed(app: AppContext, chat_id: int, user_id: int, right: str | None) -> str | None:
-    if app.perms.is_owner(user_id):
-        return None
-    info = await app.gw.get_member(chat_id, user_id)
-    if not info.is_admin:
-        return texts.MOD_NOT_ADMIN
-    if right == "restrict" and not info.can_restrict_members:
-        return texts.MOD_NO_RIGHT["restrict"]
-    if right == "delete" and not info.can_delete_messages:
-        return texts.MOD_NO_RIGHT["delete"]
-    return None
-
-
 async def _bot_allowed(app: AppContext, chat_id: int, right: str | None) -> str | None:
     info = await app.perms.bot_rights(chat_id)
     if right == "restrict" and not (info and info.can_restrict_members):
@@ -121,6 +131,28 @@ async def _bot_allowed(app: AppContext, chat_id: int, right: str | None) -> str 
     return None
 
 
+async def _protected(app: AppContext, chat_id: int, actor_rank: Rank, target_id: int) -> str | None:
+    """Можно ли наказать цель: не бот, ранг ниже, не администратор Telegram."""
+    if target_id == app.gw.bot_id:
+        return texts.MOD_PROTECTED
+    if not can_act_on(actor_rank, await app.ranks.of(chat_id, target_id, fresh=True)):
+        return texts.MOD_TARGET_HIGHER
+    info = await app.perms.member(chat_id, target_id, fresh=True)
+    if info is not None and info.is_admin:
+        return texts.MOD_PROTECTED  # Telegram не даёт ограничивать администраторов
+    return None
+
+
+async def _journal(app: AppContext, message: Message, kind: str, target: tuple[int, str] | None,
+                   *lines: str) -> None:
+    actor = message.from_user
+    entry = [f"Кто: {mention(actor.id, _name(actor))}"]
+    if target:
+        entry.append(f"Кому: {mention(target[0], target[1])} (ID <code>{target[0]}</code>)")
+    await app.journal.write(message.chat.id, texts.log_entry(kind, message.chat.title or "", [*entry, *lines]))
+
+
+# ---------- команды ----------
 @router.message(ModCommandFilter())
 async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None:
     chat_id = message.chat.id
@@ -129,25 +161,29 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
             await app.tidy.transient(chat_id, texts.ANONYMOUS_ADMIN, delay=15)
             return
         raise SkipHandler()
-    actor = message.from_user.id
-    # Не администратор — это обычное сообщение, его проверит защита группы.
-    if not await app.perms.is_admin(chat_id, actor, fresh=True):
-        raise SkipHandler()
+    actor = message.from_user
+    rank = await app.ranks.of(chat_id, actor.id, fresh=True)
+    action = cmd.action
 
-    right = NEEDS_RIGHT[cmd.action]
-    if cmd.action == "del":
-        reply = _real_reply(message)
-        if reply is None:
-            if cmd.explicit:
-                await _tell(app, message, texts.MOD_NO_REPLY)
-                return
+    if cmd.hint:
+        section = help_docs.BY_ACTION[action]
+        await _tell(app, message, texts.cmd_hint(section, action, TITLES[rank], rank >= REQUIRED[action]))
+        if rank == Rank.NONE:
+            raise SkipHandler()  # дальше — обычная проверка сообщения
+        return
+    if action == "report":
+        await _report(app, message, cmd)
+        return
+    if action in ("staff", "rank", "warns"):
+        await _info(app, message, cmd, rank)
+        if rank == Rank.NONE:
             raise SkipHandler()
-        problem = await _actor_allowed(app, chat_id, actor, right) or await _bot_allowed(app, chat_id, right)
-        if problem:
-            await _tell(app, message, problem)
-            return
-        await app.gw.delete_message(chat_id, reply.message_id)
-        await app.gw.delete_message(chat_id, message.message_id)
+        return
+    if rank == Rank.NONE:
+        raise SkipHandler()  # не модератор — обычное сообщение
+
+    if action == "del":
+        await _delete(app, message, cmd)
         return
 
     target = await _resolve_target(app, message, cmd)
@@ -159,57 +195,257 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
     if isinstance(target, str):
         await _tell(app, message, target)
         return
-    target_id, target_name = target
+    if action == "promote" and parse_rank(cmd.rank_text) is None and not cmd.explicit:
+        raise SkipHandler()  # «повысить …» в разговоре
+    if rank < REQUIRED[action]:
+        await _tell(app, message, texts.mod_rank_low(TITLES[REQUIRED[action]]))
+        return
+    if action in ("promote", "demote"):
+        await _set_rank(app, message, cmd, rank, target)
+        return
 
-    problem = await _actor_allowed(app, chat_id, actor, right) or await _bot_allowed(app, chat_id, right)
+    target_id, target_name = target
+    if action in PUNISHING:
+        problem = await _protected(app, chat_id, rank, target_id)
+        if problem:
+            await _tell(app, message, problem)
+            return
+    problem = await _bot_allowed(app, chat_id, BOT_RIGHT.get(action))
     if problem:
         await _tell(app, message, problem)
         return
-    if cmd.action in PUNISHING:
-        protected = target_id == app.gw.bot_id or app.perms.is_owner(target_id)
-        if not protected:
-            protected = (await app.gw.get_member(chat_id, target_id)).is_admin
-        if protected:
-            await _tell(app, message, texts.MOD_PROTECTED)
-            return
+    if action == "warn":
+        await _warn(app, message, cmd, target)
+        return
+    if action == "unwarn":
+        await _unwarn(app, message, target)
+        return
 
     who = mention(target_id, target_name)
-    group = await app.repo.get_group(chat_id)
     now = app.repo.now()
     duration = ""
     ok = True
-    if cmd.action == "mute":
-        default = (group.mute_minutes if group else DEFAULT_MUTE_MINUTES) * 60
-        seconds = clamp_duration(cmd.duration if cmd.duration is not None else default)
+    if action == "mute":
+        seconds = clamp_duration(cmd.duration if cmd.duration is not None else MUTE_DEFAULT)
+        if rank == Rank.MODERATOR and (seconds == FOREVER or seconds > MODERATOR_MAX_MUTE):
+            await _tell(app, message, texts.MOD_MODERATOR_LIMIT)
+            return
         ok = await app.gw.restrict(chat_id, target_id, now + seconds if seconds else 0)
         duration = format_duration(seconds)
         if ok:
             await app.repo.add_punishment(chat_id, target_id, "mod_mute", cmd.reason, seconds or None)
-    elif cmd.action == "unmute":
+    elif action == "unmute":
         ok = await app.gw.unrestrict(chat_id, target_id)
         if ok:
             app.flood.reset(chat_id, target_id)
             await app.repo.set_flood_state(chat_id, target_id, "normal")
-    elif cmd.action == "ban":
-        seconds = clamp_duration(cmd.duration if cmd.duration is not None else 0)
+    elif action == "ban":
+        seconds = clamp_duration(cmd.duration if cmd.duration is not None else BAN_DEFAULT)
         ok = await app.gw.ban(chat_id, target_id, now + seconds if seconds else 0)
         duration = format_duration(seconds)
         if ok:
             await app.repo.add_punishment(chat_id, target_id, "mod_ban", cmd.reason, seconds or None)
-    elif cmd.action == "unban":
+    elif action == "unban":
         ok = await app.gw.unban(chat_id, target_id)
-    elif cmd.action == "kick":
+    elif action == "kick":
         ok = await app.gw.ban(chat_id, target_id) and await app.gw.unban(chat_id, target_id)
         if ok:
             await app.repo.add_punishment(chat_id, target_id, "mod_kick", cmd.reason)
-    elif cmd.action == "trust":
-        await app.repo.add_trusted(chat_id, target_id, actor)
-    elif cmd.action == "untrust":
+    elif action == "trust":
+        await app.repo.add_trusted(chat_id, target_id, actor.id)
+    elif action == "untrust":
         await app.repo.remove_trusted(chat_id, target_id)
 
     if not ok:
         await _tell(app, message, texts.MOD_FAILED)
         return
-    log.info("Модерация %s: %s -> %s в %s", cmd.action, actor, target_id, chat_id)
-    await app.gw.send_message(chat_id, texts.mod_done(cmd.action, who, duration, cmd.reason))
+    log.info("Модерация %s: %s -> %s в %s", action, actor.id, target_id, chat_id)
+    await app.gw.send_message(chat_id, texts.mod_done(action, who, duration, cmd.reason))
+    await _journal(app, message, action, target, f"Срок: {duration}" if duration else "",
+                   f"Причина: {cmd.reason}" if cmd.reason else "")
 
+
+async def _delete(app: AppContext, message: Message, cmd: ModCommand) -> None:
+    chat_id = message.chat.id
+    reply = _real_reply(message)
+    if reply is None:
+        if cmd.explicit:
+            await _tell(app, message, texts.MOD_NO_REPLY)
+            return
+        raise SkipHandler()
+    problem = await _bot_allowed(app, chat_id, "delete")
+    if problem:
+        await _tell(app, message, problem)
+        return
+    await app.gw.delete_message(chat_id, reply.message_id)
+    await app.gw.delete_message(chat_id, message.message_id)
+    author = reply.from_user
+    await _journal(app, message, "del", (author.id, _name(author)) if author else None)
+
+
+# ---------- предупреждения ----------
+async def _warn_settings(app: AppContext, chat_id: int) -> tuple[int, int]:
+    group = await app.repo.get_group(chat_id)
+    if group is None:
+        return DEFAULT_WARN_LIMIT, DEFAULT_WARN_MUTE
+    return group.warn_limit, group.warn_mute_minutes
+
+
+async def _warn(app: AppContext, message: Message, cmd: ModCommand, target: tuple[int, str]) -> None:
+    chat_id = message.chat.id
+    target_id, target_name = target
+    who = mention(target_id, target_name)
+    limit, minutes = await _warn_settings(app, chat_id)
+    punishment = texts.punishment_label(minutes)
+    now = app.repo.now()
+    await app.repo.add_warn(chat_id, target_id, message.from_user.id, cmd.reason)
+    count = len(await app.repo.active_warns(chat_id, target_id, now - WARN_TTL))
+    if count < limit:
+        await app.gw.send_message(chat_id, texts.warn_done(who, count, limit, punishment, cmd.reason))
+        await _journal(app, message, "warn", target, f"Предупреждение {count}/{limit}",
+                       f"Причина: {cmd.reason}" if cmd.reason else "")
+        return
+    if minutes == 0:
+        ok = await app.gw.ban(chat_id, target_id, 0)
+        kind = "mod_ban"
+    else:
+        ok = await app.gw.restrict(chat_id, target_id, now + minutes * 60)
+        kind = "mod_mute"
+    if not ok:
+        await _tell(app, message, texts.MOD_FAILED)
+        return
+    await app.repo.clear_warns(chat_id, target_id)
+    await app.repo.add_punishment(chat_id, target_id, kind, "лимит предупреждений", minutes * 60 or None)
+    await app.gw.send_message(chat_id, texts.warn_limit_hit(who, limit, minutes))
+    await _journal(app, message, "warn_limit", target, f"{limit}/{limit} предупреждений → {punishment}",
+                   f"Причина: {cmd.reason}" if cmd.reason else "")
+
+
+async def _unwarn(app: AppContext, message: Message, target: tuple[int, str]) -> None:
+    chat_id = message.chat.id
+    target_id, target_name = target
+    since = app.repo.now() - WARN_TTL
+    if not await app.repo.remove_last_warn(chat_id, target_id, since):
+        await _tell(app, message, texts.UNWARN_NONE)
+        return
+    limit, _ = await _warn_settings(app, chat_id)
+    left = len(await app.repo.active_warns(chat_id, target_id, since))
+    await app.gw.send_message(chat_id, texts.unwarn_done(mention(target_id, target_name), left, limit))
+    await _journal(app, message, "unwarn", target, f"Осталось {left}/{limit}")
+
+
+# ---------- ранги ----------
+def _assignable(rank: Rank) -> str:
+    return ", ".join(TITLES[r].lower() for r in (Rank.MODERATOR, Rank.ADMIN, Rank.HEAD, Rank.DEPUTY)
+                     if can_assign(rank, r))
+
+
+async def _set_rank(app: AppContext, message: Message, cmd: ModCommand, rank: Rank,
+                    target: tuple[int, str]) -> None:
+    chat_id = message.chat.id
+    target_id, target_name = target
+    if target_id == app.gw.bot_id:
+        await _tell(app, message, texts.MOD_PROTECTED)
+        return
+    target_rank = await app.ranks.of(chat_id, target_id, fresh=True)
+    if target_rank >= Rank.OWNER:
+        await _tell(app, message, texts.MOD_OWNER_FIXED)
+        return
+    if not can_act_on(rank, target_rank):
+        await _tell(app, message, texts.MOD_TARGET_HIGHER)
+        return
+    who = mention(target_id, target_name)
+    if cmd.action == "promote":
+        new = parse_rank(cmd.rank_text)
+        if new is None:
+            await _tell(app, message, texts.MOD_RANK_USAGE)
+            return
+        if not can_assign(rank, new):
+            await _tell(app, message, texts.mod_cant_assign(_assignable(rank)))
+            return
+        await app.repo.set_rank(chat_id, target_id, new, message.from_user.id, name=target_name)
+        await app.gw.send_message(chat_id, texts.mod_done("promote", who, extra=TITLES[new].lower()))
+        await _journal(app, message, "promote", target, f"Ранг: {TITLES[target_rank]} → {TITLES[new]}")
+    else:
+        if target_rank == Rank.NONE:
+            await _tell(app, message, "У этого участника нет ранга.")
+            return
+        await app.repo.set_rank(chat_id, target_id, Rank.NONE, message.from_user.id, name=target_name)
+        await app.gw.send_message(chat_id, texts.mod_done("demote", who))
+        await _journal(app, message, "demote", target, f"Ранг: {TITLES[target_rank]} → нет")
+    log.info("Ранг %s: %s -> %s в %s", cmd.action, message.from_user.id, target_id, chat_id)
+
+
+# ---------- справочные: состав, ранг, варны ----------
+async def _info(app: AppContext, message: Message, cmd: ModCommand, rank: Rank) -> None:
+    chat_id = message.chat.id
+    if cmd.action == "staff":
+        if cmd.reason and not cmd.explicit:
+            raise SkipHandler()  # «админы, помогите» — обычная речь
+        await _tell(app, message, texts.staff_list(await app.ranks.staff(chat_id), TITLES))
+        return
+    target = await _resolve_target(app, message, cmd)
+    if isinstance(target, str):
+        await _tell(app, message, target)
+        return
+    if target is None and cmd.reason and not cmd.explicit:
+        raise SkipHandler()  # «ранг у него высокий»
+    if cmd.action == "rank":
+        uid, name = target or (message.from_user.id, _name(message.from_user))
+        their = await app.ranks.of(chat_id, uid, fresh=True)
+        await _tell(app, message, texts.rank_info(mention(uid, name), TITLES[their], texts.RANK_CAN[int(their)]))
+        return
+    # варны: свои — всем, чужие — модераторам
+    if target is None or rank < Rank.MODERATOR:
+        target = (message.from_user.id, _name(message.from_user))
+    limit, _ = await _warn_settings(app, chat_id)
+    warns = await app.repo.active_warns(chat_id, target[0], app.repo.now() - WARN_TTL)
+    await _tell(app, message, texts.warns_list(mention(*target), warns, limit))
+
+
+# ---------- жалобы ----------
+async def _report(app: AppContext, message: Message, cmd: ModCommand) -> None:
+    chat_id = message.chat.id
+    actor = message.from_user
+    reply = _real_reply(message)
+    if reply is None or reply.from_user is None or reply.sender_chat is not None:
+        if cmd.explicit:
+            await _tell(app, message, texts.REPORT_NO_REPLY)
+            return
+        raise SkipHandler()
+    culprit = reply.from_user
+    if culprit.id == actor.id:
+        await _tell(app, message, texts.REPORT_SELF)
+        return
+    if culprit.id == app.gw.bot_id:
+        return
+    await app.gw.delete_message(chat_id, message.message_id)
+    if app.reports.get(chat_id, reply.message_id) is not None:
+        await _tell(app, message, texts.REPORT_DUPLICATE)
+        return
+    if not app.reports.allow(chat_id, actor.id):
+        await _tell(app, message, texts.REPORT_COOLDOWN)
+        return
+    excerpt = reply.text or reply.caption or f"[{reply.content_type}]"
+    report = Report(
+        group_id=chat_id, group_title=message.chat.title or "", reporter_id=actor.id, reporter_name=_name(actor),
+        target_id=culprit.id, target_name=_name(culprit), message_id=reply.message_id,
+        excerpt=excerpt[:300], link=message_link(chat_id, message.chat.username, reply.message_id),
+        reason=cmd.reason,
+    )
+    app.reports.add(report)
+    markup = kb.report_actions(chat_id, culprit.id, reply.message_id)
+    for member in await app.ranks.staff(chat_id):
+        if len(report.dms) >= MAX_RECIPIENTS:
+            break
+        if member.rank < Rank.MODERATOR or member.user_id in (culprit.id, actor.id):
+            continue
+        if not await app.repo.has_started(member.user_id):
+            continue
+        mid = await app.gw.send_message(member.user_id, texts.report_dm(report), markup)
+        if mid is not None:
+            report.dms.append((member.user_id, mid))
+    log.info("Жалоба в %s на %s от %s: получателей %s", chat_id, culprit.id, actor.id, len(report.dms))
+    await _journal(app, message, "report", (culprit.id, report.target_name),
+                   f'<a href="{report.link}">Сообщение</a>', f"Причина: {cmd.reason}" if cmd.reason else "")
+    await _tell(app, message, texts.report_sent(len(report.dms)) if report.dms else texts.REPORT_NOBODY)

@@ -13,7 +13,8 @@ from .. import keyboards, texts
 from ..context import AppContext
 from ..services.guard import Incoming
 from ..services.permissions import missing_group_rights
-from .common import render_status
+from ..services.ranks import Rank
+from .common import can_configure, connect_group, render_status
 from .moderation import remove_bot_ad
 
 log = logging.getLogger(__name__)
@@ -38,6 +39,18 @@ class GroupAdmin(Filter):
         return await app.perms.is_admin(message.chat.id, message.from_user.id, fresh=True)
 
 
+class StaffAtLeast(Filter):
+    """Ранг отправителя в этой группе не ниже заданного."""
+
+    def __init__(self, rank: Rank) -> None:
+        self.rank = rank
+
+    async def __call__(self, message: Message, app: AppContext) -> bool:
+        if message.from_user is None or message.sender_chat is not None:
+            return False
+        return await app.ranks.of(message.chat.id, message.from_user.id, fresh=True) >= self.rank
+
+
 def _user_name(message: Message) -> str:
     u = message.from_user
     return (u.full_name if u else "") or (f"@{u.username}" if u and u.username else "пользователь")
@@ -50,17 +63,19 @@ async def anonymous_admin(message: Message, app: AppContext) -> None:
 
 @router.message(Command("setup"), GroupAdmin())
 async def group_setup(message: Message, app: AppContext) -> None:
-    group = await app.repo.register_group(message.chat.id, message.chat.title or str(message.chat.id))
-    need = missing_group_rights(await app.perms.bot_rights(group.chat_id))
     user_id = message.from_user.id
-    if await app.repo.has_started(user_id):
+    group = await connect_group(
+        app, message.chat.id, message.chat.title or str(message.chat.id), user_id, message.from_user.full_name
+    )
+    need = missing_group_rights(await app.perms.bot_rights(group.chat_id))
+    if await app.repo.has_started(user_id) and await can_configure(app, group.chat_id, user_id):
         resources = await app.repo.list_resources(group.chat_id)
         await app.gw.send_message(user_id, texts.panel(group, resources), keyboards.panel(group))
     await app.gw.send_message(group.chat_id, texts.setup_done(group, need), keyboards.open_settings(app.bot_username))
     log.info("Группа %s подключена администратором %s", group.chat_id, user_id)
 
 
-@router.message(Command("status"), GroupAdmin())
+@router.message(Command("status"), StaffAtLeast(Rank.ADMIN))
 async def group_status(message: Message, app: AppContext) -> None:
     group = await app.repo.get_group(message.chat.id)
     if group is None:

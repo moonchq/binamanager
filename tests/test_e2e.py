@@ -16,6 +16,7 @@ from aiogram.methods import (
     DeleteMessage,
     EditMessageText,
     GetChat,
+    GetChatAdministrators,
     GetChatMember,
     RestrictChatMember,
     SendMessage,
@@ -27,6 +28,7 @@ from aiogram.types import (
     CallbackQuery,
     ChatFullInfo,
     Chat,
+    ChatMemberAdministrator,
     ChatMemberLeft,
     ChatMemberMember,
     ChatMemberOwner,
@@ -48,6 +50,18 @@ GROUP, CHANNEL, BOT_ID, ADMIN, USER = -100111, -100900, 999, 1, 42
 DP = build_dispatcher()
 
 
+def _admin(user: User) -> ChatMemberAdministrator:
+    flags = dict(
+        can_be_edited=False, is_anonymous=False, can_manage_chat=True, can_delete_messages=True,
+        can_manage_video_chats=False, can_restrict_members=True, can_promote_members=False, can_change_info=False,
+        can_invite_users=True, can_post_stories=False, can_edit_stories=False, can_delete_stories=False,
+    )
+    try:
+        return ChatMemberAdministrator(user=user, **flags)
+    except Exception:  # новые обязательные поля в свежих версиях Bot API
+        return ChatMemberAdministrator(user=user, can_send_welcome_messages=False, **flags)
+
+
 class FakeSession(BaseSession):
     def __init__(self) -> None:
         super().__init__()
@@ -66,7 +80,17 @@ class FakeSession(BaseSession):
                 return ChatMemberOwner(user=user, is_anonymous=False)
             if status == "member":
                 return ChatMemberMember(user=user)
+            if status == "administrator":
+                return _admin(user)
             return ChatMemberLeft(user=user)
+        if isinstance(method, GetChatAdministrators):
+            out = []
+            for (chat, uid), status in self.statuses.items():
+                if chat != method.chat_id or status not in ("creator", "administrator"):
+                    continue
+                user = User(id=uid, is_bot=uid == BOT_ID, first_name=f"u{uid}")
+                out.append(ChatMemberOwner(user=user, is_anonymous=False) if status == "creator" else _admin(user))
+            return out
         if isinstance(method, SendRichMessage) and self.reject_rich:
             raise TelegramBadRequest(method=method, message="Bad Request: can't parse rich message")
         if isinstance(method, (SendRichMessage, SendMessage)):

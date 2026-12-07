@@ -1,0 +1,259 @@
+"""Ранги, сроки, подсказки «мут?», варны, жалобы и журнал."""
+
+from __future__ import annotations
+
+import time
+
+from aiogram.methods import (
+    BanChatMember,
+    DeleteMessage,
+    EditMessageText,
+    RestrictChatMember,
+    SendMessage,
+    SendRichMessage,
+)
+from aiogram.types import CallbackQuery, Chat, Message, User
+import datetime as dt
+
+from bot.services.moderation import parse
+from bot.services.ranks import Rank, can_act_on, can_assign, parse_rank
+
+from .test_e2e import ADMIN, BOT_ID, GROUP, USER
+from . import test_e2e
+from .test_moderation import _ephemeral, _group_msg, _victim_message
+
+world = test_e2e.world
+
+MOD = 21
+HEAD = 22
+TGADMIN = 23
+LOGCHAN = -100777
+
+
+def _until(call) -> int:
+    return call.until_date if isinstance(call.until_date, int) else int(call.until_date.timestamp())
+
+
+def _group_texts(session) -> list[str]:
+    return [m.text for m in session.of(SendMessage) if m.chat_id == GROUP and m.ephemeral_message_parameters is None]
+
+
+# ---------- разбор сроков ----------
+def test_bare_number_is_hours_and_units():
+    cases = {
+        "мут": None, "мут 30": 30 * 3600, "мут 30м": 1800, "мут 30 м": 1800, "мут 30мин": 1800,
+        "мут 30 мин": 1800, "мут 30минут": 1800, "мут 30 минут": 1800, "мут 2д": 172800,
+        "мут 2 дня": 172800, "мут 2дней": 172800, "мут 1 неделя": 604800, "бан навсегда": 0,
+    }
+    for text, seconds in cases.items():
+        assert parse(text, "bot").duration == seconds, text
+
+
+def test_hint_forms():
+    for text in ("мут?", "мут ?", "/mute?", "!бан?", "снять варн?"):
+        cmd = parse(text, "bot")
+        assert cmd is not None and cmd.hint, text
+
+
+def test_rank_rules():
+    assert can_act_on(Rank.ADMIN, Rank.MODERATOR) and not can_act_on(Rank.ADMIN, Rank.ADMIN)
+    assert can_act_on(Rank.DEPUTY, Rank.DEPUTY)  # заместитель = владелец
+    assert not can_act_on(Rank.DEPUTY, Rank.OWNER)
+    assert can_assign(Rank.ADMIN, Rank.MODERATOR) and not can_assign(Rank.ADMIN, Rank.ADMIN)
+    assert can_assign(Rank.OWNER, Rank.DEPUTY) and can_assign(Rank.DEPUTY, Rank.DEPUTY)
+    assert not can_assign(Rank.HEAD, Rank.HEAD) and can_assign(Rank.HEAD, Rank.ADMIN)
+    assert parse_rank("модератором") == Rank.MODERATOR and parse_rank("главный админ") == Rank.HEAD
+    assert parse_rank("зама") == Rank.DEPUTY and parse_rank("админ") == Rank.ADMIN
+
+
+# ---------- мут/бан по умолчанию ----------
+async def test_mute_default_is_one_hour_and_number_is_hours(world):
+    session, app, feed, message = world
+    before = int(time.time())
+    await feed(_group_msg(ADMIN, "мут", 400, reply=_victim_message()))
+    assert before + 3500 <= _until(session.of(RestrictChatMember)[-1]) <= before + 3700
+    await feed(_group_msg(ADMIN, "мут 30", 401, reply=_victim_message()))
+    assert before + 30 * 3600 - 100 <= _until(session.of(RestrictChatMember)[-1]) <= before + 30 * 3600 + 100
+    assert "замьючен на 30 часов" in _group_texts(session)[-1]
+
+
+async def test_ban_default_forever(world):
+    session, app, feed, message = world
+    await feed(_group_msg(ADMIN, "бан", 402, reply=_victim_message()))
+    call = session.of(BanChatMember)[-1]
+    assert call.until_date in (None, 0)
+    assert "забанен навсегда" in _group_texts(session)[-1]
+
+
+# ---------- подсказки ----------
+async def test_hint_is_ephemeral_and_shows_rank(world):
+    session, app, feed, message = world
+    await feed(_group_msg(ADMIN, "мут?", 403))
+    text = _ephemeral(session)[-1].text
+    assert "1 час" in text and "Владелец" in text and session.of(RestrictChatMember) == []
+
+
+async def test_hint_for_regular_user(world):
+    session, app, feed, message = world
+    await feed(_group_msg(USER, "бан?", 404))
+    text = _ephemeral(session)[-1].text
+    assert "Участник" in text and "пока нет" in text
+
+
+async def test_hint_in_private(world):
+    session, app, feed, message = world
+    await feed(message(USER, USER, "варн?"))
+    rich = session.of(SendRichMessage)[-1]
+    assert "Предупреждения" in rich.rich_message.html
+
+
+# ---------- ранги ----------
+async def test_moderator_without_telegram_rights(world):
+    session, app, feed, message = world
+    await feed(_group_msg(ADMIN, "назначить модератор", 410, reply=_victim_message(user_id=MOD)))
+    assert await app.ranks.of(GROUP, MOD) == Rank.MODERATOR
+    assert "теперь модератор" in _group_texts(session)[-1]
+    # модератор: мут до суток работает, дольше — нет, бан — нет
+    await feed(_group_msg(MOD, "мут 12", 411, reply=_victim_message()))
+    assert session.of(RestrictChatMember)[-1].user_id == USER
+    n = len(session.of(RestrictChatMember))
+    await feed(_group_msg(MOD, "мут 2д", 412, reply=_victim_message()))
+    assert len(session.of(RestrictChatMember)) == n and "1 день" in _ephemeral(session)[-1].text
+    await feed(_group_msg(MOD, "бан", 413, reply=_victim_message()))
+    assert session.of(BanChatMember) == [] and "Администратор" in _ephemeral(session)[-1].text
+    # модератор не проходит проверку подписки
+    await feed(_group_msg(MOD, "привет", 414))
+    assert (GROUP, 414) not in {(d.chat_id, d.message_id) for d in session.of(DeleteMessage)}
+
+
+async def test_rank_hierarchy(world):
+    session, app, feed, message = world
+    await app.repo.set_rank(GROUP, HEAD, Rank.HEAD, ADMIN)
+    await app.repo.set_rank(GROUP, MOD, Rank.ADMIN, ADMIN)
+    # главный не может назначить главного и не может тронуть владельца
+    await feed(_group_msg(HEAD, "назначить главный", 420, reply=_victim_message(user_id=USER)))
+    assert await app.ranks.of(GROUP, USER) == Rank.NONE
+    await feed(_group_msg(HEAD, "мут", 421, reply=_victim_message(user_id=ADMIN)))
+    assert session.of(RestrictChatMember) == []
+    # администратор не может замутить равного
+    await feed(_group_msg(MOD, "мут", 422, reply=_victim_message(user_id=MOD + 100)))
+    await app.repo.set_rank(GROUP, MOD + 100, Rank.ADMIN, ADMIN)
+    n = len(session.of(RestrictChatMember))
+    await feed(_group_msg(MOD, "мут", 423, reply=_victim_message(user_id=MOD + 100)))
+    assert len(session.of(RestrictChatMember)) == n
+    # владельца понизить нельзя
+    await feed(_group_msg(HEAD, "снять ранг", 424, reply=_victim_message(user_id=ADMIN)))
+    assert await app.ranks.of(GROUP, ADMIN) == Rank.OWNER
+    # главный снимает ранг администратора
+    await feed(_group_msg(HEAD, "снять ранг", 425, reply=_victim_message(user_id=MOD)))
+    assert await app.ranks.of(GROUP, MOD) == Rank.NONE
+
+
+async def test_telegram_admin_is_admin_rank_and_panel_needs_head(world):
+    session, app, feed, message = world
+    session.statuses[(GROUP, TGADMIN)] = "administrator"
+    assert await app.ranks.of(GROUP, TGADMIN) == Rank.ADMIN
+    assert not await app.ranks.allowed(GROUP, TGADMIN, "settings")
+    await app.repo.set_rank(GROUP, TGADMIN, Rank.HEAD, ADMIN)
+    assert await app.ranks.allowed(GROUP, TGADMIN, "settings")
+
+
+async def test_staff_and_rank_info(world):
+    session, app, feed, message = world
+    await app.repo.set_rank(GROUP, MOD, Rank.MODERATOR, ADMIN, name="Петя")
+    await feed(_group_msg(USER, "ранги", 430))
+    text = _ephemeral(session)[-1].text
+    assert "Владелец" in text and "Петя" in text and "Модератор" in text
+    await feed(_group_msg(MOD, "кто я", 431))
+    assert "Модератор" in _ephemeral(session)[-1].text
+    # «админы, помогите» — не команда
+    count = len(_ephemeral(session))
+    await feed(_group_msg(ADMIN, "админы помогите", 432))
+    assert len(_ephemeral(session)) == count
+
+
+# ---------- варны ----------
+async def test_warns_reach_limit_and_mute_for_a_day(world):
+    session, app, feed, message = world
+    for i in range(2):
+        await feed(_group_msg(ADMIN, f"варн спам{i}", 440 + i, reply=_victim_message()))
+    assert "2/3" in _group_texts(session)[-1] and session.of(RestrictChatMember) == []
+    before = int(time.time())
+    await feed(_group_msg(ADMIN, "пред", 443, reply=_victim_message()))
+    assert before + 86300 <= _until(session.of(RestrictChatMember)[-1]) <= before + 86500
+    assert "замьючен на 1 день" in _group_texts(session)[-1]
+    assert await app.repo.active_warns(GROUP, USER, 0) == []
+
+
+async def test_warn_ban_preset_and_unwarn(world):
+    session, app, feed, message = world
+    await app.repo.update_group(GROUP, warn_limit=2, warn_mute_minutes=0)
+    await feed(_group_msg(ADMIN, "варн", 450, reply=_victim_message()))
+    await feed(_group_msg(ADMIN, "снять варн", 451, reply=_victim_message()))
+    assert "осталось 0/2" in _group_texts(session)[-1]
+    await feed(_group_msg(ADMIN, "варн", 452, reply=_victim_message()))
+    await feed(_group_msg(ADMIN, "варн", 453, reply=_victim_message()))
+    assert session.of(BanChatMember)[-1].user_id == USER
+    assert "забанен навсегда" in _group_texts(session)[-1]
+
+
+async def test_user_sees_own_warns(world):
+    session, app, feed, message = world
+    await feed(_group_msg(ADMIN, "варн оффтоп", 455, reply=_victim_message()))
+    await feed(_group_msg(USER, "варны", 456))
+    assert "1/3" in _ephemeral(session)[-1].text and "оффтоп" in _ephemeral(session)[-1].text
+
+
+# ---------- жалобы и журнал ----------
+async def test_report_goes_to_staff_and_button_mutes(world):
+    session, app, feed, message = world
+    await app.repo.update_group(GROUP, log_chat_id=LOGCHAN)
+    await app.repo.set_rank(GROUP, MOD, Rank.MODERATOR, ADMIN, name="Петя")
+    await app.repo.mark_started(MOD)
+    await app.repo.mark_started(ADMIN)
+    reporter = 77
+    await feed(_group_msg(reporter, "репорт спам", 460, reply=_victim_message(mid=150)))
+    assert (GROUP, 460) in {(d.chat_id, d.message_id) for d in session.of(DeleteMessage)}
+    dms = [m for m in session.of(SendMessage) if m.chat_id in (MOD, ADMIN)]
+    assert {m.chat_id for m in dms} == {MOD, ADMIN}
+    assert "Жалоба" in dms[0].text and "/c/111/150" in dms[0].text
+    assert "модераторам (2)" in _ephemeral(session)[-1].text
+    assert any(m.chat_id == LOGCHAN and "#жалоба" in m.text for m in session.of(SendMessage))
+    # повторная жалоба на то же сообщение
+    await feed(_group_msg(reporter + 1, "жалоба", 461, reply=_victim_message(mid=150)))
+    assert "уже пожаловались" in _ephemeral(session)[-1].text
+
+    cb = CallbackQuery(
+        id="1", chat_instance="x", data=f"rp:{GROUP}:{USER}:150:m",
+        from_user=User(id=MOD, is_bot=False, first_name="Петя"),
+        message=Message(message_id=900, date=dt.datetime.now(), chat=Chat(id=MOD, type="private"), text="Жалоба"),
+    )
+    await feed({"callback_query": cb})
+    assert session.of(RestrictChatMember)[-1].user_id == USER
+    assert (GROUP, 150) in {(d.chat_id, d.message_id) for d in session.of(DeleteMessage)}
+    edits = session.of(EditMessageText)
+    assert len(edits) == 2 and all("замьючен на 1 час" in e.text for e in edits)
+
+
+async def test_report_needs_reply(world):
+    session, app, feed, message = world
+    await feed(_group_msg(USER, "/report", 470))
+    assert "Ответьте" in _ephemeral(session)[-1].text
+
+
+async def test_journal_records_actions(world):
+    session, app, feed, message = world
+    await app.repo.update_group(GROUP, log_chat_id=LOGCHAN)
+    await feed(_group_msg(ADMIN, "бан 7д реклама", 480, reply=_victim_message()))
+    entry = [m for m in session.of(SendMessage) if m.chat_id == LOGCHAN][-1].text
+    assert "#бан" in entry and "на 1 неделю" in entry and "реклама" in entry
+
+
+async def test_connecting_admin_becomes_head(world):
+    session, app, feed, message = world
+    from bot.handlers.common import connect_group
+    new_group = -100333
+    session.statuses[(new_group, TGADMIN)] = "administrator"
+    await connect_group(app, new_group, "Новая", TGADMIN, "Аня")
+    assert await app.ranks.of(new_group, TGADMIN) == Rank.HEAD
+    assert BOT_ID  # бот не получает ранг

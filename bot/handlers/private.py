@@ -23,7 +23,8 @@ from ..context import AppContext
 from ..services.captcha import Issue
 from ..services.permissions import missing_group_rights
 from ..services.resources import ResourceError, parse_identifier, resolve
-from .common import admin_groups, render_status
+from ..services.moderation import parse as parse_command
+from .common import admin_groups, can_configure, connect_group, render_status
 
 log = logging.getLogger(__name__)
 router = Router(name="private")
@@ -35,6 +36,7 @@ class PanelInput(StatesGroup):
     trusted = State()
     captcha = State()
     mute = State()
+    journal = State()
 
 
 def _group_id_from(payload: str, prefix: str) -> int | None:
@@ -52,7 +54,7 @@ async def send_panel(app: AppContext, chat_id: int, gid: int) -> None:
     await app.gw.send_message(chat_id, texts.panel(group, resources), kb.panel(group))
 
 
-PICKER_STATES = {PanelInput.resource.state, PanelInput.trusted.state}
+PICKER_STATES = {PanelInput.resource.state, PanelInput.trusted.state, PanelInput.journal.state}
 
 
 async def _back_to_panel(message: Message, app: AppContext, state: FSMContext, gid: int, note: str) -> None:
@@ -162,6 +164,25 @@ def _search_query(text: str | None) -> str | None:
     return None
 
 
+def _hint_query(text: str | None) -> str | None:
+    """«мут?», «/ban?», «варн ?» — подсказка по команде (ключ раздела справки)."""
+    if not text or "?" not in text or len(text) > 40:
+        return None
+    cmd = parse_command(text, "")
+    if cmd is None or not cmd.hint:
+        return None
+    section = help_docs.BY_ACTION.get(cmd.action)
+    return section.key if section else None
+
+
+@router.message(F.text.func(_hint_query))
+async def command_hint(message: Message, app: AppContext) -> None:
+    section = help_docs.BY_KEY[_hint_query(message.text)]
+    await app.gw.send_message(
+        message.chat.id, texts.help_section(section), kb.help_links(app.help_url, app.bot_username)
+    )
+
+
 @router.message(F.text.func(_search_query))
 async def help_search(message: Message, app: AppContext) -> None:
     query = _search_query(message.text) or ""
@@ -217,7 +238,7 @@ async def chat_shared(message: Message, app: AppContext, state: FSMContext, bot:
         if not await app.perms.is_admin(gid, user_id, fresh=True):
             await app.tidy.transient(message.chat.id, texts.NOT_ADMIN)
             return
-        group = await app.repo.register_group(gid, shared.title or str(gid))
+        group = await connect_group(app, gid, shared.title or str(gid), user_id, message.from_user.full_name)
         need = missing_group_rights(rights)
         note = texts.setup_done(group, need, in_group=False)
         log.info("Группа %s подключена через выбор чата (%s)", gid, user_id)
@@ -226,7 +247,17 @@ async def chat_shared(message: Message, app: AppContext, state: FSMContext, bot:
             await app.gw.send_message(message.chat.id, note)
         else:
             await app.tidy.transient(message.chat.id, note)
-        await send_panel(app, message.chat.id, gid)
+        if await can_configure(app, gid, user_id):
+            await send_panel(app, message.chat.id, gid)
+        else:
+            await app.gw.send_message(message.chat.id, texts.NOT_SETTINGS)
+        return
+
+    if shared.request_id in (kb.REQ_LOG_CHANNEL, kb.REQ_LOG_GROUP):
+        if await state.get_state() != PanelInput.journal.state:
+            await app.tidy.transient(message.chat.id, texts.NOT_IN_INPUT)
+            return
+        await _set_journal(message, app, state, shared.chat_id)
         return
 
     if shared.request_id in (kb.REQ_RES_CHANNEL, kb.REQ_RES_GROUP):
@@ -257,17 +288,31 @@ async def users_shared(message: Message, app: AppContext, state: FSMContext) -> 
 
 # ---------- ввод значений из панели ----------
 async def _target_group(message: Message, app: AppContext, state: FSMContext) -> int | None:
-    """ID группы из состояния, если пользователь всё ещё её администратор."""
+    """ID группы из состояния, если пользователю всё ещё доступны её настройки."""
     gid = (await state.get_data()).get("group_id")
-    if gid is None or not await app.perms.is_admin(gid, message.from_user.id, fresh=True):
+    if gid is None or not await can_configure(app, gid, message.from_user.id):
         picker = await state.get_state() in PICKER_STATES
         await state.clear()
         if picker:
-            await app.tidy.anchor(message.chat.id, texts.NOT_ADMIN, kb.main_menu())
+            await app.tidy.anchor(message.chat.id, texts.NOT_SETTINGS, kb.main_menu())
         else:
-            await app.tidy.transient(message.chat.id, texts.NOT_ADMIN)
+            await app.tidy.transient(message.chat.id, texts.NOT_SETTINGS)
         return None
     return gid
+
+
+async def _set_journal(message: Message, app: AppContext, state: FSMContext, log_chat_id: int) -> None:
+    gid = await _target_group(message, app, state)
+    if gid is None:
+        return
+    group = await app.repo.get_group(gid)
+    # Пробная запись: заодно проверяем, что бот может писать в этот чат.
+    if await app.gw.send_message(log_chat_id, texts.journal_test(group.title)) is None:
+        await app.tidy.transient(message.chat.id, texts.error(texts.JOURNAL_FAILED), delay=8)
+        return
+    await app.repo.update_group(gid, log_chat_id=log_chat_id)
+    log.info("Журнал группы %s -> %s", gid, log_chat_id)
+    await _back_to_panel(message, app, state, gid, texts.JOURNAL_SET)
 
 
 async def _add_resource(message: Message, app: AppContext, state: FSMContext, bot: Bot, ident: int | str) -> None:

@@ -11,7 +11,8 @@ Inline callback_data:
   pn:<gid>                       открыть панель группы
   pa:<gid>:<action>              действие панели
   pd:<gid>:<resource_id>         удалить ресурс
-  pv:<gid>:<c|m>:<a>:<b>         готовое значение порога (c — CAPTCHA, m — мут)"""
+  pv:<gid>:<c|m|w>:<a>:<b>       готовое значение (c — CAPTCHA, m — мут, w — варны: лимит и минуты)
+  rp:<gid>:<uid>:<mid>:<d|m|b|x> решение по жалобе"""
 
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ from aiogram.types import InlineKeyboardMarkup, ReplyKeyboardMarkup
 
 from . import emoji as ce
 from .models import Group, Resource
+from .services.moderation import format_duration
 
 # ---------- подписи кнопок главного меню ----------
 # Иконки — премиум-эмодзи через icon_custom_emoji_id, в тексте кнопки эмодзи нет.
@@ -34,6 +36,8 @@ BTN_CANCEL = "Отмена"
 BTN_PICK_CHANNEL = "Выбрать канал"
 BTN_PICK_GROUP = "Выбрать группу"
 BTN_PICK_USER = "Выбрать пользователя"
+BTN_LOG_CHANNEL = "Канал для журнала"
+BTN_LOG_GROUP = "Группа для журнала"
 
 # Подписи прошлых версий (у пользователей может остаться старая клавиатура)
 # и текстовые алиасы: вместо кнопки можно написать слово или /команду.
@@ -60,6 +64,8 @@ REQ_CONNECT_GROUP = 1
 REQ_RES_CHANNEL = 2
 REQ_RES_GROUP = 3
 REQ_TRUSTED = 4
+REQ_LOG_CHANNEL = 5
+REQ_LOG_GROUP = 6
 
 # Права, которые просит ссылка «Добавить в группу».
 STARTGROUP_RIGHTS = "delete_messages+restrict_members+invite_users"
@@ -77,6 +83,8 @@ def _rights(**enabled: bool) -> ChatAdministratorRights:
 
 # Бот в управляемой группе: удаление, ограничение, приглашения.
 GROUP_RIGHTS = _rights(can_delete_messages=True, can_restrict_members=True, can_invite_users=True)
+# Бот в канале журнала: публиковать сообщения.
+LOG_CHANNEL_RIGHTS = _rights(can_post_messages=True)
 # Бот в обязательном ресурсе: администратор (нужно для проверки канала) + ссылки-приглашения.
 RESOURCE_RIGHTS = _rights(can_invite_users=True)
 
@@ -156,6 +164,31 @@ def pick_trusted() -> ReplyKeyboardMarkup:
     )
 
 
+def pick_log() -> ReplyKeyboardMarkup:
+    return _reply(
+        [
+            [
+                _key(
+                    BTN_LOG_CHANNEL, ce.MEGAPHONE,
+                    request_chat=KeyboardButtonRequestChat(
+                        request_id=REQ_LOG_CHANNEL, chat_is_channel=True,
+                        user_administrator_rights=LOG_CHANNEL_RIGHTS, bot_administrator_rights=LOG_CHANNEL_RIGHTS,
+                        request_title=True,
+                    ),
+                ),
+                _key(
+                    BTN_LOG_GROUP, ce.PEOPLE,
+                    request_chat=KeyboardButtonRequestChat(
+                        request_id=REQ_LOG_GROUP, chat_is_channel=False, bot_is_member=True, request_title=True,
+                    ),
+                ),
+            ],
+            [_key(BTN_CANCEL, ce.CROSS)],
+        ],
+        "Куда писать журнал",
+    )
+
+
 # ---------- inline ----------
 def _kb(rows: list[list[Btn]]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -207,7 +240,11 @@ def panel(group: Group) -> InlineKeyboardMarkup:
             [_btn("Реклама ботов", ads[0], callback_data=f"pa:{g}:tads", style=ads[1])],
             [_btn("Порог CAPTCHA", ce.PUZZLE, callback_data=f"pa:{g}:cth"),
              _btn("Мут", ce.MUTE, callback_data=f"pa:{g}:mute")],
-            [_btn("Доверенные", ce.PERSON, callback_data=f"pa:{g}:trust")],
+            [_btn("Варны", ce.WARN, callback_data=f"pa:{g}:warns"),
+             _btn("Журнал", ce.LIST, callback_data=f"pa:{g}:log",
+                  style="success" if group.log_chat_id else None)],
+            [_btn("Доверенные", ce.PERSON, callback_data=f"pa:{g}:trust"),
+             _btn("Ранги", ce.PEOPLE, callback_data=f"pa:{g}:ranks")],
             [_btn("Мои группы", ce.BACK, callback_data="pg")],
         ]
     )
@@ -236,6 +273,42 @@ def mute_presets(group: Group) -> InlineKeyboardMarkup:
         [_back(g)],
     ]
     return _kb(rows)
+
+
+# Пресеты варнов: (лимит, минуты мута; 0 — бан)
+WARN_PRESETS = ((3, 1440), (3, 10080), (5, 1440), (3, 0))
+
+
+def warn_presets(group: Group) -> InlineKeyboardMarkup:
+    g = group.chat_id
+    rows = []
+    for limit, minutes in WARN_PRESETS:
+        label = f"{limit} → " + ("бан" if minutes == 0 else "мут " + format_duration(minutes * 60))
+        current = (group.warn_limit, group.warn_mute_minutes) == (limit, minutes)
+        rows.append([_btn(label, ce.BADGE if current else (ce.STOP if minutes == 0 else ce.WARN),
+                          callback_data=f"pv:{g}:w:{limit}:{minutes}",
+                          style="success" if current else ("danger" if minutes == 0 else None))])
+    rows.append([_back(g)])
+    return _kb(rows)
+
+
+def journal(group: Group) -> InlineKeyboardMarkup:
+    g = group.chat_id
+    rows = []
+    if group.log_chat_id:
+        rows.append([_btn("Выключить журнал", ce.STOP, callback_data=f"pa:{g}:logoff", style="danger")])
+    rows.append([_back(g)])
+    return _kb(rows)
+
+
+def report_actions(group_id: int, user_id: int, message_id: int) -> InlineKeyboardMarkup:
+    base = f"rp:{group_id}:{user_id}:{message_id}"
+    return _kb([
+        [_btn("Удалить", ce.TRASH, callback_data=f"{base}:d", style="primary"),
+         _btn("Мут 1 час", ce.MUTE, callback_data=f"{base}:m")],
+        [_btn("Бан", ce.STOP, callback_data=f"{base}:b", style="danger"),
+         _btn("Отклонить", ce.CROSS, callback_data=f"{base}:x")],
+    ])
 
 
 def delete_resources(group_id: int, items: Sequence[Resource]) -> InlineKeyboardMarkup:

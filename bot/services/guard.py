@@ -67,13 +67,14 @@ class GroupGuard:
         self._clock = clock
         self._cooldowns: TTLCache[bool] = TTLCache(clock=mono)
         subs.on_resource_error = self._resource_error
+        self.journal = None  # services.journal.Journal, подключается в AppContext
 
     # ---------- главное ----------
     async def handle(self, m: Incoming) -> Verdict:
         group = await self.repo.get_group(m.group_id)
         if group is None:
             return Verdict.UNMANAGED
-        if await self.repo.is_trusted(m.group_id, m.user_id) or await self.perms.is_admin(m.group_id, m.user_id):
+        if await self._exempt(m.group_id, m.user_id):
             return Verdict.EXEMPT
 
         if group.flood_enabled:
@@ -89,6 +90,14 @@ class GroupGuard:
                 await self._sub_notice(group, m, missing)
                 return Verdict.BLOCKED_SUB
         return Verdict.OK
+
+    async def _exempt(self, group_id: int, user_id: int) -> bool:
+        """Доверенные, администраторы Telegram и состав модерации бота."""
+        if await self.repo.is_trusted(group_id, user_id):
+            return True
+        if (await self.repo.get_rank(group_id, user_id) or 0) > 0:
+            return True
+        return await self.perms.is_admin(group_id, user_id)
 
     # ---------- антифлуд ----------
     async def _antiflood(self, group: Group, m: Incoming) -> Verdict | None:
@@ -137,6 +146,9 @@ class GroupGuard:
             return
         await self.repo.add_punishment(m.group_id, m.user_id, "mute", "продолжение флуда", duration)
         log.info("Мут: %s в %s на %s мин", m.user_id, m.group_id, group.mute_minutes)
+        if self.journal is not None:
+            await self.journal.write(group.chat_id, texts.log_flood_mute(group.title, m.user_id, m.user_name,
+                                                                         group.mute_minutes))
 
     async def captcha_solved(self, group_id: int, user_id: int) -> None:
         await self.repo.set_flood_state(group_id, user_id, "normal")

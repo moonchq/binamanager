@@ -6,6 +6,7 @@ from .. import texts
 from ..context import AppContext
 from ..models import Group
 from ..services.permissions import missing_group_rights
+from ..services.ranks import Rank
 
 
 async def render_status(app: AppContext, group: Group) -> str:
@@ -22,9 +23,24 @@ async def render_status(app: AppContext, group: Group) -> str:
 
 
 async def admin_groups(app: AppContext, user_id: int) -> list[Group]:
-    """Подключённые группы, где пользователь сейчас администратор."""
+    """Подключённые группы, где пользователю доступны настройки
+    (владелец, заместитель, главный администратор)."""
     result = []
     for group in await app.repo.list_groups():
-        if await app.perms.is_admin(group.chat_id, user_id):
+        if await app.ranks.of(group.chat_id, user_id) >= Rank.HEAD:
             result.append(group)
     return result
+
+
+async def connect_group(app: AppContext, chat_id: int, title: str, user_id: int, name: str | None = None) -> Group:
+    """Подключить группу. Кто подключил впервые и не владелец — становится
+    главным администратором, чтобы сразу открыть настройки."""
+    is_new = await app.repo.get_group(chat_id) is None
+    group = await app.repo.register_group(chat_id, title)
+    if is_new and await app.ranks.of(chat_id, user_id, fresh=True) < Rank.HEAD:
+        await app.repo.set_rank(chat_id, user_id, Rank.HEAD, user_id, name=name)
+    return group
+
+
+async def can_configure(app: AppContext, chat_id: int, user_id: int) -> bool:
+    return await app.ranks.allowed(chat_id, user_id, "settings")

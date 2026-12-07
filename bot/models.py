@@ -28,6 +28,11 @@ class Group(Base):
     mute_minutes: Mapped[int] = mapped_column(Integer, default=30)
     # Удалять рекламу из сообщений других ботов.
     ads_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    # Предупреждения: сколько до наказания и какое наказание (минуты мута, 0 — бан).
+    warn_limit: Mapped[int] = mapped_column(Integer, default=3, server_default="3")
+    warn_mute_minutes: Mapped[int] = mapped_column(Integer, default=1440, server_default="1440")
+    # Журнал действий: чат или канал, куда бот пишет о модерации.
+    log_chat_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[int] = mapped_column(BigInteger, default=0)
 
 
@@ -126,3 +131,32 @@ class KeyValue(Base):
 
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     value: Mapped[str] = mapped_column(Text)
+
+
+class StaffRank(Base):
+    """Ранг модерации, назначенный в боте. 0 — ранг снят явно
+    (например, у администратора Telegram, которому не нужны команды)."""
+
+    __tablename__ = "staff_ranks"
+
+    group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    rank: Mapped[int] = mapped_column(Integer)
+    name: Mapped[str | None] = mapped_column(String(128), nullable=True)  # имя на момент назначения
+    assigned_by: Mapped[int] = mapped_column(BigInteger)
+    updated_at: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class Warn(Base):
+    """Предупреждение. Действует WARN_TTL дней — старые просто не учитываются."""
+
+    __tablename__ = "warns"
+    __table_args__ = (Index("ix_warn_member", "group_id", "user_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    group_id: Mapped[int] = mapped_column(BigInteger)
+    user_id: Mapped[int] = mapped_column(BigInteger)
+    issued_by: Mapped[int] = mapped_column(BigInteger)
+    reason: Mapped[str] = mapped_column(String(255), default="")
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[int] = mapped_column(BigInteger)

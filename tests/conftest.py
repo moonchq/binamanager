@@ -12,7 +12,7 @@ from bot.services.captcha import CaptchaService
 from bot.services.guard import GroupGuard, Incoming
 from bot.services.permissions import Permissions
 from bot.services.subscription import SubscriptionService
-from bot.telegram_gateway import ADMIN_STATUSES, MEMBER_STATUSES, ChatUnavailable, MemberInfo
+from bot.telegram_gateway import ADMIN_STATUSES, MEMBER_STATUSES, AdminInfo, ChatUnavailable, MemberInfo
 
 GROUP = -100111
 GROUP2 = -100222
@@ -51,6 +51,7 @@ class FakeGateway:
     banned: list[tuple[int, int, int]] = field(default_factory=list)
     unbanned: list[tuple[int, int]] = field(default_factory=list)
     ephemeral: list[tuple[int, int, str]] = field(default_factory=list)
+    edited: list = field(default_factory=list)
     member_calls: int = 0
     _next_id: int = 1000
 
@@ -88,6 +89,7 @@ class FakeGateway:
         return True
 
     async def edit_message(self, chat_id: int, message_id: int, text: str, keyboard=None) -> bool:
+        self.edited.append((chat_id, message_id, text, keyboard))
         return True
 
     async def unrestrict(self, chat_id: int, user_id: int) -> bool:
@@ -105,6 +107,12 @@ class FakeGateway:
     async def send_ephemeral(self, chat_id: int, user_id: int, text: str) -> bool:
         self.ephemeral.append((chat_id, user_id, text))
         return True
+
+    async def list_admins(self, chat_id: int) -> list[AdminInfo]:
+        return [
+            AdminInfo(user_id=u, name=f"user{u}", is_bot=u == self.bot_id, status=st)
+            for (c, u), st in self.statuses.items() if c == chat_id and st in ADMIN_STATUSES
+        ]
 
     # помощники для проверок
     def sent_to(self, chat_id: int) -> list[tuple[int, str, object]]:

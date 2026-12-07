@@ -64,7 +64,7 @@ async def test_mute_by_reply_with_alias(world):
     until = call.until_date if isinstance(call.until_date, int) else int(call.until_date.timestamp())
     assert before + 3500 <= until <= before + 3700
     note = [m for m in session.of(SendMessage) if m.chat_id == GROUP][-1]
-    assert "мут на 1 час" in note.text and "флуд" in note.text
+    assert "замьючен на 1 час" in note.text and "флуд" in note.text
     assert await app.repo.count_punishments(GROUP, "mod_mute") == 1
 
 
@@ -151,7 +151,7 @@ async def test_explicit_command_without_target_explains(world):
 
 async def test_admin_cannot_be_punished(world):
     session, app, feed, message = world
-    session.statuses[(GROUP, ADMIN2)] = "creator"
+    session.statuses[(GROUP, ADMIN2)] = "administrator"
     await feed(_group_msg(ADMIN, "мут", 313, reply=_victim_message(user_id=ADMIN2)))
     assert session.of(RestrictChatMember) == []
     assert "администратору" in _ephemeral(session)[-1].text

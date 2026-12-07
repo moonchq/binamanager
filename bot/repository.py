@@ -9,7 +9,19 @@ from typing import Callable
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from .models import BotUser, Captcha, Group, KeyValue, KnownUser, MemberState, Punishment, Resource, TrustedUser
+from .models import (
+    BotUser,
+    Captcha,
+    Group,
+    KeyValue,
+    KnownUser,
+    MemberState,
+    Punishment,
+    Resource,
+    StaffRank,
+    TrustedUser,
+    Warn,
+)
 
 Clock = Callable[[], float]
 
@@ -22,6 +34,9 @@ GROUP_FIELDS = {
     "mute_threshold",
     "mute_minutes",
     "ads_enabled",
+    "warn_limit",
+    "warn_mute_minutes",
+    "log_chat_id",
 }
 
 
@@ -35,6 +50,7 @@ class Repository:
         self._trusted: dict[tuple[int, int], bool] = {}
         self._started: set[int] = set()
         self._usernames: dict[str, int] = {}
+        self._ranks: dict[tuple[int, int], int | None] = {}
 
     def now(self) -> int:
         return int(self._clock())
@@ -82,6 +98,8 @@ class Repository:
                 (MemberState, MemberState.group_id),
                 (Captcha, Captcha.group_id),
                 (Punishment, Punishment.group_id),
+                (StaffRank, StaffRank.group_id),
+                (Warn, Warn.group_id),
             ):
                 await s.execute(update(model).where(col == old_id).values({col.key: new_id}))
         self._invalidate_all()
@@ -339,6 +357,75 @@ class Repository:
             self._usernames[key] = row.user_id
         return row.user_id if row else None
 
+    # ---------- ранги модерации ----------
+    async def get_rank(self, group_id: int, user_id: int) -> int | None:
+        """Назначенный ранг или None, если не назначали."""
+        key = (group_id, user_id)
+        if key not in self._ranks:
+            if len(self._ranks) > 100_000:
+                self._ranks.clear()
+            async with self._sm() as s:
+                row = await s.get(StaffRank, key)
+            self._ranks[key] = row.rank if row else None
+        return self._ranks[key]
+
+    async def set_rank(
+        self, group_id: int, user_id: int, rank: int, assigned_by: int, name: str | None = None
+    ) -> None:
+        async with self._sm() as s, s.begin():
+            row = await s.get(StaffRank, (group_id, user_id))
+            if row is None:
+                s.add(StaffRank(group_id=group_id, user_id=user_id, rank=rank, assigned_by=assigned_by,
+                                name=(name or "")[:128] or None, updated_at=self.now()))
+            else:
+                row.rank, row.assigned_by, row.updated_at = rank, assigned_by, self.now()
+                if name:
+                    row.name = name[:128]
+        self._ranks[(group_id, user_id)] = rank
+
+    async def list_ranks(self, group_id: int, include_removed: bool = False) -> list[StaffRank]:
+        q = select(StaffRank).where(StaffRank.group_id == group_id)
+        if not include_removed:
+            q = q.where(StaffRank.rank > 0)
+        async with self._sm() as s:
+            rows = await s.scalars(q.order_by(StaffRank.rank.desc(), StaffRank.updated_at))
+            return list(rows.all())
+
+    # ---------- предупреждения ----------
+    async def add_warn(self, group_id: int, user_id: int, issued_by: int, reason: str) -> None:
+        async with self._sm() as s, s.begin():
+            s.add(Warn(group_id=group_id, user_id=user_id, issued_by=issued_by, reason=reason[:255],
+                       created_at=self.now()))
+
+    async def active_warns(self, group_id: int, user_id: int, since: int) -> list[Warn]:
+        async with self._sm() as s:
+            rows = await s.scalars(
+                select(Warn).where(Warn.group_id == group_id, Warn.user_id == user_id, Warn.active.is_(True),
+                                   Warn.created_at >= since).order_by(Warn.created_at)
+            )
+            return list(rows.all())
+
+    async def remove_last_warn(self, group_id: int, user_id: int, since: int) -> bool:
+        warns = await self.active_warns(group_id, user_id, since)
+        if not warns:
+            return False
+        async with self._sm() as s, s.begin():
+            await s.execute(update(Warn).where(Warn.id == warns[-1].id).values(active=False))
+        return True
+
+    async def count_active_warns(self, group_id: int, since: int) -> int:
+        async with self._sm() as s:
+            return int(await s.scalar(
+                select(func.count()).select_from(Warn)
+                .where(Warn.group_id == group_id, Warn.active.is_(True), Warn.created_at >= since)
+            ) or 0)
+
+    async def clear_warns(self, group_id: int, user_id: int) -> None:
+        async with self._sm() as s, s.begin():
+            await s.execute(
+                update(Warn).where(Warn.group_id == group_id, Warn.user_id == user_id).values(active=False)
+            )
+
     # ---------- служебные значения ----------
     async def kv_get(self, key: str) -> str | None:
         async with self._sm() as s:
@@ -359,6 +446,7 @@ class Repository:
         self._resource_index = None
 
     def _invalidate_all(self) -> None:
+        self._ranks.clear()
         self._groups.clear()
         self._resources.clear()
         self._resource_index = None

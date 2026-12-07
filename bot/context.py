@@ -8,7 +8,10 @@ from .repository import Repository
 from .services.antiflood import FloodTracker
 from .services.captcha import CaptchaService
 from .services.guard import GroupGuard
+from .services.journal import Journal
 from .services.permissions import Permissions
+from .services.ranks import Ranks
+from .services.reports import Reports
 from .services.subscription import SubscriptionService
 from .services.tidy import Tidy
 from .telegram_gateway import Gateway
@@ -24,11 +27,21 @@ class AppContext:
     captcha: CaptchaService
     guard: GroupGuard
     tidy: Tidy = field(default=None)  # type: ignore[assignment]
+    ranks: Ranks = field(default=None)  # type: ignore[assignment]
+    journal: Journal = field(default=None)  # type: ignore[assignment]
+    reports: Reports = field(default=None)  # type: ignore[assignment]
     help_url: str | None = None  # полная справка в Telegraph
 
     def __post_init__(self) -> None:
         if self.tidy is None:
             self.tidy = Tidy(self.gw)
+        if self.ranks is None:
+            self.ranks = Ranks(self.repo, self.perms)
+        if self.journal is None:
+            self.journal = Journal(self.repo, self.gw)
+        if self.reports is None:
+            self.reports = Reports()
+        self.guard.journal = self.journal
 
     @property
     def bot_username(self) -> str:

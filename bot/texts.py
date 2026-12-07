@@ -13,9 +13,13 @@ from __future__ import annotations
 from typing import Sequence
 
 from . import emoji as ce
-from .keyboards import BTN_CONNECT, BTN_GROUPS, BTN_HELP, BTN_PICK_CHANNEL, BTN_PICK_GROUP, BTN_PICK_USER, BTN_STATUS, add_to_group_url
+from .keyboards import (
+    BTN_CONNECT, BTN_GROUPS, BTN_HELP, BTN_LOG_CHANNEL, BTN_LOG_GROUP, BTN_PICK_CHANNEL, BTN_PICK_GROUP,
+    BTN_PICK_USER, BTN_STATUS, add_to_group_url,
+)
 from .models import Group, Resource
 from .rich import esc, mention
+from .services.moderation import format_duration as fmt_duration
 
 KIND_LABEL = {"channel": "канал", "group": "группа"}
 
@@ -97,6 +101,10 @@ ANONYMOUS_ADMIN = (
     "<i>Отключите «Анонимность» в своих правах или настройте группу из лички с ботом.</i>"
 )
 NOT_ADMIN = f"{ce.STOP} Это действие доступно только администраторам группы."
+NOT_SETTINGS = (
+    f"{ce.STOP} Настройки группы доступны владельцу, заместителю и главному администратору. "
+    "Ранг назначает владелец: <code>назначить главный</code> ответом на ваше сообщение в группе."
+)
 NO_GROUPS = (
     "Пока нет групп, где вы администратор и бот подключён.\n"
     f"<i>Нажмите «{ce.PLUS} {BTN_CONNECT}» ниже — Telegram сам добавит бота с нужными правами.</i>"
@@ -111,6 +119,11 @@ PICK_RESOURCE = (
 PICK_TRUSTED = (
     f"{ce.PERSON_ADD} <b>Выберите пользователей</b> кнопкой ниже (до 10 сразу).\n"
     "<i>Можно также прислать числовой ID или переслать сообщение пользователя.</i>"
+)
+
+
+PICK_LOG = (
+    f"Выберите кнопкой внизу экрана: «{BTN_LOG_CHANNEL}» или «{BTN_LOG_GROUP}»."
 )
 
 
@@ -167,15 +180,18 @@ def help_private(bot_username: str, guide_url: str | None = None) -> str:
         f"<tr><td>{ce.MEGAPHONE} Подписка</td><td>пишут только подписчики нужных каналов и групп</td></tr>"
         f"<tr><td>{ce.SHIELD} Антифлуд</td><td>проверка в личке, затем временный мут</td></tr>"
         f"<tr><td>{ce.TRASH} Реклама ботов</td><td>удаляет рекламу только в сообщениях ботов</td></tr>"
-        f"<tr><td>{ce.HAND} Модерация</td><td>мут, размут, бан, разбан, кик, удалить, доверие</td></tr>"
+        f"<tr><td>{ce.HAND} Модерация</td><td>мут, бан, кик, удаление, варны, доверие</td></tr>"
+        f"<tr><td>{ce.PEOPLE} Ранги</td><td>владелец, заместитель, главный админ, админ, модератор</td></tr>"
+        f"<tr><td>{ce.ALERT} Жалобы</td><td>участники жалуются — модераторы решают кнопкой в личке</td></tr>"
+        f"<tr><td>{ce.LIST} Журнал</td><td>все действия — в отдельный канал</td></tr>"
         "</table>"
         "<h4>Команды в группе</h4>"
-        "<p>Ответом на сообщение или с <code>@username</code>: <code>мут 1ч</code>, <code>размут</code>, "
-        "<code>бан 7д спам</code>, <code>разбан</code>, <code>кик</code>, <code>удалить</code>. "
-        "Работают и <code>/mute</code>, <code>!мут</code>, <code>.ban</code>.</p>"
-        "<h4>Поиск</h4>"
-        f"<p>Напишите <code>помощь мут</code> или <code>?реклама</code> — пришлю нужный раздел. "
-        f"В любом чате: <code>@{esc(bot_username)} бан</code>.</p>"
+        "<p>Ответом на сообщение или с <code>@username</code>: <code>мут</code> (на час), <code>мут 30</code> "
+        "(30 часов), <code>мут 30м</code>, <code>бан</code> (навсегда), <code>бан 7д спам</code>, <code>кик</code>, "
+        "<code>варн</code>, <code>удалить</code>, <code>репорт</code>. Работают и <code>/mute</code>, <code>!мут</code>.</p>"
+        "<h4>Подсказки и поиск</h4>"
+        "<p><code>мут?</code> — как пользоваться командой. <code>помощь варны</code> или <code>?реклама</code> — "
+        f"раздел справки. В любом чате: <code>@{esc(bot_username)} бан</code>.</p>"
         + _button_rows([_button(add_to_group_url(bot_username), "Добавить в группу", "success", ce.PLUS)])
         + (
             "<footer>Полная справка со всеми командами — кнопка ниже.</footer>"
@@ -186,9 +202,11 @@ def help_private(bot_username: str, guide_url: str | None = None) -> str:
 
 def help_group(bot_username: str, guide_url: str | None) -> str:
     text = (
-        f"{ce.INFO} <b>Команды администраторов</b> (ответом на сообщение или с @username):\n"
-        "<code>мут 1ч</code> · <code>размут</code> · <code>бан 7д</code> · <code>разбан</code> · "
-        "<code>кик</code> · <code>удалить</code> · <code>доверие</code>\n"
+        f"{ce.INFO} <b>Команды</b> (ответом на сообщение или с @username):\n"
+        "<code>мут</code> · <code>мут 30м</code> · <code>размут</code> · <code>бан 7д</code> · <code>разбан</code> · "
+        "<code>кик</code> · <code>варн</code> · <code>удалить</code> · <code>доверие</code>\n"
+        "Всем: <code>репорт</code> (жалоба ответом), <code>ранги</code>, <code>кто я</code>, <code>варны</code>\n"
+        "Подсказка по команде: <code>мут?</code>\n"
         f"Поиск по справке: <code>@{esc(bot_username)} мут</code>"
     )
     if guide_url:
@@ -215,15 +233,17 @@ def help_results(query: str, sections) -> str:
 # =====================================================================
 # Модерация (в группе)
 # =====================================================================
-def mod_done(action: str, target: str, duration: str = "", reason: str = "") -> str:
+def mod_done(action: str, target: str, duration: str = "", reason: str = "", extra: str = "") -> str:
     lines = {
-        "mute": f"{ce.MUTE} {target} — мут {duration}.",
-        "unmute": f"{ce.BADGE} {target} — мут снят.",
-        "ban": f"{ce.STOP} {target} — бан {duration}.",
-        "unban": f"{ce.BADGE} {target} — бан снят, можно вернуться в группу.",
-        "kick": f"{ce.HAND} {target} — исключён из группы.",
-        "trust": f"{ce.SHIELD_CHECK} {target} — в доверенных.",
-        "untrust": f"{ce.SHIELD} {target} — больше не в доверенных.",
+        "mute": f"{ce.MUTE} {target} замьючен {duration}.",
+        "unmute": f"{ce.BADGE} {target} размьючен.",
+        "ban": f"{ce.STOP} {target} забанен {duration}.",
+        "unban": f"{ce.BADGE} {target} разбанен — можно вернуться в группу.",
+        "kick": f"{ce.HAND} {target} исключён из группы.",
+        "trust": f"{ce.SHIELD_CHECK} {target} добавлен в доверенные.",
+        "untrust": f"{ce.SHIELD} {target} убран из доверенных.",
+        "promote": f"{ce.PERSON_ADD} {target} теперь {extra}.",
+        "demote": f"{ce.PERSON} {target} лишён ранга.",
     }
     text = lines[action]
     if reason:
@@ -231,25 +251,171 @@ def mod_done(action: str, target: str, duration: str = "", reason: str = "") -> 
     return text
 
 
+def punishment_label(minutes: int) -> str:
+    """Наказание за лимит варнов: 0 — бан, иначе мут."""
+    return "бан навсегда" if minutes == 0 else f"мут {fmt_duration(minutes * 60)}"
+
+
+def punishment_done(minutes: int) -> str:
+    return "забанен навсегда" if minutes == 0 else f"замьючен {fmt_duration(minutes * 60)}"
+
+
+def warn_done(target: str, count: int, limit: int, punishment: str, reason: str = "") -> str:
+    text = f"{ce.WARN} {target} получил предупреждение {count}/{limit}."
+    if count < limit:
+        text += f"\n<i>На {limit}-м — {punishment}.</i>"
+    if reason:
+        text += f"\n<i>Причина: {esc(reason)}</i>"
+    return text
+
+
+def warn_limit_hit(target: str, limit: int, minutes: int) -> str:
+    return f"{ce.STOP} {target} {punishment_done(minutes)}: {limit}/{limit} предупреждений. Счётчик обнулён."
+
+
+def unwarn_done(target: str, left: int, limit: int) -> str:
+    return f"{ce.BADGE} С {target} снято предупреждение, осталось {left}/{limit}."
+
+
+UNWARN_NONE = "У этого участника нет действующих предупреждений."
+
+
+def warns_list(name: str, warns, limit: int) -> str:
+    if not warns:
+        return f"{ce.BADGE} У {name} нет действующих предупреждений."
+    rows = "\n".join(f"{i}. {esc(w.reason) or '<i>без причины</i>'}" for i, w in enumerate(warns, 1))
+    return f"{ce.WARN} Предупреждения {name}: {len(warns)}/{limit}\n{rows}\n<i>Каждое действует 30 дней.</i>"
+
+
+def staff_list(members, titles) -> str:
+    if not members:
+        return f"{ce.PEOPLE} Состав модерации пуст."
+    out, current = [f"{ce.PEOPLE} <b>Состав модерации</b>"], None
+    for m in members:
+        if m.rank != current:
+            current = m.rank
+            out.append(f"\n<b>{titles[m.rank]}</b>")
+        out.append(f"• {mention(m.user_id, m.name)}")
+    return "\n".join(out)
+
+
+def rank_info(name: str, title: str, can: str) -> str:
+    return f"{ce.PERSON} {name}: <b>{title}</b>\n<i>{can}</i>"
+
+
+RANK_CAN = {
+    0: "Команды модерации недоступны. Можно пожаловаться: репорт ответом на сообщение.",
+    1: "Мут до 1 дня, размут, удаление, варны.",
+    2: "Мут, бан, кик, удаление, варны, доверенные; назначает модераторов.",
+    3: "Все команды и настройки группы; назначает администраторов и модераторов.",
+    4: "Всё, что может владелец.",
+    5: "Всё. Владелец группы не меняется.",
+    6: "Всё во всех группах.",
+}
+
 MOD_NO_TARGET = (
-    "Кому? Ответьте этой командой на сообщение человека или укажите <code>@username</code> или ID."
+    "Кому? Ответьте этой командой на сообщение человека или укажите <code>@username</code> или ID. "
+    "Подсказка: добавьте «?» к команде."
 )
 MOD_UNKNOWN_USER = (
     "Не знаю такого @username: бот запоминает только тех, кто писал при нём. "
     "Ответьте командой на сообщение человека или укажите его ID."
 )
-MOD_NOT_ADMIN = "Команды модерации доступны только администраторам группы."
-MOD_NO_RIGHT = {
-    "restrict": "Нужно право администратора «Блокировка участников».",
-    "delete": "Нужно право администратора «Удаление сообщений».",
-}
-MOD_PROTECTED = "Эту команду нельзя применить к администратору группы или к самому боту."
+
+
+def mod_rank_low(need: str) -> str:
+    return f"Эта команда доступна с ранга «{need}»."
+
+
+MOD_TARGET_HIGHER = "Нельзя: ранг этого участника не ниже вашего."
+MOD_MODERATOR_LIMIT = "Модератор может мутить не дольше чем на 1 день. Например: <code>мут 12</code> или <code>мут 1д</code>."
+MOD_PROTECTED = "Эту команду нельзя применить к администратору Telegram или к самому боту."
+MOD_OWNER_FIXED = "Владельца группы нельзя назначить или понизить."
 MOD_NO_REPLY = "Ответьте этой командой на сообщение, которое нужно удалить."
 MOD_FAILED = "Telegram не выполнил действие. Проверьте права бота в группе."
+MOD_RANK_USAGE = (
+    "Какой ранг? <code>назначить @user модератор</code> — или <code>админ</code>, <code>главный</code>, "
+    "<code>заместитель</code>."
+)
+
+
+def mod_cant_assign(allowed: str) -> str:
+    return f"Вы можете назначать только ранги ниже своего: {allowed}." if allowed else "Вы не можете назначать ранги."
 
 
 def mod_bot_rights(need: str) -> str:
     return f"Боту не хватает прав в группе: {need}."
+
+
+def cmd_hint(section, action: str, rank_title: str, allowed: bool) -> str:
+    """Подсказка «мут?»: что делает команда, как писать, примеры, хватает ли ранга."""
+    lines = [f"{ce.INFO} <b>{esc(section.title)}</b> — {esc(section.summary)}"]
+    lines += [f"• {item}" for item in section.items[:-2] if not item.startswith(("Команды:",))]
+    lines.append("Примеры: " + " · ".join(f"<code>{esc(e)}</code>" for e in section.examples))
+    lines.append(f"Кто может: {section.who}.")
+    mark = ce.BADGE if allowed else ce.STOP
+    lines.append(f"{mark} Ваш ранг: {rank_title}" + ("" if allowed else " — этой команды пока нет"))
+    return "\n".join(lines)
+
+
+# ---------- жалобы ----------
+REPORT_NO_REPLY = "Ответьте командой <code>репорт</code> на сообщение, на которое жалуетесь."
+REPORT_COOLDOWN = "Жалобу можно отправлять не чаще раза в минуту."
+REPORT_DUPLICATE = f"{ce.BADGE} На это сообщение уже пожаловались — модераторы в курсе."
+REPORT_SELF = "Нельзя пожаловаться на себя."
+REPORT_NOBODY = (
+    "Жалобу некому отправить: никто из модераторов не открывал личку с ботом. "
+    "Она записана в журнал, если он включён."
+)
+
+
+def report_sent(n: int) -> str:
+    return f"{ce.BADGE} Жалоба отправлена модераторам ({n}). Спасибо!"
+
+
+def report_dm(r) -> str:
+    text = (
+        f"{ce.ALERT} <b>Жалоба</b> · {esc(r.group_title)}\n"
+        f"От: {mention(r.reporter_id, r.reporter_name)}\n"
+        f"На: {mention(r.target_id, r.target_name)} (ID <code>{r.target_id}</code>)\n"
+    )
+    if r.reason:
+        text += f"Причина: {esc(r.reason)}\n"
+    if r.excerpt:
+        text += f"<blockquote>{esc(r.excerpt)}</blockquote>\n"
+    text += f'<a href="{esc(r.link)}">Открыть сообщение</a>'
+    if r.resolved:
+        text += f"\n\n{r.resolved}"
+    return text
+
+
+REPORT_DECISIONS = {"d": "сообщение удалено", "m": "замьючен на 1 час", "b": "забанен навсегда",
+                    "x": "жалоба отклонена"}
+
+
+def report_resolved(decision: str, by_id: int, by_name: str) -> str:
+    return f"{ce.BADGE} <b>Решение:</b> {REPORT_DECISIONS[decision]} — {mention(by_id, by_name)}"
+
+
+# ---------- журнал ----------
+LOG_TAGS = {
+    "mute": "#мут", "unmute": "#размут", "ban": "#бан", "unban": "#разбан", "kick": "#кик", "del": "#удаление",
+    "warn": "#варн", "unwarn": "#разварн", "trust": "#доверие", "untrust": "#доверие",
+    "promote": "#ранг", "demote": "#ранг", "report": "#жалоба", "resolve": "#жалоба", "ad": "#реклама",
+    "flood": "#антифлуд", "warn_limit": "#варн",
+}
+
+
+def log_entry(kind: str, group_title: str, lines: Sequence[str]) -> str:
+    head = f"{ce.LIST} <b>{LOG_TAGS.get(kind, '#' + kind)}</b> · {esc(group_title)}"
+    return "\n".join([head, *[line for line in lines if line]])
+
+
+def log_flood_mute(group_title: str, user_id: int, name: str, minutes: int) -> str:
+    return log_entry("flood", group_title, [
+        f"Кому: {mention(user_id, name)} (ID <code>{user_id}</code>)",
+        f"Мут {fmt_duration(minutes * 60)} за продолжение флуда",
+    ])
 
 
 def captcha(group_title: str, question: str) -> str:
@@ -284,6 +450,8 @@ def panel(group: Group, resources: Sequence[Resource]) -> str:
         f"<tr><td>{ce.PUZZLE} CAPTCHA</td><td>от {group.captcha_threshold} сообщ. за {group.flood_window} с</td></tr>"
         f"<tr><td>{ce.MUTE} Мут</td><td>от {group.mute_threshold} сообщ. → {group.mute_minutes} мин</td></tr>"
         f"<tr><td>{ce.TRASH} Реклама ботов</td><td>{_on(group.ads_enabled)}</td></tr>"
+        f"<tr><td>{ce.WARN} Варны</td><td>{group.warn_limit} → {punishment_label(group.warn_mute_minutes)}</td></tr>"
+        f"<tr><td>{ce.LIST} Журнал</td><td>{_on(bool(group.log_chat_id))}</td></tr>"
         "</table>"
     )
 
@@ -319,6 +487,55 @@ ASK_TRUSTED = (
     f"<p>Нажмите «{ce.PERSON_ADD} {BTN_PICK_USER}» внизу экрана.</p>"
     "<footer>Доверенные не проходят проверку подписки и антифлуд.</footer>"
 )
+
+
+def warns_view(group: Group) -> str:
+    return (
+        f"<h4>{ce.WARN} Предупреждения</h4>"
+        f"<p>Сейчас: <b>{group.warn_limit}</b> предупреждения → <b>{punishment_label(group.warn_mute_minutes)}</b>.</p>"
+        "<p>Модераторы выдают варн командой <code>варн</code> ответом на сообщение. Предупреждение действует "
+        "30 дней, после наказания счётчик обнуляется.</p>"
+        "<footer>Выберите лимит и наказание.</footer>"
+    )
+
+
+def journal_view(group: Group) -> str:
+    state = (
+        f"<p>{ce.BADGE} Включён: записи уходят в чат <code>{group.log_chat_id}</code>.</p>"
+        if group.log_chat_id else f"<p>{ce.STOP} Выключен.</p>"
+    )
+    return (
+        f"<h4>{ce.LIST} Журнал действий</h4>{state}"
+        "<p>Муты, баны, кики, варны, жалобы, смена рангов, удалённая реклама и муты антифлуда — "
+        "отдельными записями с хэштегами.</p>"
+        f"<p>Чтобы выбрать, куда писать, нажмите «{ce.MEGAPHONE} {BTN_LOG_CHANNEL}» или "
+        f"«{ce.PEOPLE} {BTN_LOG_GROUP}» внизу экрана.</p>"
+        "<footer>В канале бот должен быть администратором с правом публикации.</footer>"
+    )
+
+
+def journal_test(group_title: str) -> str:
+    return f"{ce.LIST} <b>Журнал действий</b> группы «{esc(group_title)}» подключён. Записи будут появляться здесь."
+
+
+JOURNAL_SET = f"{ce.BADGE} Журнал подключён."
+JOURNAL_OFF = "Журнал выключен."
+JOURNAL_FAILED = "Не получилось написать в выбранный чат. Проверьте, что бот там есть и может публиковать."
+
+
+def ranks_view(group: Group, members, titles) -> str:
+    rows = "".join(
+        f"<tr><td>{esc(m.name)}</td><td>{titles[m.rank]}</td></tr>" for m in members
+    ) or "<tr><td>пока никого</td><td></td></tr>"
+    return (
+        f"<h4>{ce.PEOPLE} Ранги «{esc(group.title)}»</h4>"
+        f"<table bordered striped compact><tr><th>Кто</th><th>Ранг</th></tr>{rows}</table>"
+        "<p>Назначить — в группе ответом на сообщение человека: <code>назначить модератор</code>, "
+        "<code>назначить админ</code>, <code>назначить главный</code>, <code>назначить заместитель</code>. "
+        "Снять: <code>снять ранг</code>.</p>"
+        "<footer>Владелец — создатель группы. Заместитель может всё, что владелец; главный администратор — "
+        "все команды и эти настройки; администратор — бан, кик, мут; модератор — мут до 1 дня, удаление, варны.</footer>"
+    )
 
 
 def ask_captcha(group: Group) -> str:

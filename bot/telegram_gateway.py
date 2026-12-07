@@ -49,6 +49,14 @@ class MemberInfo:
     can_invite_users: bool = False
 
 
+@dataclass(frozen=True)
+class AdminInfo:
+    user_id: int
+    name: str
+    is_bot: bool
+    status: str
+
+
 class ChatUnavailable(Exception):
     """У бота нет доступа к чату (не админ канала, удалён из группы и т.п.)."""
 
@@ -68,6 +76,7 @@ class Gateway(Protocol):
     async def ban(self, chat_id: int, user_id: int, until: int = 0) -> bool: ...
     async def unban(self, chat_id: int, user_id: int) -> bool: ...
     async def send_ephemeral(self, chat_id: int, user_id: int, text: str) -> bool: ...
+    async def list_admins(self, chat_id: int) -> list[AdminInfo]: ...
 
 
 # Все права участника: так Telegram снимает ограничения (мут) полностью,
@@ -189,6 +198,21 @@ class AiogramGateway:
         except (TelegramBadRequest, TelegramForbiddenError) as e:
             log.info("ephemeral %s/%s: %s", chat_id, user_id, e.message)
             return False
+
+    async def list_admins(self, chat_id: int) -> list[AdminInfo]:
+        """Администраторы группы (для жалоб и списка состава). Пусто — нет доступа."""
+        try:
+            members = await self.bot.get_chat_administrators(chat_id)
+        except (TelegramBadRequest, TelegramForbiddenError) as e:
+            log.warning("getChatAdministrators %s: %s", chat_id, e.message)
+            return []
+        return [
+            AdminInfo(
+                user_id=m.user.id, name=m.user.full_name or m.user.username or str(m.user.id),
+                is_bot=m.user.is_bot, status=str(m.status.value if hasattr(m.status, "value") else m.status),
+            )
+            for m in members
+        ]
 
 
 class RateLimitMiddleware(BaseRequestMiddleware):
