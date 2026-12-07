@@ -21,7 +21,7 @@ async def test_2_unsubscribed_user_cannot_write(env):
     notices = env.gw.sent_to(GROUP)
     assert len(notices) == 1
     _, text, kb = notices[0]
-    assert "подписка" in text
+    assert "подпишитесь" in text
     assert kb.inline_keyboard[0][0].url == "https://t.me/chan"
     # Нет кнопки «Проверить подписку».
     assert all(b.callback_data is None for row in kb.inline_keyboard for b in row)

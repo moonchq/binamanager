@@ -1,8 +1,12 @@
-"""Отправка rich-сообщений (sendRichMessage, Bot API 10.5+).
+"""Отправка сообщений: rich (sendRichMessage, Bot API 10.5+) или обычный HTML.
 
-Весь текст бота пишется в Rich HTML (заголовки, списки, таблицы, цитаты,
-футер). Если Telegram отклонит rich-сообщение, отправляем то же содержимое
-обычным HTML-сообщением — пользователь не останется без ответа."""
+Тип выбирается по разметке: если в тексте есть блочные rich-теги
+(заголовки, списки, таблицы, футер, кнопки <tg-button>) — уходит
+rich-сообщение, иначе обычное HTML-сообщение. Rich используется только
+для «витринных» экранов, короткие ответы остаются обычными.
+
+Если Telegram отклонит rich-сообщение, отправляем то же содержимое
+обычным HTML, а кнопки <tg-button> превращаем в inline-клавиатуру."""
 
 from __future__ import annotations
 
@@ -12,9 +16,11 @@ import re
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.types import InlineKeyboardMarkup, InputRichMessage, Message
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, InputRichMessage, Message
 
 log = logging.getLogger(__name__)
+
+_RICH_TAGS = re.compile(r"<(?:h[1-6]|p|ul|ol|table|footer|hr|details|aside|tg-button)\b", re.I)
 
 
 def esc(value: object) -> str:
@@ -25,39 +31,50 @@ def mention(user_id: int, name: str) -> str:
     return f'<a href="tg://user?id={int(user_id)}">{esc(name or "пользователь")}</a>'
 
 
+def is_rich(text: str) -> bool:
+    return bool(_RICH_TAGS.search(text))
+
+
 def rich(html_text: str) -> InputRichMessage:
     return InputRichMessage(html=html_text, skip_entity_detection=True)
 
 
-async def send_rich(
-    bot: Bot, chat_id: int, html_text: str, keyboard: InlineKeyboardMarkup | None = None
-) -> Message:
+async def send_html(bot: Bot, chat_id: int, text: str, keyboard=None) -> Message:
+    if not is_rich(text):
+        return await bot.send_message(
+            chat_id, text, reply_markup=keyboard, parse_mode="HTML", disable_web_page_preview=True
+        )
     try:
-        return await bot.send_rich_message(chat_id=chat_id, rich_message=rich(html_text), reply_markup=keyboard)
+        return await bot.send_rich_message(chat_id=chat_id, rich_message=rich(text), reply_markup=keyboard)
     except TelegramBadRequest as e:
         if _is_chat_error(e):
             raise
         log.warning("sendRichMessage отклонён (%s), отправляю обычным HTML", e.message)
+        plain, kb = to_legacy(text, keyboard)
         return await bot.send_message(
-            chat_id, to_legacy_html(html_text), reply_markup=keyboard, parse_mode="HTML",
-            disable_web_page_preview=True,
+            chat_id, plain, reply_markup=kb, parse_mode="HTML", disable_web_page_preview=True
         )
 
 
-async def edit_rich(
-    bot: Bot, chat_id: int, message_id: int, html_text: str, keyboard: InlineKeyboardMarkup | None = None
-) -> None:
+async def edit_html(bot: Bot, chat_id: int, message_id: int, text: str, keyboard=None) -> None:
+    if not is_rich(text):
+        await bot.edit_message_text(
+            text=text, chat_id=chat_id, message_id=message_id, reply_markup=keyboard,
+            parse_mode="HTML", disable_web_page_preview=True,
+        )
+        return
     try:
         await bot.edit_message_text(
-            chat_id=chat_id, message_id=message_id, rich_message=rich(html_text), reply_markup=keyboard
+            chat_id=chat_id, message_id=message_id, rich_message=rich(text), reply_markup=keyboard
         )
     except TelegramBadRequest as e:
         if "message is not modified" in e.message.lower() or _is_chat_error(e):
             raise
         log.warning("editMessageText(rich) отклонён (%s), правлю обычным HTML", e.message)
+        plain, kb = to_legacy(text, keyboard)
         await bot.edit_message_text(
-            text=to_legacy_html(html_text), chat_id=chat_id, message_id=message_id,
-            reply_markup=keyboard, parse_mode="HTML", disable_web_page_preview=True,
+            text=plain, chat_id=chat_id, message_id=message_id, reply_markup=kb,
+            parse_mode="HTML", disable_web_page_preview=True,
         )
 
 
@@ -67,7 +84,11 @@ def _is_chat_error(e: TelegramBadRequest) -> bool:
 
 
 # --- запасной вариант: Rich HTML -> обычный Telegram HTML ---
+_BUTTON = re.compile(r"<tg-button(?![-\w])([^>]*)>(.*?)</tg-button>", re.S | re.I)
+_ATTR_URL = re.compile(r'\burl="([^"]*)"', re.I)
+
 _RULES: list[tuple[str, str]] = [
+    (r"</?tg-button-row[^>]*>", ""),
     (r"<h[1-6][^>]*>(.*?)</h[1-6]>", r"<b>\1</b>\n"),
     (r"<p[^>]*>(.*?)</p>", r"\1\n"),
     (r"<footer[^>]*>(.*?)</footer>", r"\n<i>\1</i>"),
@@ -84,8 +105,32 @@ _RULES: list[tuple[str, str]] = [
 ]
 
 
-def to_legacy_html(text: str) -> str:
-    out = text
+def to_legacy(text: str, keyboard=None) -> tuple[str, object]:
+    """Rich HTML -> (обычный HTML, клавиатура). Кнопки <tg-button type="url">
+    становятся inline-кнопками, а если у сообщения уже есть клавиатура — ссылками."""
+    buttons: list[tuple[str, str]] = []
+
+    def take(m: re.Match) -> str:
+        url = _ATTR_URL.search(m.group(1))
+        label = re.sub(r"<[^>]+>", "", m.group(2)).strip()
+        if not url:
+            return ""
+        href = _html.unescape(url.group(1))
+        if keyboard is None:
+            buttons.append((_html.unescape(label), href))
+            return ""
+        return f'\n<a href="{esc(href)}">{label}</a>'
+
+    out = _BUTTON.sub(take, text)
     for pattern, repl in _RULES:
         out = re.sub(pattern, repl, out, flags=re.S | re.I)
-    return re.sub(r"\n{3,}", "\n\n", out).strip()
+    out = re.sub(r"\n{3,}", "\n\n", out).strip()
+    if buttons:
+        keyboard = InlineKeyboardMarkup(
+            inline_keyboard=[[InlineKeyboardButton(text=t, url=u)] for t, u in buttons]
+        )
+    return out, keyboard
+
+
+def to_legacy_html(text: str) -> str:
+    return to_legacy(text)[0]

@@ -11,7 +11,7 @@ import logging
 from aiogram import Router
 from aiogram.types import ChatMemberUpdated
 
-from .. import texts
+from .. import keyboards, texts
 from ..context import AppContext
 from ..services.permissions import missing_group_rights
 from ..telegram_gateway import member_info_from
@@ -35,12 +35,31 @@ async def on_chat_member(event: ChatMemberUpdated, app: AppContext) -> None:
 
 @router.my_chat_member()
 async def on_my_chat_member(event: ChatMemberUpdated, app: AppContext) -> None:
-    chat_id = event.chat.id
-    group = await app.repo.get_group(chat_id)
-    if group is None:
+    """Бота добавили в группу, повысили, понизили или удалили."""
+    if event.chat.type not in ("group", "supergroup"):
         return
+    chat_id = event.chat.id
     info = member_info_from(event.new_chat_member)
+    old = member_info_from(event.old_chat_member)
     app.perms.invalidate(chat_id, app.gw.bot_id)
+    group = await app.repo.get_group(chat_id)
+
+    if group is None:
+        just_added = old.status in ("left", "kicked") and info.status in ("member", "administrator", "restricted")
+        if not just_added:
+            return
+        adder = event.from_user
+        if adder and await app.perms.is_admin(chat_id, adder.id, fresh=True):
+            # Добавил администратор — подключаем сразу, без команд.
+            group = await app.repo.register_group(chat_id, event.chat.title or str(chat_id))
+            await app.gw.send_message(
+                chat_id, texts.setup_done(group, missing_group_rights(info)), keyboards.open_settings(app.bot_username)
+            )
+            log.info("Группа %s подключена при добавлении бота (%s)", chat_id, adder.id)
+        else:
+            await app.gw.send_message(chat_id, texts.group_added(), keyboards.group_connect(chat_id))
+        return
+
     if info.status in ("left", "kicked"):
         log.warning("Бота удалили из управляемой группы %s", chat_id)
         return

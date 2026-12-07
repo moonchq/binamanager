@@ -1,0 +1,220 @@
+"""Сквозные тесты интерфейса на кнопках: главное меню, выбор чатов и
+пользователей окном Telegram, пресеты, автоподключение группы, кнопки
+внутри rich-сообщений."""
+
+from __future__ import annotations
+
+import datetime as dt
+
+from aiogram.methods import AnswerCallbackQuery, SendMessage, SendRichMessage
+from aiogram.types import (
+    CallbackQuery,
+    Chat,
+    ChatMemberLeft,
+    ChatMemberMember,
+    ChatMemberUpdated,
+    ChatShared,
+    InlineKeyboardMarkup,
+    Message,
+    ReplyKeyboardMarkup,
+    SharedUser,
+    User,
+    UsersShared,
+)
+
+from bot import keyboards as kbm
+
+from . import test_e2e
+from .test_e2e import ADMIN, BOT_ID, GROUP, USER
+
+world = test_e2e.world  # общая фикстура
+
+GROUP2, CHANNEL2 = -100222, -100902
+
+
+def _cb(user_id: int, data: str, chat_id: int | None = None, chat_type: str = "private") -> dict:
+    title = "Группа" if chat_type != "private" else None
+    chat = Chat(id=chat_id if chat_id is not None else user_id, type=chat_type, title=title)
+    return {
+        "callback_query": CallbackQuery(
+            id=f"cb-{data}", from_user=User(id=user_id, is_bot=False, first_name="u"), chat_instance="x",
+            data=data, message=Message(message_id=900, date=dt.datetime.now(), chat=chat),
+        )
+    }
+
+
+def _private(user_id: int, **fields) -> dict:
+    return {
+        "message": Message(
+            message_id=800, date=dt.datetime.now(), chat=Chat(id=user_id, type="private"),
+            from_user=User(id=user_id, is_bot=False, first_name="u"), **fields,
+        )
+    }
+
+
+def _bot_added(chat_id: int, by: int) -> dict:
+    bot_user = User(id=BOT_ID, is_bot=True, first_name="bot")
+    return {
+        "my_chat_member": ChatMemberUpdated(
+            chat=Chat(id=chat_id, type="supergroup", title="Свежая"),
+            from_user=User(id=by, is_bot=False, first_name="u"), date=dt.datetime.now(),
+            old_chat_member=ChatMemberLeft(user=bot_user), new_chat_member=ChatMemberMember(user=bot_user),
+        )
+    }
+
+
+def _buttons(markup) -> list:
+    rows = markup.keyboard if isinstance(markup, ReplyKeyboardMarkup) else markup.inline_keyboard
+    return [b for row in rows for b in row]
+
+
+async def test_start_shows_reply_menu_and_rich_buttons(world):
+    session, app, feed, message = world
+    await feed(message(USER, USER, "/start"))
+    welcome = session.of(SendRichMessage)[0]
+    assert isinstance(welcome.reply_markup, ReplyKeyboardMarkup)
+    labels = [b.text for b in _buttons(welcome.reply_markup)]
+    assert kbm.BTN_GROUPS in labels and kbm.BTN_CONNECT in labels
+    connect = next(b for b in _buttons(welcome.reply_markup) if b.text == kbm.BTN_CONNECT)
+    assert connect.request_chat.bot_administrator_rights.can_delete_messages
+    # Кнопка внутри rich-сообщения: «добавить в группу» сразу с правами.
+    html = welcome.rich_message.html
+    assert "<tg-button" in html
+    assert "startgroup=setup&amp;admin=delete_messages+restrict_members+invite_users" in html
+
+
+async def test_menu_button_opens_panel(world):
+    session, app, feed, message = world
+    await feed(message(ADMIN, ADMIN, kbm.BTN_GROUPS))
+    panel = session.of(SendRichMessage)[-1]
+    assert "<table" in panel.rich_message.html
+    assert isinstance(panel.reply_markup, InlineKeyboardMarkup)
+
+
+async def test_status_button(world):
+    session, app, feed, message = world
+    await feed(message(ADMIN, ADMIN, kbm.BTN_STATUS))
+    assert "Статус" in session.of(SendRichMessage)[-1].rich_message.html
+
+
+async def test_connect_group_via_chat_picker(world):
+    session, app, feed, message = world
+    session.statuses.update({(GROUP2, BOT_ID): "creator", (GROUP2, ADMIN): "creator"})
+    await feed(_private(ADMIN, chat_shared=ChatShared(request_id=kbm.REQ_CONNECT_GROUP, chat_id=GROUP2, title="Новая")))
+    group = await app.repo.get_group(GROUP2)
+    assert group is not None and group.title == "Новая"
+    note = [m for m in session.of(SendMessage) if m.chat_id == ADMIN][-1]
+    assert "подключена" in note.text and isinstance(note.reply_markup, ReplyKeyboardMarkup)
+    assert "<table" in session.of(SendRichMessage)[-1].rich_message.html  # панель
+
+
+async def test_connect_group_picker_requires_admin(world):
+    session, app, feed, message = world
+    session.statuses[(GROUP2, BOT_ID)] = "creator"  # USER там не админ
+    await feed(_private(USER, chat_shared=ChatShared(request_id=kbm.REQ_CONNECT_GROUP, chat_id=GROUP2, title="X")))
+    assert await app.repo.get_group(GROUP2) is None
+
+
+async def test_add_channel_via_chat_picker(world):
+    session, app, feed, message = world
+    session.chats[CHANNEL2] = ("channel", "Новости", "news")
+    session.statuses[(CHANNEL2, BOT_ID)] = "creator"
+    await feed(_cb(ADMIN, f"pa:{GROUP}:add"))
+    prompt = session.of(SendMessage)[-1]
+    pick = [b for b in _buttons(prompt.reply_markup) if b.request_chat]
+    assert {b.request_chat.chat_is_channel for b in pick} == {True, False}
+
+    await feed(_private(ADMIN, chat_shared=ChatShared(request_id=kbm.REQ_RES_CHANNEL, chat_id=CHANNEL2)))
+    assert "https://t.me/news" in {r.url for r in await app.repo.list_resources(GROUP)}
+    assert isinstance(session.of(SendMessage)[-1].reply_markup, ReplyKeyboardMarkup)  # вернулось главное меню
+
+
+async def test_channel_where_bot_is_not_admin_is_rejected(world):
+    session, app, feed, message = world
+    session.chats[CHANNEL2] = ("channel", "Чужой", "alien")
+    await feed(_cb(ADMIN, f"pa:{GROUP}:add"))
+    await feed(_private(ADMIN, chat_shared=ChatShared(request_id=kbm.REQ_RES_CHANNEL, chat_id=CHANNEL2)))
+    assert len(await app.repo.list_resources(GROUP)) == 1
+    assert "администратором" in session.of(SendMessage)[-1].text
+
+
+async def test_chat_picker_without_panel_is_ignored(world):
+    session, app, feed, message = world
+    session.chats[CHANNEL2] = ("channel", "Новости", "news")
+    await feed(_private(ADMIN, chat_shared=ChatShared(request_id=kbm.REQ_RES_CHANNEL, chat_id=CHANNEL2)))
+    assert len(await app.repo.list_resources(GROUP)) == 1
+
+
+async def test_trusted_via_user_picker(world):
+    session, app, feed, message = world
+    await feed(_cb(ADMIN, f"pa:{GROUP}:trust"))
+    await feed(_private(ADMIN, users_shared=UsersShared(
+        request_id=kbm.REQ_TRUSTED, users=[SharedUser(user_id=77), SharedUser(user_id=78)],
+    )))
+    assert await app.repo.is_trusted(GROUP, 77) and await app.repo.is_trusted(GROUP, 78)
+
+
+async def test_cancel_button_leaves_input(world):
+    session, app, feed, message = world
+    await feed(_cb(ADMIN, f"pa:{GROUP}:trust"))
+    await feed(message(ADMIN, ADMIN, kbm.BTN_CANCEL))
+    await feed(message(ADMIN, ADMIN, "77"))  # больше не считается вводом
+    assert not await app.repo.is_trusted(GROUP, 77)
+
+
+async def test_preset_buttons(world):
+    session, app, feed, message = world
+    await feed(_cb(ADMIN, f"pv:{GROUP}:c:5:10"))
+    await feed(_cb(ADMIN, f"pv:{GROUP}:m:14:60"))
+    g = await app.repo.get_group(GROUP)
+    assert (g.captcha_threshold, g.flood_window, g.mute_threshold, g.mute_minutes) == (5, 10, 14, 60)
+    # Невалидный пресет отклоняется с объяснением.
+    await feed(_cb(ADMIN, f"pv:{GROUP}:m:3:60"))
+    assert (await app.repo.get_group(GROUP)).mute_threshold == 14
+    assert session.of(AnswerCallbackQuery)[-1].show_alert
+
+
+async def test_preset_from_non_admin_rejected(world):
+    session, app, feed, message = world
+    await feed(_cb(USER, f"pv:{GROUP}:c:3:10"))
+    assert (await app.repo.get_group(GROUP)).captcha_threshold == 8
+
+
+async def test_bot_added_by_admin_connects_without_commands(world):
+    session, app, feed, message = world
+    session.statuses.update({(GROUP2, ADMIN): "creator", (GROUP2, BOT_ID): "member"})
+    await feed(_bot_added(GROUP2, ADMIN))
+    assert await app.repo.get_group(GROUP2) is not None
+    msg = session.of(SendMessage)[-1]
+    assert "подключена" in msg.text and "Выдайте боту права" in msg.text  # бот пока не админ
+    assert msg.reply_markup.inline_keyboard[0][0].url.endswith("start=setup")
+
+
+async def test_bot_added_by_member_shows_connect_button(world):
+    session, app, feed, message = world
+    session.statuses.update({(GROUP2, ADMIN): "creator", (GROUP2, BOT_ID): "creator"})
+    await feed(_bot_added(GROUP2, USER))
+    assert await app.repo.get_group(GROUP2) is None
+    btn = session.of(SendMessage)[-1].reply_markup.inline_keyboard[0][0]
+    assert btn.callback_data == f"gs:{GROUP2}"
+
+    await feed(_cb(USER, btn.callback_data, chat_id=GROUP2, chat_type="supergroup"))
+    assert await app.repo.get_group(GROUP2) is None
+    await feed(_cb(ADMIN, btn.callback_data, chat_id=GROUP2, chat_type="supergroup"))
+    assert await app.repo.get_group(GROUP2) is not None
+
+
+async def test_rich_buttons_fallback_to_inline_keyboard(world):
+    session, app, feed, message = world
+    session.reject_rich = True
+    await feed(message(USER, USER, kbm.BTN_HELP))
+    plain = session.of(SendMessage)[-1]
+    assert "<tg-button" not in plain.text
+    assert "startgroup=setup&admin=" in plain.reply_markup.inline_keyboard[0][0].url
+
+
+async def test_rules_message_has_subscribe_buttons_inside(world):
+    session, app, feed, message = world
+    await feed(message(USER, USER, f"/start sub_{GROUP}"))
+    html = session.of(SendRichMessage)[-1].rich_message.html
+    assert 'url="https://t.me/chan"' in html and "<tg-button-row" in html

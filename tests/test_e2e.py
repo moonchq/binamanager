@@ -12,13 +12,17 @@ from aiogram.methods import (
     AnswerCallbackQuery,
     DeleteMessage,
     EditMessageText,
+    GetChat,
     GetChatMember,
     RestrictChatMember,
     SendMessage,
     SendRichMessage,
 )
+from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import (
+    AcceptedGiftTypes,
     CallbackQuery,
+    ChatFullInfo,
     Chat,
     ChatMemberLeft,
     ChatMemberMember,
@@ -47,6 +51,7 @@ class FakeSession(BaseSession):
         self.calls: list = []
         self.statuses: dict[tuple[int, int], str] = {}
         self.reject_rich = False
+        self.chats: dict[int, tuple[str, str, str | None]] = {}
         self._mid = 500
 
     async def make_request(self, bot, method, timeout=None):
@@ -67,6 +72,18 @@ class FakeSession(BaseSession):
             return Message(message_id=self._mid, date=dt.datetime.now(), chat=Chat(id=method.chat_id, type=ctype))
         if isinstance(method, (DeleteMessage, RestrictChatMember, AnswerCallbackQuery, EditMessageText)):
             return True
+        if isinstance(method, GetChat):
+            if method.chat_id not in self.chats:
+                raise TelegramBadRequest(method=method, message="Bad Request: chat not found")
+            ctype, title, username = self.chats[method.chat_id]
+            return ChatFullInfo(
+                id=method.chat_id, type=ctype, title=title, username=username, accent_color_id=0,
+                max_reaction_count=0,
+                accepted_gift_types=AcceptedGiftTypes(
+                    unlimited_gifts=False, limited_gifts=False, unique_gifts=False,
+                    premium_subscription=False, gifts_from_channels=False,
+                ),
+            )
         raise AssertionError(f"Неожиданный запрос {type(method).__name__}")
 
     async def close(self):
@@ -87,6 +104,7 @@ async def world(tmp_path):
     repo = Repository(make_sessionmaker(engine))
     app = build_context(repo, AiogramGateway(bot, BOT_ID, "testbot"))
     dp = DP
+    DP.fsm.storage = MemoryStorage()  # состояние ввода не переходит между тестами
     session.statuses.update({(GROUP, BOT_ID): "creator", (GROUP, ADMIN): "creator", (CHANNEL, BOT_ID): "creator"})
     await repo.register_group(GROUP, "Группа")
     await repo.add_resource(GROUP, CHANNEL, "channel", "Канал", "https://t.me/chan", ADMIN)
@@ -117,11 +135,12 @@ async def test_group_message_from_unsubscribed_user(world):
     session, app, feed, message = world
     await feed(message(GROUP, USER, "привет"))
     assert len(session.of(DeleteMessage)) == 1
-    rich = session.of(SendRichMessage)
-    assert len(rich) == 1
-    assert rich[0].chat_id == GROUP
-    assert "<ul>" in rich[0].rich_message.html  # rich-разметка, а не обычный текст
-    assert rich[0].reply_markup.inline_keyboard[0][0].url == "https://t.me/chan"
+    # Короткое уведомление в группе — обычное HTML-сообщение, не rich.
+    assert session.of(SendRichMessage) == []
+    plain = session.of(SendMessage)
+    assert len(plain) == 1 and plain[0].chat_id == GROUP and plain[0].parse_mode == "HTML"
+    assert "подпишитесь" in plain[0].text
+    assert plain[0].reply_markup.inline_keyboard[0][0].url == "https://t.me/chan"
 
 
 async def test_group_message_from_subscribed_user(world):
@@ -176,7 +195,7 @@ async def test_flood_captcha_and_solve_via_button(world):
 async def test_admin_setup_and_foreign_panel_button(world):
     session, app, feed, message = world
     await feed(message(GROUP, ADMIN, "/setup"))
-    assert any("подключена" in c.rich_message.html for c in session.of(SendRichMessage))
+    assert any("подключена" in c.text for c in session.of(SendMessage) if c.chat_id == GROUP)
 
     # Не-админ нажимает кнопку панели — отказ, настройки не меняются.
     cb = CallbackQuery(
@@ -218,7 +237,7 @@ async def test_owner_setup_and_panel_without_group_rights(tmp_path):
         )
         await DP.feed_update(bot, Update(update_id=1, message=msg), app=app)
         assert await repo.get_group(GROUP) is not None
-        assert any("подключена" in c.rich_message.html for c in session.of(SendRichMessage))
+        assert any("подключена" in c.text for c in session.of(SendMessage) if c.chat_id == GROUP)
 
         cb = CallbackQuery(
             id="o1", from_user=User(id=owner, is_bot=False, first_name="Owner"), chat_instance="x",

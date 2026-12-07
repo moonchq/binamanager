@@ -19,11 +19,12 @@ from .telegram_gateway import AiogramGateway, RateLimitMiddleware
 
 log = logging.getLogger("bot")
 
-COMMANDS = [
-    BotCommand(command="start", description="Приветствие и правила"),
-    BotCommand(command="setup", description="Настройка"),
-    BotCommand(command="status", description="Состояние защиты и подписки"),
-    BotCommand(command="help", description="Справка"),
+# Команды оставлены для привычки, но всё доступно кнопками:
+# в личке — главное меню под полем ввода, в группе — inline-кнопки.
+PRIVATE_COMMANDS = [BotCommand(command="start", description="Главное меню")]
+GROUP_COMMANDS = [
+    BotCommand(command="setup", description="Подключить защиту"),
+    BotCommand(command="status", description="Состояние защиты"),
 ]
 
 
@@ -51,8 +52,8 @@ async def main() -> None:
     if cfg.owner_ids:
         log.info("Владельцы бота: %s", ", ".join(map(str, sorted(cfg.owner_ids))))
 
-    await bot.set_my_commands(COMMANDS, scope=BotCommandScopeAllPrivateChats())
-    await bot.set_my_commands(COMMANDS[1:], scope=BotCommandScopeAllGroupChats())
+    await bot.set_my_commands(PRIVATE_COMMANDS, scope=BotCommandScopeAllPrivateChats())
+    await bot.set_my_commands(GROUP_COMMANDS, scope=BotCommandScopeAllGroupChats())
 
     dp = build_dispatcher()
     allowed = dp.resolve_used_update_types()  # включает chat_member — без него Telegram его не пришлёт

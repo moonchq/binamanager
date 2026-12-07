@@ -1,93 +1,183 @@
-"""Все тексты бота в формате Rich HTML (sendRichMessage)."""
+"""Тексты бота.
+
+Rich HTML (sendRichMessage) — только «витринные» экраны: приветствие,
+правила, справка, панель, статус, CAPTCHA. Всё короткое — уведомления в
+группе, подтверждения, ошибки — обычный Telegram HTML. Тип выбирается
+автоматически по разметке (см. rich.is_rich).
+
+Сообщения, которые потом редактируются (панель, CAPTCHA), остаются
+rich во всех состояниях."""
 
 from __future__ import annotations
 
 from typing import Sequence
 
+from .keyboards import BTN_CONNECT, BTN_GROUPS, BTN_HELP, BTN_STATUS, add_to_group_url
 from .models import Group, Resource
 from .rich import esc, mention
 
 KIND_LABEL = {"channel": "канал", "group": "группа"}
 
 
+def _kind(r: Resource) -> str:
+    return KIND_LABEL.get(r.kind, r.kind)
+
+
 def _on(flag: bool) -> str:
-    return "✅ включена" if flag else "⛔ выключена"
+    return "✅ вкл" if flag else "⛔ выкл"
 
 
-def _on_m(flag: bool) -> str:
-    return "✅ включён" if flag else "⛔ выключен"
+def _button(url: str, label: str, style: str = "primary") -> str:
+    return f'<tg-button type="url" style="{style}" url="{esc(url)}">{esc(label)}</tg-button>'
 
 
-# ---------- группа ----------
+def _button_rows(buttons: Sequence[str]) -> str:
+    return "".join(f'<tg-button-row align="center">{b}</tg-button-row>' for b in buttons)
+
+
+# =====================================================================
+# Обычные сообщения (короткие)
+# =====================================================================
 def sub_notice(user_id: int, name: str, missing: Sequence[Resource], rules_url: str) -> str:
-    items = "".join(f"<li>{esc(r.title)} <i>({KIND_LABEL.get(r.kind, r.kind)})</i></li>" for r in missing)
+    items = "\n".join(f"• {esc(r.title)}" for r in missing)
     return (
-        f"<p>🔒 {mention(user_id, name)}, сообщение удалено: чтобы писать в этой группе, "
-        f"нужна подписка.</p>"
-        f"<ul>{items}</ul>"
-        "<footer>Подпишитесь по кнопкам ниже и просто отправьте сообщение ещё раз. "
-        f'<a href="{esc(rules_url)}">Правила в личке</a></footer>'
+        f"🔒 {mention(user_id, name)}, сообщение удалено.\n"
+        f"Чтобы писать в группе, подпишитесь:\n{items}\n\n"
+        f'<i>После подписки просто отправьте сообщение ещё раз.</i> <a href="{esc(rules_url)}">Правила</a>'
     )
 
 
 def captcha_need_start(user_id: int, name: str) -> str:
     return (
-        f"<p>⚠️ {mention(user_id, name)}, слишком много сообщений подряд. "
-        "Отправка ограничена, пока вы не пройдёте проверку.</p>"
-        "<footer>Проверка проходит в личном чате с ботом — нажмите кнопку ниже.</footer>"
+        f"⚠️ {mention(user_id, name)}, слишком много сообщений подряд — "
+        "отправка ограничена до прохождения проверки.\n"
+        "<i>Проверка проходит в личном чате с ботом, нажмите кнопку ниже.</i>"
     )
 
 
 def rights_alert(group_title: str, need: Sequence[str]) -> str:
-    items = "".join(f"<li>{esc(n)}</li>" for n in need)
+    items = "\n".join(f"• {esc(n)}" for n in need)
     return (
-        "<h4>⚠️ Боту не хватает прав</h4>"
-        f"<p>В группе <b>{esc(group_title)}</b> защита работает не полностью. Выдайте боту:</p>"
-        f"<ul>{items}</ul>"
-        "<footer>Настройки группы → Администраторы → бот.</footer>"
+        f"⚠️ <b>Боту не хватает прав</b> в «{esc(group_title)}»:\n{items}\n\n"
+        "<i>Настройки группы → Администраторы → бот.</i>"
     )
 
 
 def resource_alert(group_title: str, res: Resource, error: str) -> str:
     return (
-        "<h4>⚠️ Не удаётся проверить подписку</h4>"
-        f"<p>Группа <b>{esc(group_title)}</b>, ресурс <b>{esc(res.title)}</b>.</p>"
-        f"<blockquote>{esc(error)}</blockquote>"
-        "<p>Пока доступ не восстановлен, этот ресурс не проверяется — участников за него не блокирую.</p>"
-        "<footer>Для канала бот должен быть администратором, для группы — участником.</footer>"
+        f"⚠️ <b>Не удаётся проверить подписку</b>\n"
+        f"Группа «{esc(group_title)}», ресурс «{esc(res.title)}».\n"
+        f"<blockquote>{esc(error)}</blockquote>\n"
+        "Пока доступ не восстановлен, этот ресурс не проверяется и участников за него не блокирую.\n"
+        "<i>Для канала бот должен быть администратором, для группы — участником.</i>"
     )
 
 
-# ---------- личка ----------
+def group_added() -> str:
+    return (
+        "👋 <b>Спасибо, что добавили!</b>\n"
+        "Я проверяю обязательную подписку и защищаю чат от флуда.\n\n"
+        "<i>Администратор, нажмите кнопку ниже, чтобы включить защиту.</i>"
+    )
+
+
+def setup_done(group: Group, need_rights: Sequence[str], in_group: bool = True) -> str:
+    text = f"✅ <b>Защита подключена</b> в «{esc(group.title)}»."
+    if need_rights:
+        text += "\n\n⚠️ Выдайте боту права:\n" + "\n".join(f"• {esc(n)}" for n in need_rights)
+    if in_group:
+        text += "\n\n<i>Настройки — в личном чате с ботом.</i>"
+    return text
+
+
+ANONYMOUS_ADMIN = (
+    "Вы пишете анонимно от имени группы, и бот не может проверить, что вы администратор.\n"
+    "<i>Отключите «Анонимность» в своих правах или настройте группу из лички с ботом.</i>"
+)
+NOT_ADMIN = "⛔ Это действие доступно только администраторам группы."
+NO_GROUPS = (
+    "Пока нет групп, где вы администратор и бот подключён.\n"
+    f"<i>Нажмите «{BTN_CONNECT}» ниже — Telegram сам добавит бота с нужными правами.</i>"
+)
+CANCELLED = "Отменено."
+NOT_IN_INPUT = "Сначала откройте панель группы и выберите действие."
+CAPTCHA_NOT_NEEDED = "✅ Для этой группы проверка не требуется."
+PICK_RESOURCE = (
+    "👇 <b>Выберите канал или группу</b> кнопкой ниже — бот получит нужные права автоматически.\n"
+    "<i>Можно также прислать @username, ссылку t.me/… , ID или переслать пост из канала.</i>"
+)
+PICK_TRUSTED = (
+    "👇 <b>Выберите пользователей</b> кнопкой ниже (до 10 сразу).\n"
+    "<i>Можно также прислать числовой ID или переслать сообщение пользователя.</i>"
+)
+TYPE_VALUE = "⌨️ Выберите вариант в сообщении выше или пришлите свои числа."
+
+
+def added_resource(title: str, existed: bool) -> str:
+    return f"ℹ️ «{esc(title)}» уже в списке." if existed else f"✅ Добавлено: <b>{esc(title)}</b>"
+
+
+def added_trusted(added: int, existed: int) -> str:
+    parts = []
+    if added:
+        parts.append(f"✅ Добавлено в доверенные: <b>{added}</b>")
+    if existed:
+        parts.append(f"ℹ️ Уже были доверенными: {existed}")
+    return "\n".join(parts) or "Никого не добавлено."
+
+
+def error(text: str) -> str:
+    return f"⚠️ {esc(text)}"
+
+
+# =====================================================================
+# Rich-сообщения (витринные экраны)
+# =====================================================================
 def welcome_generic(bot_username: str) -> str:
     return (
         "<h3>👋 Привет!</h3>"
         "<p>Я помогаю администраторам групп: проверяю обязательную подписку и защищаю чат от флуда.</p>"
         "<ul>"
-        "<li>В группах с обязательной подпиской писать могут только подписчики нужных каналов и групп.</li>"
-        "<li>Если отправлять слишком много сообщений подряд, я попрошу пройти короткую проверку здесь, в личке.</li>"
+        "<li>В группах с обязательной подпиской пишут только подписчики нужных каналов и групп.</li>"
+        "<li>Если слать слишком много сообщений подряд, я попрошу пройти короткую проверку здесь.</li>"
         "</ul>"
-        "<footer>Администратор? Добавьте меня в группу администратором и напишите там /setup.</footer>"
+        + _button_rows([_button(add_to_group_url(bot_username), "➕ Добавить меня в группу", "success")])
+        + f"<footer>Управление — кнопками внизу: «{BTN_GROUPS}», «{BTN_STATUS}», «{BTN_HELP}».</footer>"
     )
 
 
 def welcome_group(group: Group, resources: Sequence[Resource]) -> str:
-    head = f"<h3>👋 Правила группы «{esc(group.title)}»</h3>"
+    out = f"<h3>📌 Правила «{esc(group.title)}»</h3>"
     if group.sub_enabled and resources:
-        items = "".join(f"<li>{esc(r.title)} <i>({KIND_LABEL.get(r.kind, r.kind)})</i></li>" for r in resources)
-        body = (
-            "<p>Чтобы писать в группе, подпишитесь:</p>"
-            f"<ul>{items}</ul>"
-            "<p>После подписки просто напишите в группу — я проверю подписку при следующем сообщении.</p>"
-        )
+        out += "<p>Чтобы писать в группе, подпишитесь:</p>"
+        out += _button_rows([_button(r.url, f"📢 {r.title} · {_kind(r)}") for r in resources[:10]])
+        out += "<p>После подписки просто напишите в группу — я проверю подписку при следующем сообщении.</p>"
     else:
-        body = "<p>Обязательной подписки в этой группе сейчас нет.</p>"
-    flood = (
-        "<p>🛡 Включена защита от флуда: при слишком частых сообщениях отправка ограничивается до прохождения проверки.</p>"
-        if group.flood_enabled
-        else ""
+        out += "<p>Обязательной подписки в этой группе сейчас нет.</p>"
+    if group.flood_enabled:
+        out += "<footer>🛡 Включена защита от флуда: при слишком частых сообщениях потребуется проверка.</footer>"
+    return out
+
+
+def help_private(bot_username: str) -> str:
+    return (
+        "<h3>ℹ️ Как пользоваться</h3>"
+        "<table bordered compact>"
+        "<tr><th>Кнопка</th><th>Что делает</th></tr>"
+        f"<tr><td>{BTN_CONNECT}</td><td>Выбрать группу — Telegram сам добавит бота с правами</td></tr>"
+        f"<tr><td>{BTN_GROUPS}</td><td>Панель настроек ваших групп</td></tr>"
+        f"<tr><td>{BTN_STATUS}</td><td>Права бота и состояние защиты</td></tr>"
+        "</table>"
+        "<h4>Обязательные ресурсы</h4>"
+        "<ul>"
+        "<li>Канал — бот должен быть администратором (минимальных прав достаточно).</li>"
+        "<li>Группа — бот должен быть участником.</li>"
+        "<li>Кнопка «📢 Выбрать канал» в панели выдаст эти права сама.</li>"
+        "</ul>"
+        + _button_rows([_button(add_to_group_url(bot_username), "➕ Добавить в группу", "success")])
+        + "<footer>Отписку бот видит сразу, если он администратор ресурса. "
+        "Иначе — при следующем сообщении пользователя.</footer>"
     )
-    return head + body + flood
 
 
 def captcha(group_title: str, question: str) -> str:
@@ -96,7 +186,7 @@ def captcha(group_title: str, question: str) -> str:
         f"<p>В группе <b>{esc(group_title)}</b> от вас пришло слишком много сообщений подряд. "
         "Подтвердите, что вы человек:</p>"
         f"<h2>{esc(question)} = ?</h2>"
-        "<footer>Проверка действует 10 минут. Неверный ответ — новая задача.</footer>"
+        "<footer>Действует 10 минут. Неверный ответ — новая задача.</footer>"
     )
 
 
@@ -106,55 +196,37 @@ CAPTCHA_SOLVED = (
     "<footer>Если был выдан временный мут, он закончится сам в назначенное время.</footer>"
 )
 CAPTCHA_WRONG = "<h3>❌ Неверно</h3><p>Отправил новую задачу ниже.</p>"
-CAPTCHA_LIMIT = (
-    "<h3>⏳ Слишком много попыток</h3><p>Попробуйте позже: напишите в группу, и я пришлю новую проверку.</p>"
-)
-CAPTCHA_EXPIRED = "<p>⌛ Эта проверка устарела.</p>"
+CAPTCHA_WRONG_FINAL = "<h3>❌ Неверно</h3>"
+CAPTCHA_LIMIT = "<h3>⏳ Слишком много попыток</h3><p>Попробуйте позже: напишите в группу, и я пришлю новую проверку.</p>"
+CAPTCHA_EXPIRED = "<h3>⌛ Проверка устарела</h3>"
 CAPTCHA_USED = "Эта проверка уже использована."
 CAPTCHA_FOREIGN = "Эта проверка выдана не вам."
-CAPTCHA_NOT_NEEDED = "<p>✅ Для этой группы проверка не требуется.</p>"
 
 
-def help_private() -> str:
-    return (
-        "<h3>ℹ️ Справка</h3>"
-        "<table bordered compact>"
-        "<tr><th>Команда</th><th>Что делает</th></tr>"
-        "<tr><td>/start</td><td>Приветствие и правила</td></tr>"
-        "<tr><td>/setup</td><td>Панель настроек ваших групп</td></tr>"
-        "<tr><td>/status</td><td>Состояние защиты и подписки</td></tr>"
-        "<tr><td>/help</td><td>Эта справка</td></tr>"
-        "</table>"
-        "<h4>Как подключить группу</h4>"
-        "<ol>"
-        "<li>Добавьте бота в группу и сделайте администратором с правами «Удаление сообщений» и «Блокировка участников».</li>"
-        "<li>Напишите в группе /setup.</li>"
-        "<li>Добавьте обязательные каналы и группы в панели. В канале бот должен быть администратором, в группе — участником.</li>"
-        "</ol>"
-        "<footer>Отписку бот видит сразу, только если он администратор ресурса (событие chat_member). "
-        "Иначе — при следующем сообщении пользователя.</footer>"
-    )
-
-
-# ---------- панель ----------
 def panel(group: Group, resources: Sequence[Resource]) -> str:
     return (
         f"<h3>⚙️ {esc(group.title)}</h3>"
         "<table bordered compact>"
-        f"<tr><td>Обязательная подписка</td><td>{_on(group.sub_enabled)}</td></tr>"
-        f"<tr><td>Ресурсов</td><td>{len(resources)}</td></tr>"
-        f"<tr><td>Антифлуд</td><td>{_on_m(group.flood_enabled)}</td></tr>"
-        f"<tr><td>CAPTCHA</td><td>от {group.captcha_threshold} сообщ. за {group.flood_window} с</td></tr>"
-        f"<tr><td>Мут</td><td>от {group.mute_threshold} сообщ. за {group.flood_window} с → {group.mute_minutes} мин</td></tr>"
+        f"<tr><td>📢 Обязательная подписка</td><td>{_on(group.sub_enabled)} · ресурсов: {len(resources)}</td></tr>"
+        f"<tr><td>🛡 Антифлуд</td><td>{_on(group.flood_enabled)}</td></tr>"
+        f"<tr><td>🧩 CAPTCHA</td><td>от {group.captcha_threshold} сообщ. за {group.flood_window} с</td></tr>"
+        f"<tr><td>🔇 Мут</td><td>от {group.mute_threshold} сообщ. → {group.mute_minutes} мин</td></tr>"
         "</table>"
     )
 
 
+def choose_group() -> str:
+    return "<h4>🛡 Ваши группы</h4><p>Выберите группу для настройки.</p>"
+
+
+DELETE_PROMPT = "<h4>➖ Какой ресурс удалить?</h4>"
+
+
 def resources_list(group: Group, resources: Sequence[Resource]) -> str:
     if not resources:
-        return f"<h4>📋 Ресурсы «{esc(group.title)}»</h4><p>Пока пусто.</p>"
+        return f"<h4>📋 Ресурсы «{esc(group.title)}»</h4><p>Пока пусто — нажмите «➕ Добавить ресурс».</p>"
     rows = "".join(
-        f"<tr><td>{i}</td><td>{esc(r.title)}</td><td>{KIND_LABEL.get(r.kind, r.kind)}</td>"
+        f"<tr><td>{i}</td><td>{esc(r.title)}</td><td>{_kind(r)}</td>"
         f"<td>{'⚠️ нет доступа' if r.error else '✅'}</td></tr>"
         for i, r in enumerate(resources, 1)
     )
@@ -166,35 +238,31 @@ def resources_list(group: Group, resources: Sequence[Resource]) -> str:
 
 ASK_RESOURCE = (
     "<h4>➕ Новый обязательный ресурс</h4>"
-    "<p>Пришлите одно из:</p>"
-    "<ul><li>@username или ссылку t.me/username</li>"
-    "<li>числовой ID (например, -1001234567890)</li>"
-    "<li>пересланный пост из канала</li></ul>"
-    "<footer>Канал: бот должен быть администратором. Группа: бот должен быть участником. /cancel — отмена.</footer>"
+    "<p>Нажмите «📢 Выбрать канал» или «👥 Выбрать группу» внизу экрана.</p>"
+    "<footer>Telegram сам добавит бота в выбранный чат с нужными правами.</footer>"
 )
 ASK_TRUSTED = (
-    "<h4>👤 Доверенный пользователь</h4>"
-    "<p>Пришлите числовой ID пользователя или перешлите его сообщение.</p>"
-    "<footer>Доверенные не проходят проверку подписки и антифлуд. /cancel — отмена.</footer>"
+    "<h4>👤 Доверенные пользователи</h4>"
+    "<p>Нажмите «👤 Выбрать пользователя» внизу экрана.</p>"
+    "<footer>Доверенные не проходят проверку подписки и антифлуд.</footer>"
 )
 
 
 def ask_captcha(group: Group) -> str:
     return (
-        "<h4>🛡 Порог CAPTCHA</h4>"
+        "<h4>🧩 Порог CAPTCHA</h4>"
         f"<p>Сейчас: <b>{group.captcha_threshold}</b> сообщений за <b>{group.flood_window}</b> секунд.</p>"
-        "<p>Пришлите два числа: <code>сообщений секунд</code>, например <code>8 10</code>.</p>"
-        "<footer>Допустимо: 3–50 сообщений, 3–120 секунд. /cancel — отмена.</footer>"
+        "<p>Выберите вариант или пришлите два числа: <code>сообщений секунд</code>, например <code>8 10</code>.</p>"
+        f"<footer>3–50 сообщений, 3–120 секунд, меньше порога мута ({group.mute_threshold}).</footer>"
     )
 
 
 def ask_mute(group: Group) -> str:
     return (
-        "<h4>🔇 Порог и длительность мута</h4>"
+        "<h4>🔇 Мут</h4>"
         f"<p>Сейчас: от <b>{group.mute_threshold}</b> сообщений за окно → мут на <b>{group.mute_minutes}</b> мин.</p>"
-        "<p>Пришлите два числа: <code>сообщений минут</code>, например <code>14 30</code>.</p>"
-        f"<footer>Порог мута должен быть больше порога CAPTCHA ({group.captcha_threshold}). "
-        "Длительность 1–43200 мин. /cancel — отмена.</footer>"
+        "<p>Выберите длительность или пришлите два числа: <code>сообщений минут</code>, например <code>14 30</code>.</p>"
+        f"<footer>Порог больше порога CAPTCHA ({group.captcha_threshold}), длительность 1–43200 мин.</footer>"
     )
 
 
@@ -206,9 +274,7 @@ def status(
     mutes_24h: int,
     captchas_24h: int,
 ) -> str:
-    rights = (
-        "✅ все нужные права есть" if not need_rights else "⚠️ не хватает: " + ", ".join(esc(n) for n in need_rights)
-    )
+    rights = "✅ все нужные права есть" if not need_rights else "⚠️ не хватает: " + ", ".join(esc(n) for n in need_rights)
     res_rows = "".join(
         f"<li>{esc(r.title)} — {'⚠️ нет доступа для проверки' if r.error else '✅'}</li>" for r in resources
     ) or "<li>нет</li>"
@@ -217,7 +283,7 @@ def status(
         "<table bordered compact>"
         f"<tr><td>Права бота</td><td>{rights}</td></tr>"
         f"<tr><td>Обязательная подписка</td><td>{_on(group.sub_enabled)}</td></tr>"
-        f"<tr><td>Антифлуд</td><td>{_on_m(group.flood_enabled)}</td></tr>"
+        f"<tr><td>Антифлуд</td><td>{_on(group.flood_enabled)}</td></tr>"
         f"<tr><td>Порог CAPTCHA</td><td>{group.captcha_threshold} сообщ. / {group.flood_window} с</td></tr>"
         f"<tr><td>Мут</td><td>от {group.mute_threshold} сообщ. → {group.mute_minutes} мин</td></tr>"
         f"<tr><td>Доверенных</td><td>{trusted}</td></tr>"
@@ -226,26 +292,3 @@ def status(
         "</table>"
         f"<h4>Обязательные ресурсы</h4><ul>{res_rows}</ul>"
     )
-
-
-def setup_done(group: Group, need_rights: Sequence[str], panel_in_dm: bool) -> str:
-    rights = (
-        "<p>✅ Все нужные права есть.</p>"
-        if not need_rights
-        else "<p>⚠️ Выдайте боту права:</p><ul>" + "".join(f"<li>{esc(n)}</li>" for n in need_rights) + "</ul>"
-    )
-    where = (
-        "<footer>Панель настроек отправлена вам в личные сообщения.</footer>"
-        if panel_in_dm
-        else "<footer>Откройте личный чат с ботом кнопкой ниже и напишите /setup — там панель настроек.</footer>"
-    )
-    return f"<h4>✅ Группа «{esc(group.title)}» подключена</h4>{rights}{where}"
-
-
-NOT_ADMIN = "<p>⛔ Это действие доступно только администраторам группы.</p>"
-CHOOSE_GROUP = "<h4>Выберите группу</h4>"
-NO_GROUPS = (
-    "<p>Не нашёл групп, где вы администратор и бот подключён.</p>"
-    "<footer>Добавьте бота в группу администратором и напишите там /setup.</footer>"
-)
-CANCELLED = "<p>Отменено.</p>"

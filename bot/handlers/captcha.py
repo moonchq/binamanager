@@ -52,7 +52,7 @@ async def captcha_answer(cb: CallbackQuery, app: AppContext) -> None:
     if issued is Issue.LIMIT:
         text = texts.CAPTCHA_LIMIT
     elif result is Answer.WRONG:
-        text = texts.CAPTCHA_WRONG if issued is Issue.SENT else "<h3>❌ Неверно</h3>"
+        text = texts.CAPTCHA_WRONG if issued is Issue.SENT else texts.CAPTCHA_WRONG_FINAL
     else:
         text = texts.CAPTCHA_EXPIRED
     if msg:

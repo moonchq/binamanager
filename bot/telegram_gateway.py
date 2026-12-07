@@ -17,9 +17,11 @@ from aiogram.exceptions import (
     TelegramNetworkError,
     TelegramRetryAfter,
 )
-from aiogram.types import ChatPermissions, InlineKeyboardMarkup
+from aiogram.types import ChatPermissions, ForceReply, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove
 
-from .rich import edit_rich, send_rich
+from .rich import edit_html, send_html
+
+Markup = InlineKeyboardMarkup | ReplyKeyboardMarkup | ReplyKeyboardRemove | ForceReply
 
 log = logging.getLogger(__name__)
 
@@ -50,9 +52,7 @@ class Gateway(Protocol):
 
     async def get_member(self, chat_id: int, user_id: int) -> MemberInfo: ...
     async def delete_message(self, chat_id: int, message_id: int) -> bool: ...
-    async def send_message(
-        self, chat_id: int, text: str, keyboard: InlineKeyboardMarkup | None = None
-    ) -> int | None: ...
+    async def send_message(self, chat_id: int, text: str, keyboard: Markup | None = None) -> int | None: ...
     async def restrict(self, chat_id: int, user_id: int, until: int) -> bool: ...
     async def edit_message(
         self, chat_id: int, message_id: int, text: str, keyboard: InlineKeyboardMarkup | None = None
@@ -99,12 +99,10 @@ class AiogramGateway:
             log.warning("deleteMessage %s/%s: %s", chat_id, message_id, e.message)
             return False
 
-    async def send_message(
-        self, chat_id: int, text: str, keyboard: InlineKeyboardMarkup | None = None
-    ) -> int | None:
-        """Отправляет rich-сообщение (text — Rich HTML)."""
+    async def send_message(self, chat_id: int, text: str, keyboard: Markup | None = None) -> int | None:
+        """Rich или обычный HTML — по разметке текста (см. rich.is_rich)."""
         try:
-            msg = await send_rich(self.bot, chat_id, text, keyboard)
+            msg = await send_html(self.bot, chat_id, text, keyboard)
             return msg.message_id
         except TelegramForbiddenError:
             # Пользователь заблокировал бота / бота выгнали из чата.
@@ -132,7 +130,7 @@ class AiogramGateway:
         self, chat_id: int, message_id: int, text: str, keyboard: InlineKeyboardMarkup | None = None
     ) -> bool:
         try:
-            await edit_rich(self.bot, chat_id, message_id, text, keyboard)
+            await edit_html(self.bot, chat_id, message_id, text, keyboard)
             return True
         except (TelegramBadRequest, TelegramForbiddenError) as e:
             log.debug("edit %s/%s: %s", chat_id, message_id, e.message)

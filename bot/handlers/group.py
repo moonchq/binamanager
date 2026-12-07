@@ -44,11 +44,7 @@ def _user_name(message: Message) -> str:
 
 @router.message(Command("setup", "status", "help"), lambda m: m.sender_chat is not None and m.sender_chat.id == m.chat.id)
 async def anonymous_admin(message: Message, app: AppContext) -> None:
-    await app.gw.send_message(
-        message.chat.id,
-        "<p>Вы пишете анонимно от имени группы — бот не может проверить, что вы администратор.</p>"
-        "<footer>Отключите «Анонимность» в своих правах администратора или выполните команду в личке с ботом.</footer>",
-    )
+    await app.gw.send_message(message.chat.id, texts.ANONYMOUS_ADMIN)
 
 
 @router.message(Command("setup"), GroupAdmin())
@@ -56,12 +52,10 @@ async def group_setup(message: Message, app: AppContext) -> None:
     group = await app.repo.register_group(message.chat.id, message.chat.title or str(message.chat.id))
     need = missing_group_rights(await app.perms.bot_rights(group.chat_id))
     user_id = message.from_user.id
-    in_dm = False
     if await app.repo.has_started(user_id):
         resources = await app.repo.list_resources(group.chat_id)
-        in_dm = await app.gw.send_message(user_id, texts.panel(group, resources), keyboards.panel(group)) is not None
-    kb = None if in_dm else keyboards.start_link(app.bot_username, "setup", "⚙️ Открыть настройки")
-    await app.gw.send_message(group.chat_id, texts.setup_done(group, need, in_dm), kb)
+        await app.gw.send_message(user_id, texts.panel(group, resources), keyboards.panel(group))
+    await app.gw.send_message(group.chat_id, texts.setup_done(group, need), keyboards.open_settings(app.bot_username))
     log.info("Группа %s подключена администратором %s", group.chat_id, user_id)
 
 
@@ -69,14 +63,14 @@ async def group_setup(message: Message, app: AppContext) -> None:
 async def group_status(message: Message, app: AppContext) -> None:
     group = await app.repo.get_group(message.chat.id)
     if group is None:
-        await app.gw.send_message(message.chat.id, "<p>Группа не подключена. Напишите /setup.</p>")
+        await app.gw.send_message(message.chat.id, texts.group_added(), keyboards.group_connect(message.chat.id))
         return
-    await app.gw.send_message(message.chat.id, await render_status(app, group))
+    await app.gw.send_message(message.chat.id, await render_status(app, group), keyboards.open_settings(app.bot_username))
 
 
 @router.message(Command("help"), GroupAdmin())
 async def group_help(message: Message, app: AppContext) -> None:
-    await app.gw.send_message(message.chat.id, texts.help_private())
+    await app.gw.send_message(message.chat.id, texts.help_private(app.bot_username))
 
 
 @router.message()
