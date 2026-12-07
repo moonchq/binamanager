@@ -1,0 +1,203 @@
+"""Сквозные тесты: настоящий Dispatcher aiogram, подменён только HTTP-уровень Bot API."""
+
+from __future__ import annotations
+
+import datetime as dt
+
+import pytest
+from aiogram import Bot
+from aiogram.client.session.base import BaseSession
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.methods import (
+    AnswerCallbackQuery,
+    DeleteMessage,
+    EditMessageText,
+    GetChatMember,
+    RestrictChatMember,
+    SendMessage,
+    SendRichMessage,
+)
+from aiogram.types import (
+    CallbackQuery,
+    Chat,
+    ChatMemberLeft,
+    ChatMemberMember,
+    ChatMemberOwner,
+    Message,
+    Update,
+    User,
+)
+
+from bot.__main__ import build_dispatcher
+from bot.context import build_context
+from bot.database import create_engine, make_sessionmaker
+from bot.repository import Repository
+from bot.rich import to_legacy_html
+from bot.telegram_gateway import AiogramGateway
+
+GROUP, CHANNEL, BOT_ID, ADMIN, USER = -100111, -100900, 999, 1, 42
+
+# Роутеры — модульные объекты и подключаются к диспетчеру один раз.
+DP = build_dispatcher()
+
+
+class FakeSession(BaseSession):
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls: list = []
+        self.statuses: dict[tuple[int, int], str] = {}
+        self.reject_rich = False
+        self._mid = 500
+
+    async def make_request(self, bot, method, timeout=None):
+        self.calls.append(method)
+        if isinstance(method, GetChatMember):
+            user = User(id=method.user_id, is_bot=method.user_id == BOT_ID, first_name="u")
+            status = self.statuses.get((method.chat_id, method.user_id), "left")
+            if status == "creator":
+                return ChatMemberOwner(user=user, is_anonymous=False)
+            if status == "member":
+                return ChatMemberMember(user=user)
+            return ChatMemberLeft(user=user)
+        if isinstance(method, SendRichMessage) and self.reject_rich:
+            raise TelegramBadRequest(method=method, message="Bad Request: can't parse rich message")
+        if isinstance(method, (SendRichMessage, SendMessage)):
+            self._mid += 1
+            ctype = "private" if method.chat_id > 0 else "supergroup"
+            return Message(message_id=self._mid, date=dt.datetime.now(), chat=Chat(id=method.chat_id, type=ctype))
+        if isinstance(method, (DeleteMessage, RestrictChatMember, AnswerCallbackQuery, EditMessageText)):
+            return True
+        raise AssertionError(f"Неожиданный запрос {type(method).__name__}")
+
+    async def close(self):
+        pass
+
+    async def stream_content(self, *a, **kw):  # pragma: no cover
+        raise NotImplementedError
+
+    def of(self, cls):
+        return [c for c in self.calls if isinstance(c, cls)]
+
+
+@pytest.fixture
+async def world(tmp_path):
+    session = FakeSession()
+    bot = Bot("123456:TEST", session=session)
+    engine = await create_engine(f"sqlite+aiosqlite:///{tmp_path / 'e2e.db'}")
+    repo = Repository(make_sessionmaker(engine))
+    app = build_context(repo, AiogramGateway(bot, BOT_ID, "testbot"))
+    dp = DP
+    session.statuses.update({(GROUP, BOT_ID): "creator", (GROUP, ADMIN): "creator", (CHANNEL, BOT_ID): "creator"})
+    await repo.register_group(GROUP, "Группа")
+    await repo.add_resource(GROUP, CHANNEL, "channel", "Канал", "https://t.me/chan", ADMIN)
+    counter = {"u": 0, "m": 0}
+
+    async def feed(update_kwargs: dict):
+        counter["u"] += 1
+        await dp.feed_update(bot, Update(update_id=counter["u"], **update_kwargs), app=app)
+
+    def message(chat_id: int, user_id: int, text: str) -> dict:
+        counter["m"] += 1
+        ctype = "private" if chat_id > 0 else "supergroup"
+        return {
+            "message": Message(
+                message_id=counter["m"],
+                date=dt.datetime.now(),
+                chat=Chat(id=chat_id, type=ctype, title="Группа" if chat_id < 0 else None),
+                from_user=User(id=user_id, is_bot=False, first_name="Иван"),
+                text=text,
+            )
+        }
+
+    yield session, app, feed, message
+    await engine.dispose()
+
+
+async def test_group_message_from_unsubscribed_user(world):
+    session, app, feed, message = world
+    await feed(message(GROUP, USER, "привет"))
+    assert len(session.of(DeleteMessage)) == 1
+    rich = session.of(SendRichMessage)
+    assert len(rich) == 1
+    assert rich[0].chat_id == GROUP
+    assert "<ul>" in rich[0].rich_message.html  # rich-разметка, а не обычный текст
+    assert rich[0].reply_markup.inline_keyboard[0][0].url == "https://t.me/chan"
+
+
+async def test_group_message_from_subscribed_user(world):
+    session, app, feed, message = world
+    session.statuses[(CHANNEL, USER)] = "member"
+    await feed(message(GROUP, USER, "привет"))
+    assert session.of(DeleteMessage) == [] and session.of(SendRichMessage) == []
+
+
+async def test_start_sends_rich_welcome(world):
+    session, app, feed, message = world
+    await feed(message(USER, USER, f"/start sub_{GROUP}"))
+    rich = session.of(SendRichMessage)
+    assert rich and rich[0].chat_id == USER
+    assert "<h3>" in rich[0].rich_message.html
+    assert await app.repo.has_started(USER)
+
+
+async def test_rich_fallback_to_plain_html(world):
+    session, app, feed, message = world
+    session.reject_rich = True
+    await feed(message(USER, USER, "/help"))
+    plain = session.of(SendMessage)
+    assert plain and plain[0].parse_mode == "HTML"
+    assert "<h3>" not in plain[0].text and "<b>" in plain[0].text
+
+
+async def test_flood_captcha_and_solve_via_button(world):
+    session, app, feed, message = world
+    session.statuses[(CHANNEL, USER)] = "member"
+    await feed(message(USER, USER, "/start"))
+    for _ in range(8):
+        await feed(message(GROUP, USER, "спам"))
+    assert await app.repo.get_flood_state(GROUP, USER) == "suspicious"
+    captcha = await app.repo.pending_captcha(GROUP, USER)
+    dm = [c for c in session.of(SendRichMessage) if c.chat_id == USER and "= ?" in c.rich_message.html]
+    assert len(dm) == 1
+
+    cb = CallbackQuery(
+        id="cb1",
+        from_user=User(id=USER, is_bot=False, first_name="Иван"),
+        chat_instance="x",
+        data=f"cap:{captcha.id}:{captcha.answer_idx}",
+        message=Message(message_id=dm and 777, date=dt.datetime.now(), chat=Chat(id=USER, type="private")),
+    )
+    await feed({"callback_query": cb})
+    assert await app.repo.get_flood_state(GROUP, USER) == "normal"
+    edits = session.of(EditMessageText)
+    assert edits and "пройдена" in edits[-1].rich_message.html
+
+
+async def test_admin_setup_and_foreign_panel_button(world):
+    session, app, feed, message = world
+    await feed(message(GROUP, ADMIN, "/setup"))
+    assert any("подключена" in c.rich_message.html for c in session.of(SendRichMessage))
+
+    # Не-админ нажимает кнопку панели — отказ, настройки не меняются.
+    cb = CallbackQuery(
+        id="cb2",
+        from_user=User(id=USER, is_bot=False, first_name="Иван"),
+        chat_instance="x",
+        data=f"pa:{GROUP}:tsub",
+        message=Message(message_id=1, date=dt.datetime.now(), chat=Chat(id=USER, type="private")),
+    )
+    await feed({"callback_query": cb})
+    answers = session.of(AnswerCallbackQuery)
+    assert answers and answers[-1].show_alert
+    assert (await app.repo.get_group(GROUP)).sub_enabled is True
+
+
+async def test_non_admin_setup_is_treated_as_regular_message(world):
+    session, app, feed, message = world
+    await feed(message(GROUP, USER, "/setup"))
+    assert len(session.of(DeleteMessage)) == 1  # не подписан — удалено как обычное сообщение
+
+
+def test_legacy_html_conversion():
+    out = to_legacy_html("<h3>Заголовок</h3><p>Текст</p><ul><li>a</li><li>b</li></ul><footer>f</footer>")
+    assert out == "<b>Заголовок</b>\nТекст\n• a\n• b\n\n<i>f</i>"

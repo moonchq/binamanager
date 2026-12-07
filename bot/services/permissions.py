@@ -1,0 +1,53 @@
+"""Проверка прав: администраторы группы и права самого бота."""
+
+from __future__ import annotations
+
+import time
+from typing import Callable
+
+from ..telegram_gateway import ChatUnavailable, Gateway, MemberInfo
+from .cache import TTLCache
+
+ADMIN_TTL = 300  # событие chat_member сбрасывает кэш раньше
+
+
+class Permissions:
+    def __init__(self, gw: Gateway, clock: Callable[[], float] = time.monotonic) -> None:
+        self.gw = gw
+        self._admins: TTLCache[bool] = TTLCache(clock=clock)
+
+    async def is_admin(self, chat_id: int, user_id: int, fresh: bool = False) -> bool:
+        key = (chat_id, user_id)
+        if not fresh:
+            cached = self._admins.get(key)
+            if cached is not None:
+                return cached
+        try:
+            info = await self.gw.get_member(chat_id, user_id)
+        except ChatUnavailable:
+            return False
+        self._admins.set(key, info.is_admin, ADMIN_TTL)
+        return info.is_admin
+
+    def invalidate(self, chat_id: int, user_id: int) -> None:
+        self._admins.pop((chat_id, user_id))
+
+    async def bot_rights(self, chat_id: int) -> MemberInfo | None:
+        try:
+            return await self.gw.get_member(chat_id, self.gw.bot_id)
+        except ChatUnavailable:
+            return None
+
+
+def missing_group_rights(info: MemberInfo | None) -> list[str]:
+    """Чего не хватает боту в управляемой группе (человекочитаемо)."""
+    if info is None or info.status in ("left", "kicked"):
+        return ["бот не состоит в группе"]
+    if not info.is_admin:
+        return ["сделайте бота администратором группы"]
+    need = []
+    if not info.can_delete_messages:
+        need.append("«Удаление сообщений»")
+    if not info.can_restrict_members:
+        need.append("«Блокировка участников» (ограничение)")
+    return need

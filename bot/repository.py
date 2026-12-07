@@ -1,0 +1,314 @@
+"""Доступ к данным. Настройки групп и списки ресурсов кэшируются в памяти
+(процесс один), любые изменения через репозиторий сбрасывают кэш."""
+
+from __future__ import annotations
+
+import time
+from typing import Callable
+
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from .models import BotUser, Captcha, Group, MemberState, Punishment, Resource, TrustedUser
+
+Clock = Callable[[], float]
+
+GROUP_FIELDS = {
+    "title",
+    "sub_enabled",
+    "flood_enabled",
+    "flood_window",
+    "captcha_threshold",
+    "mute_threshold",
+    "mute_minutes",
+}
+
+
+class Repository:
+    def __init__(self, sessionmaker: async_sessionmaker, clock: Clock = time.time) -> None:
+        self._sm = sessionmaker
+        self._clock = clock
+        self._groups: dict[int, Group | None] = {}
+        self._resources: dict[int, list[Resource]] = {}
+        self._resource_index: dict[int, set[int]] | None = None  # resource chat -> groups
+        self._trusted: dict[tuple[int, int], bool] = {}
+        self._started: set[int] = set()
+
+    def now(self) -> int:
+        return int(self._clock())
+
+    # ---------- группы ----------
+    async def get_group(self, chat_id: int) -> Group | None:
+        if chat_id in self._groups:
+            return self._groups[chat_id]
+        async with self._sm() as s:
+            group = await s.get(Group, chat_id)
+        self._groups[chat_id] = group
+        return group
+
+    async def register_group(self, chat_id: int, title: str) -> Group:
+        async with self._sm() as s, s.begin():
+            group = await s.get(Group, chat_id)
+            if group is None:
+                group = Group(chat_id=chat_id, title=title, created_at=self.now())
+                s.add(group)
+            else:
+                group.title = title
+        self._groups.pop(chat_id, None)
+        return await self.get_group(chat_id)  # type: ignore[return-value]
+
+    async def update_group(self, chat_id: int, **fields) -> Group | None:
+        unknown = set(fields) - GROUP_FIELDS
+        if unknown:
+            raise ValueError(f"Неизвестные поля: {unknown}")
+        async with self._sm() as s, s.begin():
+            await s.execute(update(Group).where(Group.chat_id == chat_id).values(**fields))
+        self._groups.pop(chat_id, None)
+        return await self.get_group(chat_id)
+
+    async def list_groups(self) -> list[Group]:
+        async with self._sm() as s:
+            return list((await s.scalars(select(Group))).all())
+
+    async def migrate_group(self, old_id: int, new_id: int) -> None:
+        """Группа превратилась в супергруппу — переносим все данные на новый ID."""
+        async with self._sm() as s, s.begin():
+            for model, col in (
+                (Group, Group.chat_id),
+                (Resource, Resource.group_id),
+                (TrustedUser, TrustedUser.group_id),
+                (MemberState, MemberState.group_id),
+                (Captcha, Captcha.group_id),
+                (Punishment, Punishment.group_id),
+            ):
+                await s.execute(update(model).where(col == old_id).values({col.key: new_id}))
+        self._invalidate_all()
+
+    # ---------- обязательные ресурсы ----------
+    async def list_resources(self, group_id: int) -> list[Resource]:
+        if group_id not in self._resources:
+            async with self._sm() as s:
+                rows = await s.scalars(
+                    select(Resource).where(Resource.group_id == group_id).order_by(Resource.id)
+                )
+                self._resources[group_id] = list(rows.all())
+        return self._resources[group_id]
+
+    async def add_resource(
+        self, group_id: int, chat_id: int, kind: str, title: str, url: str, added_by: int
+    ) -> Resource | None:
+        """None — ресурс уже добавлен."""
+        async with self._sm() as s, s.begin():
+            exists = await s.scalar(
+                select(Resource.id).where(Resource.group_id == group_id, Resource.chat_id == chat_id)
+            )
+            if exists:
+                return None
+            res = Resource(
+                group_id=group_id, chat_id=chat_id, kind=kind, title=title, url=url, added_by=added_by
+            )
+            s.add(res)
+        self._invalidate_resources(group_id)
+        return res
+
+    async def delete_resource(self, group_id: int, resource_id: int) -> bool:
+        async with self._sm() as s, s.begin():
+            result = await s.execute(
+                delete(Resource).where(Resource.group_id == group_id, Resource.id == resource_id)
+            )
+        self._invalidate_resources(group_id)
+        return (result.rowcount or 0) > 0
+
+    async def set_resource_error(self, resource_id: int, error: str | None) -> None:
+        async with self._sm() as s, s.begin():
+            res = await s.get(Resource, resource_id)
+            if res is None or res.error == error:
+                return
+            res.error = error
+            group_id = res.group_id
+        self._invalidate_resources(group_id)
+
+    async def groups_for_resource(self, resource_chat_id: int) -> set[int]:
+        if self._resource_index is None:
+            async with self._sm() as s:
+                rows = (await s.execute(select(Resource.chat_id, Resource.group_id))).all()
+            index: dict[int, set[int]] = {}
+            for chat_id, group_id in rows:
+                index.setdefault(chat_id, set()).add(group_id)
+            self._resource_index = index
+        return self._resource_index.get(resource_chat_id, set())
+
+    # ---------- доверенные ----------
+    async def is_trusted(self, group_id: int, user_id: int) -> bool:
+        key = (group_id, user_id)
+        if key not in self._trusted:
+            if len(self._trusted) > 100_000:
+                self._trusted.clear()  # кэш не должен расти бесконечно
+            async with self._sm() as s:
+                self._trusted[key] = (await s.get(TrustedUser, key)) is not None
+        return self._trusted[key]
+
+    async def add_trusted(self, group_id: int, user_id: int, added_by: int) -> bool:
+        """False — уже был доверенным."""
+        async with self._sm() as s, s.begin():
+            if await s.get(TrustedUser, (group_id, user_id)) is not None:
+                return False
+            s.add(TrustedUser(group_id=group_id, user_id=user_id, added_by=added_by, created_at=self.now()))
+        self._trusted[(group_id, user_id)] = True
+        return True
+
+    async def count_trusted(self, group_id: int) -> int:
+        async with self._sm() as s:
+            return int(
+                await s.scalar(select(func.count()).select_from(TrustedUser).where(TrustedUser.group_id == group_id))
+                or 0
+            )
+
+    # ---------- пользователи, запустившие бота ----------
+    async def mark_started(self, user_id: int) -> bool:
+        """True — пользователь запустил бота впервые."""
+        async with self._sm() as s, s.begin():
+            if await s.get(BotUser, user_id) is not None:
+                self._started.add(user_id)
+                return False
+            s.add(BotUser(user_id=user_id, started_at=self.now()))
+        self._started.add(user_id)
+        return True
+
+    async def has_started(self, user_id: int) -> bool:
+        if user_id in self._started:
+            return True
+        async with self._sm() as s:
+            found = (await s.get(BotUser, user_id)) is not None
+        if found:
+            self._started.add(user_id)
+        return found
+
+    async def forget_started(self, user_id: int) -> None:
+        """Пользователь заблокировал бота — больше ему не пишем."""
+        self._started.discard(user_id)
+        async with self._sm() as s, s.begin():
+            await s.execute(delete(BotUser).where(BotUser.user_id == user_id))
+
+    # ---------- состояние участника ----------
+    async def get_flood_state(self, group_id: int, user_id: int) -> str:
+        async with self._sm() as s:
+            st = await s.get(MemberState, (group_id, user_id))
+        return st.flood_state if st else "normal"
+
+    async def set_flood_state(self, group_id: int, user_id: int, state: str) -> None:
+        await self._upsert_member(group_id, user_id, flood_state=state)
+
+    async def mark_sub_block(self, group_id: int, user_id: int) -> None:
+        await self._upsert_member(group_id, user_id, last_sub_block_at=self.now())
+
+    async def blocked_groups_for_user(self, user_id: int, limit: int = 5) -> list[int]:
+        async with self._sm() as s:
+            rows = await s.scalars(
+                select(MemberState.group_id)
+                .where(MemberState.user_id == user_id, MemberState.last_sub_block_at.is_not(None))
+                .order_by(MemberState.last_sub_block_at.desc())
+                .limit(limit)
+            )
+            return list(rows.all())
+
+    async def _upsert_member(self, group_id: int, user_id: int, **values) -> None:
+        async with self._sm() as s, s.begin():
+            st = await s.get(MemberState, (group_id, user_id))
+            if st is None:
+                st = MemberState(group_id=group_id, user_id=user_id, flood_state="normal")
+                s.add(st)
+            for k, v in values.items():
+                setattr(st, k, v)
+            st.updated_at = self.now()
+
+    # ---------- CAPTCHA ----------
+    async def create_captcha(self, captcha: Captcha) -> None:
+        async with self._sm() as s, s.begin():
+            # Старые незавершённые CAPTCHA этого пользователя в группе гасим:
+            # действует только последняя.
+            await s.execute(
+                update(Captcha)
+                .where(
+                    Captcha.group_id == captcha.group_id,
+                    Captcha.user_id == captcha.user_id,
+                    Captcha.status == "pending",
+                )
+                .values(status="expired")
+            )
+            s.add(captcha)
+
+    async def get_captcha(self, captcha_id: str) -> Captcha | None:
+        async with self._sm() as s:
+            return await s.get(Captcha, captcha_id)
+
+    async def finish_captcha(self, captcha_id: str, status: str) -> bool:
+        """Атомарно переводит CAPTCHA из pending в status. False — уже использована."""
+        async with self._sm() as s, s.begin():
+            result = await s.execute(
+                update(Captcha)
+                .where(Captcha.id == captcha_id, Captcha.status == "pending")
+                .values(status=status)
+            )
+        return (result.rowcount or 0) == 1
+
+    async def pending_captcha(self, group_id: int, user_id: int) -> Captcha | None:
+        async with self._sm() as s:
+            return await s.scalar(
+                select(Captcha)
+                .where(
+                    Captcha.group_id == group_id,
+                    Captcha.user_id == user_id,
+                    Captcha.status == "pending",
+                    Captcha.expires_at > self.now(),
+                )
+                .order_by(Captcha.created_at.desc())
+                .limit(1)
+            )
+
+    async def count_captchas_since(self, group_id: int, user_id: int, since: int) -> int:
+        async with self._sm() as s:
+            return int(
+                await s.scalar(
+                    select(func.count())
+                    .select_from(Captcha)
+                    .where(Captcha.group_id == group_id, Captcha.user_id == user_id, Captcha.created_at >= since)
+                )
+                or 0
+            )
+
+    # ---------- наказания ----------
+    async def add_punishment(
+        self, group_id: int, user_id: int, kind: str, reason: str = "", duration: int | None = None
+    ) -> None:
+        async with self._sm() as s, s.begin():
+            s.add(
+                Punishment(
+                    group_id=group_id,
+                    user_id=user_id,
+                    kind=kind,
+                    reason=reason,
+                    duration=duration,
+                    created_at=self.now(),
+                )
+            )
+
+    async def count_punishments(self, group_id: int, kind: str | None = None, since: int = 0) -> int:
+        q = select(func.count()).select_from(Punishment).where(
+            Punishment.group_id == group_id, Punishment.created_at >= since
+        )
+        if kind:
+            q = q.where(Punishment.kind == kind)
+        async with self._sm() as s:
+            return int(await s.scalar(q) or 0)
+
+    # ---------- кэш ----------
+    def _invalidate_resources(self, group_id: int) -> None:
+        self._resources.pop(group_id, None)
+        self._resource_index = None
+
+    def _invalidate_all(self) -> None:
+        self._groups.clear()
+        self._resources.clear()
+        self._resource_index = None
+        self._trusted.clear()

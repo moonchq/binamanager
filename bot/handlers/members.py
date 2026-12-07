@@ -1,0 +1,50 @@
+"""События изменения статуса участников (chat_member / my_chat_member).
+
+Telegram присылает chat_member только для чатов, где бот администратор, и
+только если chat_member указан в allowed_updates (бот делает это сам).
+Если события нет — подписка всё равно перепроверяется при следующем сообщении."""
+
+from __future__ import annotations
+
+import logging
+
+from aiogram import Router
+from aiogram.types import ChatMemberUpdated
+
+from .. import texts
+from ..context import AppContext
+from ..services.permissions import missing_group_rights
+from ..telegram_gateway import member_info_from
+
+log = logging.getLogger(__name__)
+router = Router(name="members")
+
+
+@router.chat_member()
+async def on_chat_member(event: ChatMemberUpdated, app: AppContext) -> None:
+    chat_id = event.chat.id
+    user_id = event.new_chat_member.user.id
+    # Повышение/понижение администратора в управляемой группе.
+    if await app.repo.get_group(chat_id) is not None:
+        app.perms.invalidate(chat_id, user_id)
+    # Подписка/отписка на обязательный ресурс — сбрасываем кэш проверки.
+    if await app.repo.groups_for_resource(chat_id):
+        app.subs.invalidate(chat_id, user_id)
+        log.debug("chat_member %s: %s → %s", chat_id, user_id, event.new_chat_member.status)
+
+
+@router.my_chat_member()
+async def on_my_chat_member(event: ChatMemberUpdated, app: AppContext) -> None:
+    chat_id = event.chat.id
+    group = await app.repo.get_group(chat_id)
+    if group is None:
+        return
+    info = member_info_from(event.new_chat_member)
+    app.perms.invalidate(chat_id, app.gw.bot_id)
+    if info.status in ("left", "kicked"):
+        log.warning("Бота удалили из управляемой группы %s", chat_id)
+        return
+    need = missing_group_rights(info)
+    if need:
+        # Сообщаем администраторам, каких прав не хватает.
+        await app.gw.send_message(chat_id, texts.rights_alert(group.title, need))

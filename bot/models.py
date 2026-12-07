@@ -1,0 +1,106 @@
+"""Таблицы SQLite (SQLAlchemy 2.x, декларативный стиль)."""
+
+from __future__ import annotations
+
+from sqlalchemy import BigInteger, Boolean, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Group(Base):
+    """Управляемая группа и её настройки."""
+
+    __tablename__ = "groups"
+
+    chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    title: Mapped[str] = mapped_column(String(255), default="")
+    sub_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    flood_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Скользящее окно антифлуда, секунды.
+    flood_window: Mapped[int] = mapped_column(Integer, default=10)
+    # Сообщений за окно, после которых пользователь становится «подозрительным».
+    captcha_threshold: Mapped[int] = mapped_column(Integer, default=8)
+    # Сообщений за окно (включая уже отправленные), после которых выдаётся мут.
+    mute_threshold: Mapped[int] = mapped_column(Integer, default=14)
+    mute_minutes: Mapped[int] = mapped_column(Integer, default=30)
+    created_at: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class Resource(Base):
+    """Обязательный канал или группа для конкретной управляемой группы."""
+
+    __tablename__ = "resources"
+    __table_args__ = (UniqueConstraint("group_id", "chat_id", name="uq_resource"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    group_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    chat_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    kind: Mapped[str] = mapped_column(String(16))  # channel | group
+    title: Mapped[str] = mapped_column(String(255), default="")
+    url: Mapped[str] = mapped_column(String(255))
+    added_by: Mapped[int] = mapped_column(BigInteger)
+    # Последняя ошибка доступа к ресурсу (бот потерял права и т.п.).
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class TrustedUser(Base):
+    __tablename__ = "trusted_users"
+
+    group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    added_by: Mapped[int] = mapped_column(BigInteger)
+    created_at: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class BotUser(Base):
+    """Пользователи, которые сами запустили бота в личке (им можно писать)."""
+
+    __tablename__ = "bot_users"
+
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    started_at: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class MemberState(Base):
+    """Состояние пользователя в конкретной группе."""
+
+    __tablename__ = "member_states"
+
+    group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    flood_state: Mapped[str] = mapped_column(String(16), default="normal")  # normal | suspicious
+    last_sub_block_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    updated_at: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class Captcha(Base):
+    __tablename__ = "captchas"
+    __table_args__ = (Index("ix_captcha_member", "group_id", "user_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)  # случайный токен
+    group_id: Mapped[int] = mapped_column(BigInteger)
+    user_id: Mapped[int] = mapped_column(BigInteger)
+    question: Mapped[str] = mapped_column(String(64))
+    options: Mapped[str] = mapped_column(String(255))  # через запятую
+    answer_idx: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|solved|failed|expired
+    created_at: Mapped[int] = mapped_column(BigInteger)
+    expires_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class Punishment(Base):
+    """История наказаний."""
+
+    __tablename__ = "punishments"
+    __table_args__ = (Index("ix_punish_member", "group_id", "user_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    group_id: Mapped[int] = mapped_column(BigInteger)
+    user_id: Mapped[int] = mapped_column(BigInteger)
+    kind: Mapped[str] = mapped_column(String(32))  # captcha | mute | captcha_failed
+    reason: Mapped[str] = mapped_column(String(255), default="")
+    duration: Mapped[int | None] = mapped_column(Integer, nullable=True)  # секунды
+    created_at: Mapped[int] = mapped_column(BigInteger)
