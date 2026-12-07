@@ -21,6 +21,7 @@ CHANNEL2 = -100901
 BOT_ID = 999
 ADMIN = 1
 USER = 42
+OWNER = 6714200331
 
 
 class FakeClock:
@@ -113,10 +114,12 @@ class Env:
         return await self.app.guard.handle(self.incoming(user_id, group_id, **kw))
 
 
-async def make_app(db_url: str, gw: FakeGateway, clock: FakeClock, sub_ttl: int = 30, neg_ttl: int = 3) -> AppContext:
+async def make_app(
+    db_url: str, gw: FakeGateway, clock: FakeClock, sub_ttl: int = 30, neg_ttl: int = 3, owner_ids=(OWNER,)
+) -> AppContext:
     engine = await create_engine(db_url)
     repo = Repository(make_sessionmaker(engine), clock=clock)
-    perms = Permissions(gw, clock=clock)
+    perms = Permissions(gw, clock=clock, owner_ids=owner_ids)
     subs = SubscriptionService(repo, gw, positive_ttl=sub_ttl, negative_ttl=neg_ttl, clock=clock)
     flood = FloodTracker()
     captcha = CaptchaService(repo, gw, clock=clock)

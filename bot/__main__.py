@@ -47,7 +47,9 @@ async def main() -> None:
     bot.session.middleware(RateLimitMiddleware(cfg.api_rps))
     me = await bot.get_me()
     gw = AiogramGateway(bot, me.id, me.username or "")
-    app = build_context(repo, gw, cfg.sub_cache_ttl, cfg.sub_negative_ttl)
+    app = build_context(repo, gw, cfg.sub_cache_ttl, cfg.sub_negative_ttl, cfg.owner_ids)
+    if cfg.owner_ids:
+        log.info("Владельцы бота: %s", ", ".join(map(str, sorted(cfg.owner_ids))))
 
     await bot.set_my_commands(COMMANDS, scope=BotCommandScopeAllPrivateChats())
     await bot.set_my_commands(COMMANDS[1:], scope=BotCommandScopeAllGroupChats())

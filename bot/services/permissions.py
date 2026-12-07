@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from typing import Callable
+from typing import Callable, Iterable
 
 from ..telegram_gateway import ChatUnavailable, Gateway, MemberInfo
 from .cache import TTLCache
@@ -12,11 +12,26 @@ ADMIN_TTL = 300  # событие chat_member сбрасывает кэш ран
 
 
 class Permissions:
-    def __init__(self, gw: Gateway, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        gw: Gateway,
+        clock: Callable[[], float] = time.monotonic,
+        owner_ids: Iterable[int] = (),
+    ) -> None:
         self.gw = gw
         self._admins: TTLCache[bool] = TTLCache(clock=clock)
+        self.owner_ids = frozenset(owner_ids)
+
+    def is_owner(self, user_id: int) -> bool:
+        """Владелец бота (OWNER_IDS в .env)."""
+        return user_id in self.owner_ids
 
     async def is_admin(self, chat_id: int, user_id: int, fresh: bool = False) -> bool:
+        """Администратор группы. Владелец бота считается администратором
+        везде, даже без прав в самой группе: панель, команды и все
+        исключения из проверок работают для него всегда."""
+        if self.is_owner(user_id):
+            return True
         key = (chat_id, user_id)
         if not fresh:
             cached = self._admins.get(key)

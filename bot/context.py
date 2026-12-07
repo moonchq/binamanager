@@ -28,8 +28,14 @@ class AppContext:
         return self.gw.bot_username
 
 
-def build_context(repo: Repository, gw: Gateway, sub_ttl: int = 30, sub_negative_ttl: int = 3) -> AppContext:
-    perms = Permissions(gw)
+def build_context(
+    repo: Repository,
+    gw: Gateway,
+    sub_ttl: int = 30,
+    sub_negative_ttl: int = 3,
+    owner_ids: frozenset[int] = frozenset(),
+) -> AppContext:
+    perms = Permissions(gw, owner_ids=owner_ids)
     subs = SubscriptionService(repo, gw, positive_ttl=sub_ttl, negative_ttl=sub_negative_ttl)
     flood = FloodTracker()
     captcha = CaptchaService(repo, gw)

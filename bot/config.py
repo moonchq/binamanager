@@ -22,6 +22,8 @@ class Config:
     sub_negative_ttl: int
     # Глобальный лимит исходящих запросов к Bot API в секунду.
     api_rps: float
+    # Владельцы бота: полный доступ ко всем группам и функциям, никаких проверок.
+    owner_ids: frozenset[int]
 
 
 def load_config() -> Config:
@@ -36,4 +38,17 @@ def load_config() -> Config:
         sub_cache_ttl=int(os.getenv("SUB_CACHE_TTL", "30")),
         sub_negative_ttl=int(os.getenv("SUB_NEGATIVE_TTL", "3")),
         api_rps=float(os.getenv("API_RPS", "25")),
+        owner_ids=_parse_ids(os.getenv("OWNER_IDS", "")),
     )
+
+
+def _parse_ids(raw: str) -> frozenset[int]:
+    ids = set()
+    for part in raw.replace(";", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if not part.lstrip("-").isdigit():
+            raise RuntimeError(f"OWNER_IDS: «{part}» — не числовой Telegram ID")
+        ids.add(int(part))
+    return frozenset(ids)

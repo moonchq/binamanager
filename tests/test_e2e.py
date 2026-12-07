@@ -201,3 +201,32 @@ async def test_non_admin_setup_is_treated_as_regular_message(world):
 def test_legacy_html_conversion():
     out = to_legacy_html("<h3>Заголовок</h3><p>Текст</p><ul><li>a</li><li>b</li></ul><footer>f</footer>")
     assert out == "<b>Заголовок</b>\nТекст\n• a\n• b\n\n<i>f</i>"
+
+
+async def test_owner_setup_and_panel_without_group_rights(tmp_path):
+    session = FakeSession()
+    bot = Bot("123456:TEST", session=session)
+    engine = await create_engine(f"sqlite+aiosqlite:///{tmp_path / 'owner.db'}")
+    repo = Repository(make_sessionmaker(engine))
+    owner = 6714200331
+    app = build_context(repo, AiogramGateway(bot, BOT_ID, "testbot"), owner_ids=frozenset({owner}))
+    session.statuses[(GROUP, BOT_ID)] = "creator"  # владелец в группе — обычный «left»
+    try:
+        msg = Message(
+            message_id=1, date=dt.datetime.now(), chat=Chat(id=GROUP, type="supergroup", title="Группа"),
+            from_user=User(id=owner, is_bot=False, first_name="Owner"), text="/setup",
+        )
+        await DP.feed_update(bot, Update(update_id=1, message=msg), app=app)
+        assert await repo.get_group(GROUP) is not None
+        assert any("подключена" in c.rich_message.html for c in session.of(SendRichMessage))
+
+        cb = CallbackQuery(
+            id="o1", from_user=User(id=owner, is_bot=False, first_name="Owner"), chat_instance="x",
+            data=f"pa:{GROUP}:tsub",
+            message=Message(message_id=2, date=dt.datetime.now(), chat=Chat(id=owner, type="private")),
+        )
+        await DP.feed_update(bot, Update(update_id=2, callback_query=cb), app=app)
+        assert (await repo.get_group(GROUP)).sub_enabled is False
+        assert not any(a.show_alert for a in session.of(AnswerCallbackQuery))
+    finally:
+        await engine.dispose()
