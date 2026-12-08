@@ -155,12 +155,14 @@ async def test_rank_hierarchy(world):
     assert await app.ranks.of(GROUP, MOD) == Rank.NONE
 
 
-async def test_telegram_admin_is_admin_rank_and_panel_needs_head(world):
+async def test_telegram_admin_is_admin_rank_and_panel_needs_deputy(world):
     session, app, feed, message = world
     session.statuses[(GROUP, TGADMIN)] = "administrator"
     assert await app.ranks.of(GROUP, TGADMIN) == Rank.ADMIN
     assert not await app.ranks.allowed(GROUP, TGADMIN, "settings")
     await app.repo.set_rank(GROUP, TGADMIN, Rank.HEAD, ADMIN)
+    assert not await app.ranks.allowed(GROUP, TGADMIN, "settings")  # главный админ настроек не меняет
+    await app.repo.set_rank(GROUP, TGADMIN, Rank.DEPUTY, ADMIN)
     assert await app.ranks.allowed(GROUP, TGADMIN, "settings")
 
 
@@ -255,13 +257,13 @@ async def test_journal_records_actions(world):
     assert "#бан" in entry and "на 7 дней" in entry and "реклама" in entry
 
 
-async def test_connecting_admin_becomes_head(world):
+async def test_connecting_admin_becomes_deputy(world):
     session, app, feed, message = world
     from bot.handlers.common import connect_group
     new_group = -100333
     session.statuses[(new_group, TGADMIN)] = "administrator"
     await connect_group(app, new_group, "Новая", TGADMIN, "Аня")
-    assert await app.ranks.of(new_group, TGADMIN) == Rank.HEAD
+    assert await app.ranks.of(new_group, TGADMIN) == Rank.DEPUTY
     assert BOT_ID  # бот не получает ранг
 
 
@@ -455,3 +457,16 @@ async def test_add_back_sends_dm_and_refuses_members(world):
     session.statuses[(GROUP, USER)] = "member"
     await feed(_group_msg(ADMIN, "добавить", 521, reply=_victim_message(user_id=USER)))
     assert "и так в группе" in _answer(session) and len(session.of(CreateChatInviteLink)) == n
+
+
+async def test_head_cannot_open_panel(world):
+    session, app, feed, message = world
+    from aiogram.methods import AnswerCallbackQuery
+
+    from bot import texts
+
+    from .test_buttons import _cb
+    await app.repo.set_rank(GROUP, HEAD, Rank.HEAD, ADMIN)
+    await feed(_cb(HEAD, f"pa:{GROUP}:tsub"))
+    assert texts.NOT_SETTINGS_SHORT in [a.text for a in session.of(AnswerCallbackQuery) if a.show_alert]
+    assert (await app.repo.get_group(GROUP)).sub_enabled

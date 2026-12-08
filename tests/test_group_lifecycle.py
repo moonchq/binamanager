@@ -77,7 +77,7 @@ async def test_picker_by_admin_needs_owner(world):
 
 async def test_delete_group_needs_owner_and_confirmation(world):
     session, app, feed, message = world
-    await app.repo.set_rank(GROUP, USER, Rank.HEAD, ADMIN, name="Глав")
+    await app.repo.set_rank(GROUP, USER, Rank.DEPUTY, ADMIN, name="Зам")
     await feed(_cb(USER, f"pa:{GROUP}:drop"))
     assert texts.DROP_OWNER_ONLY in _alerts(session)
     await feed(_cb(USER, f"pa:{GROUP}:dropy"))

@@ -7,7 +7,7 @@ from ..context import AppContext
 from ..models import Group
 from ..services.permissions import missing_group_rights
 from ..rich import mention
-from ..services.ranks import Rank
+from ..services.ranks import REQUIRED, Rank
 
 
 async def render_status(app: AppContext, group: Group) -> str:
@@ -24,22 +24,21 @@ async def render_status(app: AppContext, group: Group) -> str:
 
 
 async def admin_groups(app: AppContext, user_id: int) -> list[Group]:
-    """Подключённые группы, где пользователю доступны настройки
-    (владелец, заместитель, главный администратор)."""
+    """Подключённые группы, где пользователю доступны настройки (владелец, заместитель)."""
     result = []
     for group in await app.repo.list_groups():
-        if await app.ranks.of(group.chat_id, user_id) >= Rank.HEAD:
+        if await app.ranks.of(group.chat_id, user_id) >= REQUIRED["settings"]:
             result.append(group)
     return result
 
 
 async def connect_group(app: AppContext, chat_id: int, title: str, user_id: int, name: str | None = None) -> Group:
     """Подключить группу. Кто подключил впервые и не владелец — становится
-    главным администратором, чтобы сразу открыть настройки."""
+    заместителем, чтобы сразу открыть настройки."""
     is_new = await app.repo.get_group(chat_id) is None
     group = await app.repo.register_group(chat_id, title)
-    if is_new and await app.ranks.of(chat_id, user_id, fresh=True) < Rank.HEAD:
-        await app.repo.set_rank(chat_id, user_id, Rank.HEAD, user_id, name=name)
+    if is_new and await app.ranks.of(chat_id, user_id, fresh=True) < REQUIRED["settings"]:
+        await app.repo.set_rank(chat_id, user_id, Rank.DEPUTY, user_id, name=name)
     return group
 
 

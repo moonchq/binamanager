@@ -108,4 +108,6 @@ async def test_setup_hints_owner_to_take_rank(world):
     await feed(_private(OWNER, text="/setup"))
     assert texts.SELF_SETUP_HINT in [m.text for m in session.of(SendMessage) if m.chat_id == OWNER]
     await feed(_cb(OWNER, f"me:{GROUP}:r3"))
+    assert await admin_groups(app, OWNER) == []  # главному админу настройки недоступны
+    await feed(_cb(OWNER, f"me:{GROUP}:r4"))
     assert [g.chat_id for g in await admin_groups(app, OWNER)] == [GROUP]

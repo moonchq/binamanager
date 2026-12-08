@@ -34,7 +34,7 @@ async def _authorized(cb: CallbackQuery, app: AppContext, gid: int) -> bool:
         await cb.answer("Группа не подключена.", show_alert=True)
         return False
     if not await can_configure(app, gid, cb.from_user.id):
-        await cb.answer("Настройки доступны владельцу, заместителю и главному администратору.", show_alert=True)
+        await cb.answer(texts.NOT_SETTINGS_SHORT, show_alert=True)
         return False
     return True
 
