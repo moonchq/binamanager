@@ -205,21 +205,16 @@ python -m bot
 Бот работает через long polling. Если для бота раньше был настроен вебхук, удалите его
 (`deleteWebhook`), иначе Telegram не отдаст обновления.
 
-### systemd (VPS)
-```ini
-[Unit]
-Description=Telegram group guard bot
-After=network-online.target
-
-[Service]
-WorkingDirectory=/opt/bot
-ExecStart=/opt/bot/.venv/bin/python -m bot
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
+### VPS (одной командой)
+На чистом сервере с Ubuntu 24.04, от root:
+```bash
+curl -fsSL https://raw.githubusercontent.com/moonchq/binamanager/main/deploy/install.sh | bash
 ```
+Скрипт `deploy/install.sh` спросит токен и Telegram ID владельца, поставит бота в `/opt/bina`
+и запустит службу systemd `bina` (автозапуск, перезапуск при падении). Повторный запуск той же
+команды обновляет бота; `.env` и база не трогаются.
+
+Логи — `journalctl -u bina -f`, перезапуск — `systemctl restart bina`.
 
 ## Тесты
 ```bash
