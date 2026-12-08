@@ -20,7 +20,6 @@ from .backup import db_path
 from .handlers import captcha, group, inline, members, moderation, panel, private, reports, service
 from .help_docs import SECTIONS
 from .repository import Repository
-from .services.stats import Stats, StatsMiddleware
 from .services.telegraph import publish_help
 from .telegram_gateway import AiogramGateway, RateLimitMiddleware
 
@@ -79,10 +78,8 @@ async def _configure_bot(bot: Bot) -> None:
         log.warning("Описание бота: %s", e.message)
 
 
-def build_dispatcher(stats: Stats | None = None) -> Dispatcher:
+def build_dispatcher() -> Dispatcher:
     dp = Dispatcher(storage=MemoryStorage())
-    if stats is not None:
-        dp.update.outer_middleware(StatsMiddleware(stats))
     # service («пинг») и moderation раньше group: команды до общей проверки сообщений.
     dp.include_routers(
         service.router, moderation.router, group.router, private.router, panel.router, reports.router, captcha.router,
@@ -116,7 +113,7 @@ async def main() -> None:
     app.help_url = await publish_help(repo, me.username or "", SECTIONS)
 
     app.db_path = db_path(cfg.database_url)
-    dp = build_dispatcher(app.stats)
+    dp = build_dispatcher()
     allowed = dp.resolve_used_update_types()  # включает chat_member — без него Telegram его не пришлёт
     log.info("Бот @%s запущен, updates: %s", me.username, ", ".join(allowed))
     try:

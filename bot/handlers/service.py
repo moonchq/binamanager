@@ -1,29 +1,23 @@
 """«Пинг» — жив ли бот и как быстро отвечает; «бэкап» — копия базы владельцу.
 
-Пинг: любой в личке; в группе — с паузой 5 с на чат (владелец — без паузы).
-Владелец бота видит подробности: задержка до Telegram, время работы, скорость
-обработки, память, база, последняя резервная копия."""
+Пинг: любой в личке; в группе — с паузой 5 с на чат (владелец — без паузы)."""
 
 from __future__ import annotations
 
 import asyncio
-import datetime as dt
 import logging
-import platform
 import time
 
-import aiogram
 from aiogram import Bot, Router
 from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.filters import Filter
 from aiogram.types import FSInputFile, Message
 
 from .. import texts
-from ..backup import caption, list_backups, make_backup
+from ..backup import caption, make_backup
 from ..context import AppContext
 from ..services.cache import TTLCache
 from ..services.ranks import Rank
-from ..services.stats import memory_mb
 
 log = logging.getLogger(__name__)
 router = Router(name="service")
@@ -75,9 +69,8 @@ class BackupFilter(Filter):
 async def ping(message: Message, bot: Bot, app: AppContext) -> None:
     chat_id, uid = message.chat.id, message.from_user.id
     private = message.chat.type == "private"
-    owner = app.perms.is_owner(uid)
-    staff = owner or private or await app.ranks.of(chat_id, uid) > Rank.NONE
-    if not private and not owner:
+    staff = private or app.perms.is_owner(uid) or await app.ranks.of(chat_id, uid) > Rank.NONE
+    if not private and not app.perms.is_owner(uid):
         if _pauses.get(chat_id):
             if staff:
                 return
@@ -87,32 +80,9 @@ async def ping(message: Message, bot: Bot, app: AppContext) -> None:
     start = time.perf_counter()
     await bot.get_me()  # настоящий запрос к Telegram, без кэша
     latency = (time.perf_counter() - start) * 1000
-    text = await _full(app, latency) if owner else texts.ping_short(latency)
-
-    if private:
-        await app.gw.send_message(chat_id, text)
-    else:
-        await app.tidy.transient(chat_id, text, delay=30)
-        app.tidy.later(chat_id, message.message_id, 30)
-        if not staff:
-            raise SkipHandler()
-
-
-async def _full(app: AppContext, latency: float) -> str:
-    stats = app.stats
-    db_size = backup_at = None
-    if app.db_path is not None and app.db_path.exists():
-        db_size = app.db_path.stat().st_size / 1024 / 1024
-        backups = list_backups(app.db_path)
-        if backups:
-            backup_at = dt.datetime.fromtimestamp(backups[0].stat().st_mtime)
-    loop = type(asyncio.get_running_loop()).__module__.split(".")[0]
-    return texts.ping_full(
-        latency=latency, uptime=stats.uptime, updates=stats.updates, avg_ms=stats.avg_ms,
-        max_ms=stats.max_ms, sample=stats.sample, memory=memory_mb(), db_mb=db_size,
-        groups=len(await app.repo.list_groups()), loop="uvloop" if loop == "uvloop" else "asyncio",
-        backup_at=backup_at, versions=f"Python {platform.python_version()} · aiogram {aiogram.__version__}",
-    )
+    await app.gw.send_message(chat_id, texts.ping(latency, time.monotonic() - app.started))
+    if not private and not staff:
+        raise SkipHandler()
 
 
 @router.message(BackupFilter())

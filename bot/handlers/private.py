@@ -2,8 +2,8 @@
 каналов и пользователей встроенными окнами Telegram, ввод значений, справка.
 
 Вместо кнопок можно писать слова («группы», «статус», «помощь», «отмена»)
-или команды /setup /status /help /cancel. Короткие служебные ответы
-исчезают сами (см. services/tidy.py)."""
+или команды /setup /status /help /cancel. Сообщения человека бот не
+удаляет; короткие служебные ответы бота исчезают сами (см. services/tidy.py)."""
 
 from __future__ import annotations
 
@@ -69,11 +69,6 @@ async def _back_to_panel(message: Message, app: AppContext, state: FSMContext, g
     await send_panel(app, message.chat.id, gid)
 
 
-async def _consume(message: Message, app: AppContext) -> None:
-    """Нажатие кнопки меню — служебное сообщение, убираем его из чата."""
-    await app.gw.delete_message(message.chat.id, message.message_id)
-
-
 # ---------- /start ----------
 @router.message(CommandStart())
 async def start(message: Message, command: CommandObject, app: AppContext, state: FSMContext) -> None:
@@ -133,7 +128,6 @@ async def _start_captcha(app: AppContext, group_id: int, user_id: int) -> None:
 async def cancel(message: Message, app: AppContext, state: FSMContext) -> None:
     picker = await state.get_state() in PICKER_STATES
     await state.clear()
-    await _consume(message, app)
     if picker:
         # Вместо кнопок выбора — снова главное меню.
         await app.tidy.anchor(message.chat.id, texts.CANCELLED, kb.main_menu())
@@ -145,8 +139,6 @@ async def cancel(message: Message, app: AppContext, state: FSMContext) -> None:
 @router.message(Command("help"), F.text.func(lambda t: len(t.split()) == 1))
 async def help_cmd(message: Message, app: AppContext, state: FSMContext) -> None:
     await state.clear()
-    if not (message.text or "").startswith("/start"):
-        await _consume(message, app)
     await app.gw.send_message(
         message.chat.id, texts.help_private(app.bot_username, app.help_url), kb.help_links(app.help_url, app.bot_username)
     )
@@ -196,8 +188,6 @@ async def help_search(message: Message, app: AppContext) -> None:
 @router.message(Command("setup"))
 async def my_groups(message: Message, app: AppContext, state: FSMContext) -> None:
     await state.clear()
-    if not (message.text or "").startswith("/start"):
-        await _consume(message, app)
     await app.repo.mark_started(message.from_user.id)
     groups = await admin_groups(app, message.from_user.id)
     if not groups:
@@ -213,7 +203,6 @@ async def my_groups(message: Message, app: AppContext, state: FSMContext) -> Non
 @router.message(Command("status"))
 async def status(message: Message, app: AppContext, state: FSMContext) -> None:
     await state.clear()
-    await _consume(message, app)
     groups = await admin_groups(app, message.from_user.id)
     if not groups:
         await app.tidy.anchor(message.chat.id, texts.NO_GROUPS, kb.main_menu())

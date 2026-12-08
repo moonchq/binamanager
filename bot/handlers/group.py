@@ -86,12 +86,10 @@ async def group_status(message: Message, app: AppContext) -> None:
 
 @router.message(Command("help"))
 async def group_help(message: Message, app: AppContext) -> None:
-    """Справка видна всем; через минуту она и команда удаляются."""
+    """Справка видна всем и остаётся в чате."""
     if message.from_user is None or message.sender_chat is not None:
         return
-    text = texts.help_group(app.bot_username, app.help_url)
-    await app.tidy.transient(message.chat.id, text, delay=60)
-    app.tidy.later(message.chat.id, message.message_id, 60)
+    await app.gw.send_message(message.chat.id, texts.help_group(app.bot_username, app.help_url))
 
 
 @router.message()

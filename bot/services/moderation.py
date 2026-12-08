@@ -127,8 +127,7 @@ def _plural(n: int, forms: tuple[str, str, str]) -> str:
 def format_duration(seconds: int) -> str:
     if seconds == FOREVER:
         return "навсегда"
-    for size, names in ((604800, ("неделю", "недели", "недель")), (86400, ("день", "дня", "дней")),
-                        (3600, ("час", "часа", "часов"))):
+    for size, names in ((86400, ("день", "дня", "дней")), (3600, ("час", "часа", "часов"))):
         if seconds % size == 0:
             n = seconds // size
             return f"на {n} {_plural(n, names)}"

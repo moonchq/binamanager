@@ -252,7 +252,7 @@ async def test_journal_records_actions(world):
     await app.repo.update_group(GROUP, log_chat_id=LOGCHAN)
     await feed(_group_msg(ADMIN, "бан 7д реклама", 480, reply=_victim_message()))
     entry = [m for m in session.of(SendMessage) if m.chat_id == LOGCHAN][-1].text
-    assert "#бан" in entry and "на 1 неделю" in entry and "реклама" in entry
+    assert "#бан" in entry and "на 7 дней" in entry and "реклама" in entry
 
 
 async def test_connecting_admin_becomes_head(world):

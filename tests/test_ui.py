@@ -29,11 +29,12 @@ def test_reply_keyboards_can_be_hidden_by_swipe():
         assert markup.is_persistent is False
 
 
-async def test_menu_press_is_removed_from_chat(world):
+async def test_menu_press_stays_in_chat(world):
+    """Сообщения человека бот не удаляет — ни команды, ни нажатия кнопок меню."""
     session, app, feed, message = world
     upd = message(ADMIN, ADMIN, kbm.BTN_GROUPS)
     await feed(upd)
-    assert upd["message"].message_id in _deleted(session, ADMIN)
+    assert upd["message"].message_id not in _deleted(session, ADMIN)
 
 
 async def test_cancel_returns_menu_and_keeps_one_line(world):
@@ -100,11 +101,11 @@ async def test_inline_search(world):
     assert answer.results[0].title == "Бан"
 
 
-async def test_group_help_is_public_and_tidied(world):
+async def test_group_help_is_public_and_stays(world):
     session, app, feed, message = world
     await feed(message(GROUP, USER, "/help"))
     assert not [m for m in session.of(SendMessage) if m.ephemeral_message_parameters]
-    assert app.tidy._timers  # ответ и команда удалятся сами
+    assert not app.tidy._timers  # справка и команда остаются
 
 
 def test_telegraph_page_has_contents_with_anchors():

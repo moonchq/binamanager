@@ -201,7 +201,9 @@ def help_group(bot_username: str, guide_url: str | None) -> str:
         f"{ce.INFO} <b>Команды</b> (ответом на сообщение или с @username):\n"
         "<code>мут</code> · <code>мут 30м</code> · <code>размут</code> · <code>бан 7д</code> · <code>разбан</code> · "
         "<code>кик</code> · <code>варн</code> · <code>удалить</code> · <code>доверие</code>\n"
-        "Всем: <code>репорт</code> (жалоба ответом), <code>ранги</code>, <code>кто я</code>, <code>варны</code>\n"
+        "Списки: <code>банлист</code> · <code>мутлист</code> · <code>предлист</code> · <code>амнистия</code>\n"
+        "Всем: <code>репорт</code> (жалоба ответом), <code>ранги</code>, <code>кто я</code>, <code>варны</code>, "
+        "<code>пинг</code>\n"
         "Подсказка по команде: <code>мут?</code>\n"
         f"Поиск по справке: <code>@{esc(bot_username)} мут</code>"
     )
@@ -435,8 +437,9 @@ def mod_bot_rights(need: str) -> str:
 def cmd_hint(section, action: str, rank_title: str, allowed: bool) -> str:
     """Подсказка «мут?»: что делает команда, как писать, примеры, хватает ли ранга."""
     lines = [f"{ce.INFO} <b>{esc(section.title)}</b> — {esc(section.summary)}"]
-    lines += [f"• {item}" for item in section.items[:-2] if not item.startswith(("Команды:",))]
-    lines.append("Примеры: " + " · ".join(f"<code>{esc(e)}</code>" for e in section.examples))
+    lines += [f"• {note}" for note in section.notes]
+    lines.append("<b>Примеры</b>")
+    lines += [f"<code>{esc(c)}</code> — {esc(r)}" for c, r in section.examples]
     lines.append(f"Кто может: {section.who}.")
     mark = ce.BADGE if allowed else ce.STOP
     lines.append(f"{mark} Ваш ранг: {rank_title}" + ("" if allowed else " — этой команды пока нет"))
@@ -681,25 +684,8 @@ def _uptime(seconds: float) -> str:
     return f"{h} ч {m} мин" if h else f"{m} мин"
 
 
-def ping_short(latency: float) -> str:
-    return f"{ce.BADGE} Понг! На месте, отвечаю за {latency:.0f} мс."
-
-
-def ping_full(*, latency: float, uptime: float, updates: int, avg_ms: float, max_ms: float, sample: int,
-              memory: float | None, db_mb: float | None, groups: int, loop: str, backup_at, versions: str) -> str:
-    lines = [
-        f"{ce.BADGE} <b>Понг!</b> До Telegram — {latency:.0f} мс",
-        f"{ce.TIMER} Работает: {_uptime(uptime)} · обновлений: {updates}",
-        f"{ce.GAUGE} Обработка: в среднем {avg_ms:.1f} мс, максимум {max_ms:.0f} мс (последние {sample})",
-    ]
-    if memory is not None:
-        lines.append(f"{ce.GEAR} Память: {memory:.0f} МБ · цикл событий: {loop}")
-    if db_mb is not None:
-        lines.append(f"{ce.LIST} База: {db_mb:.1f} МБ · групп: {groups}")
-    lines.append(f"{ce.SHIELD_CHECK} Резервная копия: "
-                 + (backup_at.strftime("%d.%m %H:%M") if backup_at else "ещё не делалась — напишите «бэкап»"))
-    lines.append(f"<i>{versions}</i>")
-    return "\n".join(lines)
+def ping(latency: float, uptime: float) -> str:
+    return f"{ce.BADGE} Понг! {latency:.0f} мс · работаю {_uptime(uptime)}"
 
 
 BACKUP_NO_DB = "База не в файле (DATABASE_URL) — копировать нечего."

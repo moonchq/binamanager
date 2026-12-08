@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -13,7 +14,6 @@ from .services.journal import Journal
 from .services.permissions import Permissions
 from .services.ranks import Ranks
 from .services.reports import Reports
-from .services.stats import Stats
 from .services.subscription import SubscriptionService
 from .services.tidy import Tidy
 from .telegram_gateway import Gateway
@@ -33,8 +33,8 @@ class AppContext:
     journal: Journal = field(default=None)  # type: ignore[assignment]
     reports: Reports = field(default=None)  # type: ignore[assignment]
     help_url: str | None = None  # полная справка в Telegraph
-    stats: Stats = field(default_factory=Stats)
-    db_path: Path | None = None  # файл SQLite — для «пинг» и «бэкап»
+    db_path: Path | None = None  # файл SQLite — для «бэкап»
+    started: float = field(default_factory=time.monotonic)  # для «пинг»: сколько работаю
 
     def __post_init__(self) -> None:
         if self.tidy is None:

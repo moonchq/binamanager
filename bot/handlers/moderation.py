@@ -86,22 +86,23 @@ class ModCommandFilter(Filter):
         return {"cmd": cmd} if cmd else False
 
 
-INFO_DELAY = 60  # подсказка, ранг, состав, варны — успеть прочитать
+INFO_DELAY = 60  # подтверждение амнистии ждёт нажатия минуту
 ERROR_DELAY = 20  # «кому?», «не хватает ранга» и т.п.
 
 
 async def _tell(app: AppContext, message: Message, text: str, *, info: bool = False) -> None:
-    """Ответ на команду виден всей группе, чтобы не выглядело, будто человек
-    говорит сам с собой. Через минуту (ошибка — через 20 с) ответ и сама
-    команда удаляются, чат не засоряется."""
+    """Ответ на команду виден всей группе. Подсказки и списки остаются;
+    ошибки («кому?», «не хватает ранга») исчезают через 20 с. Команду
+    человека бот не трогает."""
     actor = message.from_user
-    if not info and actor is not None:
+    if info:
+        await app.gw.send_message(message.chat.id, text)
+        return
+    if actor is not None:
         if "А" <= text[:1] <= "Я" or text[:1] == "Ё":
             text = text[0].lower() + text[1:]
         text = f"{mention(actor.id, _name(actor))}, {text}"
-    delay = INFO_DELAY if info else ERROR_DELAY
-    await app.tidy.transient(message.chat.id, text, delay=delay)
-    app.tidy.later(message.chat.id, message.message_id, delay)
+    await app.tidy.transient(message.chat.id, text, delay=ERROR_DELAY)
 
 
 async def _whisper(app: AppContext, message: Message, text: str) -> None:
@@ -555,7 +556,6 @@ async def _amnesty_ask(app: AppContext, message: Message) -> None:
     actor = message.from_user
     text = texts.amnesty_ask(len(bans), mention(actor.id, _name(actor)))
     await app.tidy.transient(chat_id, text, kb.amnesty_confirm(actor.id), delay=INFO_DELAY)
-    app.tidy.later(chat_id, message.message_id, INFO_DELAY)
 
 
 @router.callback_query(F.data.startswith("am:"))

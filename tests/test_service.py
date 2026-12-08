@@ -9,8 +9,8 @@ import sqlite3
 from aiogram.methods import GetMe, SendDocument, SendMessage
 
 from bot.backup import list_backups, make_backup
+from bot.handlers import service
 from bot.handlers.service import _normalize, PING_WORDS
-from bot.services.stats import Stats
 
 from . import test_e2e
 from .test_e2e import ADMIN, GROUP, USER
@@ -52,6 +52,7 @@ def test_backup_is_consistent_and_rotated(tmp_path):
 
 async def test_ping_in_private_and_group(world):
     session, app, feed, message = world
+    service._pauses._data.clear()
     await feed(message(USER, USER, "пинг"))
     assert session.of(GetMe) and "Понг" in session.of(SendMessage)[-1].text
     # в группе: админ получает ответ, второй пинг сразу — пауза
@@ -66,25 +67,27 @@ async def test_ping_in_private_and_group(world):
     assert len(session.of(GetMe)) == calls
 
 
-async def test_owner_sees_details_and_gets_backup(world, tmp_path):
+async def test_owner_gets_backup(world, tmp_path):
     session, app, feed, message = world
     app.perms.owner_ids = frozenset({OWNER})
     db = tmp_path / "bot.db"
     sqlite3.connect(db).close()
     app.db_path = db
-    app.stats = Stats()
-    app.stats.record(2.0)
-    await feed(message(OWNER, OWNER, "пинг"))
-    text = session.of(SendMessage)[-1].text
-    assert "До Telegram" in text and "Память" in text and "ещё не делалась" in text
     await feed(message(OWNER, OWNER, "бэкап"))
     assert session.of(SendDocument) and list_backups(db)
-    await feed(message(OWNER, OWNER, "пинг"))
-    assert "ещё не делалась" not in session.of(SendMessage)[-1].text
     # не владелец — «бэкап» не работает
     docs = len(session.of(SendDocument))
     await feed(message(USER, USER, "бэкап"))
     assert len(session.of(SendDocument)) == docs
+
+
+async def test_ping_is_one_line_and_stays(world):
+    session, app, feed, message = world
+    service._pauses._data.clear()  # пауза от прошлого теста
+    await feed(message(GROUP, ADMIN, "пинг"))
+    text = _replies(session)[-1]
+    assert text.count("\n") == 0 and "мс" in text and "работаю" in text
+    assert not app.tidy._timers  # ни ответ, ни команда не удаляются
 
 
 def test_bot_descriptions_fit_telegram_limits():
