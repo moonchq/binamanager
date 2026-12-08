@@ -1,4 +1,4 @@
-"""Чистка рекламы ботов (бета): куда ведёт ссылка, просили ли бота, пометки,
+"""Антиреклама (бета): куда ведёт ссылка, просили ли бота, пометки,
 два рекламных слова, проверка ссылки на t.me, обучение и «Это не реклама»."""
 
 from __future__ import annotations
@@ -235,3 +235,39 @@ async def test_panel_toggle(world):
     await feed(_cb(USER, f"pa:{GROUP}:tads"))  # не админ — без изменений
     assert not (await app.repo.get_group(GROUP)).ads_enabled
     assert session.of(EditMessageText)
+
+
+# ---------- маскировка, слова в ссылках, пересылки ----------
+def test_obfuscated_words():
+    assert "казино" in ads.ad_words("кaзинo")  # латинские a и o
+    assert "казино" in ads.ad_words("к@зин0")
+    assert ads.ad_words("К а з и н о")[0].startswith("казино")
+    assert ads.ad_words("kazino777") == ["kazino777"]
+    assert ads.ad_words("я и ты, ok") == [] and ads.ad_words("Mario 3000") == []
+
+
+async def test_spaced_and_mixed_words_delete(world):
+    session, app, feed, message = world
+    await feed({"message": _msg("Лучшее к а з и н о, бoнус каждому", mid=430)})
+    assert 430 in _deleted(session)
+
+
+async def test_ad_words_in_link_names(world):
+    session, app, feed, message = world
+    ask = _human("/top@game_bot")
+    await feed({"message": ask})  # даже в ответ на просьбу
+    await feed({"message": _msg("Держи @casino_bonus", mid=431)})
+    assert 431 in _deleted(session)
+    await feed({"message": _msg("Вот: @free_music", mid=433, reply_to=_human("музыку бы"))})
+    assert 433 not in _deleted(session)  # одно слово в имени ссылки — не реклама
+
+
+async def test_forward_from_foreign_channel_is_ad(world):
+    session, app, feed, message = world
+    from aiogram.types import MessageOriginChannel
+    origin = MessageOriginChannel(date=dt.datetime.now(), chat=Chat(id=-100999, type="channel",
+                                                                    title="Чужой", username="foreign_news"),
+                                  message_id=5)
+    msg = _msg("Смотрите, что нашли", mid=432).model_copy(update={"forward_origin": origin})
+    await feed({"message": msg})
+    assert 432 in _deleted(session)

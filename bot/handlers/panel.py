@@ -142,7 +142,7 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
     if action == "tads":
         await app.repo.update_group(gid, ads_enabled=not group.ads_enabled)
         await _show_panel(cb, app, gid)
-        await cb.answer("Чистка рекламы ботов " + ("выключена" if group.ads_enabled else "включена"))
+        await cb.answer("Антиреклама " + ("выключена" if group.ads_enabled else "включена"))
         return
     if action == "logoff":
         await app.repo.update_group(gid, log_chat_id=None)

@@ -82,7 +82,7 @@ async def test_brief_help_with_full_guide_button(world):
 
 async def test_help_search_variants(world):
     session, app, feed, message = world
-    for query, title in (("помощь мут", "Мут"), ("/help бан", "Бан"), ("?реклама", "Чистка рекламы ботов (бета)")):
+    for query, title in (("помощь мут", "Мут"), ("/help бан", "Бан"), ("?реклама", "Антиреклама (бета)")):
         await feed(message(USER, USER, query))
         assert f"<h4>{title}</h4>" in session.of(SendRichMessage)[-1].rich_message.html, query
 
@@ -121,7 +121,7 @@ async def test_group_help_is_short(world):
 def test_telegraph_page_has_contents_with_anchors():
     content = build_content("testbot", SECTIONS)
     flat = str(content)
-    assert f"#{anchor('Чистка рекламы ботов')}" in flat and "Содержание" in flat
+    assert f"#{anchor('Антиреклама')}" in flat and "Содержание" in flat
     assert to_nodes("a <b>b</b> <code>c</code>") == ["a ", {"tag": "b", "children": ["b"]}, " ",
                                                     {"tag": "code", "children": ["c"]}]
 

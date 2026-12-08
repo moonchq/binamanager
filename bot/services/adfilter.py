@@ -60,8 +60,12 @@ class AdFilter:
         if ads.has_marker(text):
             return ads.AdVerdict("пометка «реклама»", tg)
         words = ads.ad_words(text)
-        if len(words) >= 2:
-            return ads.AdVerdict(f"рекламные слова: {words[0]}, {words[1]}", tg)
+        # Слова в самих ссылках: @casino_bonus, 1xbet.com — тоже признак.
+        names = " ".join([k.replace("_", " ") for k in tg if not k.startswith("+")]
+                         + [d.replace("-", " ").replace(".", " ") for d in links.sites])
+        both = words + [w for w in ads.ad_words(names) if w not in words]
+        if len(both) >= 2:  # одного слова в имени ссылки мало: @free_music — не реклама
+            return ads.AdVerdict(f"рекламные слова: {both[0]}, {both[1]}", tg)
 
         if tg:
             if self.inspector is not None:

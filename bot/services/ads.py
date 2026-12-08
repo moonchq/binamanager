@@ -8,8 +8,11 @@
 Реклама — это бот, который ведёт людей на чужое. Что считается (по порядку):
   1. ссылка, которую уже удаляли как рекламу в других группах (бот учится);
   2. пометка рекламы: «#реклама», «erid: …», «На правах рекламы», строка «Реклама»;
-  3. два рекламных слова сразу («казино» + «подпишись»…; в тексте или на кнопках);
-  4. ссылка на чужой канал, группу или бота (t.me, @упоминание, приглашение, кнопка), если:
+  3. два рекламных слова сразу («казино» + «подпишись»…; в тексте, на кнопках и в самих
+     ссылках — @casino_bonus). Маскировка не помогает: «к а з и н о», «кaзинo» с латинскими
+     буквами, «к@зин0» и транслит «kazino» распознаются;
+  4. ссылка на чужой канал, группу или бота (t.me, @упоминание, приглашение, кнопка,
+     пересылка из чужого канала), если:
      — там, куда ведёт ссылка, рекламное слово (название и описание смотрим на t.me), или
      — бот написал сам, без запроса (не ответ человеку и никто не звал ботов последнюю минуту), или
      — в сообщении есть рекламное слово;
@@ -35,6 +38,9 @@ KEYWORDS: tuple[str, ...] = (
     # деньги и крипта
     "заработ", "доход", "пассивн", "инвест", "трейд", "крипт", "crypto", "usdt", "airdrop", "биткоин", "bitcoin",
     "без вложений", "earn",
+    # транслит и бренды казино/букмекеров
+    "kazino", "stavk", "zarabot", "kripto", "promokod", "podpish", "skidk", "bukmeker", "dzhekpot",
+    "1xbet", "1win", "pinup", "pin-up", "melbet", "mostbet", "азино",
     # промо
     "реклам", "спонсор", "sponsor", "партнер", "промокод", "promo", "скидк", "discount", "акци", "распродаж",
     "sale", "бесплатн", "free", "бонус", "bonus", "розыгрыш", "giveaway",
@@ -45,7 +51,8 @@ KEYWORDS: tuple[str, ...] = (
     # прочее
     "знакомств", "интим", "эскорт", "onlyfans", "18+", "накрутк", "работа на дому", "удаленная работа",
 )
-_KEYWORDS_RE = [re.compile(r"(?<![\w#])" + re.escape(k) + r"\w*") for k in KEYWORDS]
+# Не внутри @имени и ссылки: слова в именах ссылок считаются отдельно (adfilter).
+_KEYWORDS_RE = [re.compile(r"(?<![\w#@/.])" + re.escape(k) + r"\w*") for k in KEYWORDS]
 
 # Пометки рекламы: одной достаточно.
 _MARKER = re.compile(
@@ -85,14 +92,35 @@ def normalize(text: str) -> str:
     return text.replace("ё", "е")
 
 
+# Латиница и цифры, похожие на кириллицу: «кaзинo», «к@зин0».
+_LOOKALIKE = str.maketrans({"a": "а", "c": "с", "e": "е", "h": "н", "k": "к", "m": "м", "o": "о", "p": "р",
+                            "t": "т", "x": "х", "y": "у", "b": "в", "3": "з", "0": "о", "@": "а", "6": "б"})
+_CYR = re.compile(r"[а-я]")
+_MIXED = re.compile(r"[a-z0-9@]")
+_TOKEN = re.compile(r"[\w@]+")
+# «к а з и н о», «к.а.з.и.н.о», «к-а-з-и-н-о»: 4+ одиночных букв через разделитель.
+_SPACED = re.compile(r"(?<!\w)(?:\w[ .\-_*·•|]+){3,}\w(?!\w)")
+
+
+def deobfuscate(text: str) -> str:
+    """Снять маскировку: склеить «к а з и н о», заменить латиницу внутри русских слов."""
+    norm = _SPACED.sub(lambda m: re.sub(r"[ .\-_*·•|]", "", m.group(0)), normalize(text))
+
+    def fix(m: re.Match) -> str:
+        token = m.group(0)
+        return token.translate(_LOOKALIKE) if _CYR.search(token) and _MIXED.search(token) else token
+    return _TOKEN.sub(fix, norm)
+
+
 def ad_words(text: str) -> list[str]:
-    """Найденные рекламные слова целиком («подпишись», «казино»), без повторов."""
-    norm = normalize(text)
+    """Найденные рекламные слова целиком («подпишись», «казино»), без повторов.
+    Ищутся и в тексте как есть, и без маскировки."""
     found: list[str] = []
-    for rx in _KEYWORDS_RE:
-        m = rx.search(norm)
-        if m and m.group(0) not in found:
-            found.append(m.group(0))
+    for norm in dict.fromkeys((normalize(text), deobfuscate(text))):
+        for rx in _KEYWORDS_RE:
+            m = rx.search(norm)
+            if m and m.group(0) not in found:
+                found.append(m.group(0))
     return found
 
 
@@ -168,6 +196,11 @@ def extract_links(message: Message, own: set[str]) -> Links:
         if key and key.lstrip("+").lower() not in own and key not in links.telegram:
             links.telegram.append(key)
 
+    # Пересылка из чужого канала или группы — тоже ссылка на чужое.
+    origin = getattr(message, "forward_origin", None)
+    origin_chat = getattr(origin, "chat", None) or getattr(origin, "sender_chat", None)
+    if origin_chat is not None and getattr(origin_chat, "username", None):
+        add_tg(origin_chat.username.lower())
     for m in _TG_LINK.finditer(blob):
         add_tg(_tg_key(m))
     for m in _MENTION.finditer(blob):
