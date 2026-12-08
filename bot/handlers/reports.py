@@ -17,7 +17,7 @@ log = logging.getLogger(__name__)
 router = Router(name="reports")
 
 NEED = {"d": Rank.MODERATOR, "m": Rank.MODERATOR, "b": Rank.ADMIN, "x": Rank.MODERATOR}
-ACTION = {"d": "del", "m": "mute", "b": "ban"}  # права берутся из настроек группы («пд»)
+ACTION = {"d": "del", "m": "mute", "b": "ban"}  # права берутся из настроек группы («доступ»)
 REPORT_MUTE = 3600
 
 

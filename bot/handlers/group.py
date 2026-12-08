@@ -39,7 +39,7 @@ class GroupAdmin(Filter):
 
 
 class Allowed(Filter):
-    """Ранг отправителя позволяет действие в этой группе (с учётом «пд»)."""
+    """Ранг отправителя позволяет действие в этой группе (с учётом «доступ»)."""
 
     def __init__(self, action: str) -> None:
         self.action = action

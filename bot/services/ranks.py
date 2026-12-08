@@ -59,10 +59,10 @@ REQUIRED: dict[str, Rank] = {
     "settings": Rank.DEPUTY,  # менять что-то в боте — только заместитель и владелец
     "status": Rank.ADMIN,
     "all": Rank.ADMIN,  # упомянуть всех
-    "perms": Rank.DEPUTY,  # менять права («пд»)
+    "perms": Rank.DEPUTY,  # менять права («доступ»)
 }
 
-# Что можно перенастроить командой «пд»: ключ → (действия, название, как ещё написать).
+# Что можно перенастроить командой «доступ»: ключ → (действия, название, как ещё написать).
 # Парные действия (мут/размут, бан/разбан…) меняются вместе.
 PERMS: dict[str, tuple[tuple[str, ...], str, tuple[str, ...]]] = {
     "mute": (("mute", "unmute"), "Мут и размут", ("мут", "размут", "mute")),
@@ -80,7 +80,7 @@ PERMS: dict[str, tuple[tuple[str, ...], str, tuple[str, ...]]] = {
     "all": (("all",), "Упомянуть всех", ("all", "алл", "олл", "все")),
     "status": (("status",), "Статус группы", ("статус", "status")),
     "settings": (("settings",), "Настройки бота", ("настройки", "панель", "settings")),
-    "perms": (("perms",), "Менять права (пд)", ("пд", "права", "perms")),
+    "perms": (("perms",), "Менять права (доступ)", ("доступ", "права", "perms")),
 }
 PERM_BY_WORD = {w: key for key, (_, _, words) in PERMS.items() for w in words}
 PERM_OF_ACTION = {a: key for key, (actions, _, _) in PERMS.items() for a in actions}
@@ -169,7 +169,7 @@ class Ranks:
         return parse_perms(group.perms if group else None)
 
     async def required(self, chat_id: int, action: str) -> Rank:
-        """Минимальный ранг для действия в этой группе: своё («пд») или по умолчанию."""
+        """Минимальный ранг для действия в этой группе: своё («доступ») или по умолчанию."""
         key = PERM_OF_ACTION.get(action)
         if key is not None:
             own = (await self.overrides(chat_id)).get(key)

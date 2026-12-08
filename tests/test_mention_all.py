@@ -65,6 +65,6 @@ async def test_member_cannot_and_perms_can_open(world):
     await app.repo.note_member(GROUP, 601, "Кто-то")
     await feed(_group_msg(USER, "/all", 920))
     assert not any("зовёт всех" in t for t in _texts(session))
-    await feed(_group_msg(ADMIN, "пд все 1", 921))  # модераторы тоже могут
+    await feed(_group_msg(ADMIN, "доступ все 1", 921))  # модераторы тоже могут
     from bot.services.ranks import Rank
     assert await app.ranks.required(GROUP, "all") == Rank.MODERATOR
