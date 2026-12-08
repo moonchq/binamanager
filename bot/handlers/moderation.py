@@ -24,6 +24,9 @@ from ..services.moderation import (
     FOREVER,
     MUTE_DEFAULT,
     PUNISHING,
+    WARN_DEFAULT,
+    WARN_MAX,
+    WARN_MIN,
     STEP_DOWN,
     ModCommand,
     clamp_duration,
@@ -38,7 +41,6 @@ router = Router(name="moderation")
 router.message.filter(F.chat.type.in_({"group", "supergroup"}))
 router.edited_message.filter(F.chat.type.in_({"group", "supergroup"}))
 
-WARN_TTL = 30 * 86400  # предупреждение действует 30 дней
 DEFAULT_WARN_LIMIT = 3
 DEFAULT_WARN_MUTE = 1440  # минут
 
@@ -350,11 +352,16 @@ async def _warn(app: AppContext, message: Message, cmd: ModCommand, target: tupl
     limit, minutes = await _warn_settings(app, chat_id)
     punishment = texts.punishment_label(minutes)
     now = app.repo.now()
-    await app.repo.add_warn(chat_id, target_id, message.from_user.id, cmd.reason, _known_name(target_name))
-    count = len(await app.repo.active_warns(chat_id, target_id, now - WARN_TTL))
+    custom = cmd.duration is not None
+    seconds = WARN_DEFAULT if not custom else (WARN_MAX if cmd.duration == 0 else
+                                               min(max(cmd.duration, WARN_MIN), WARN_MAX))
+    await app.repo.add_warn(chat_id, target_id, message.from_user.id, cmd.reason, _known_name(target_name),
+                            seconds)
+    count = len(await app.repo.active_warns(chat_id, target_id, now))
+    term = format_duration(seconds) if custom else ""
     if count < limit:
-        await app.gw.send_message(chat_id, texts.warn_done(who, count, limit, punishment, cmd.reason))
-        await _journal(app, message, "warn", target, f"Предупреждение {count}/{limit}",
+        await app.gw.send_message(chat_id, texts.warn_done(who, count, limit, punishment, cmd.reason, term))
+        await _journal(app, message, "warn", target, f"Предупреждение {count}/{limit}" + (f" {term}" if term else ""),
                        f"Причина: {cmd.reason}" if cmd.reason else "")
         return
     if minutes == 0:
@@ -367,14 +374,14 @@ async def _warn(app: AppContext, message: Message, cmd: ModCommand, target: tupl
         await _tell(app, message, texts.MOD_FAILED)
         return
     await app.repo.clear_warns(chat_id, target_id)
-    await app.repo.add_punishment(chat_id, target_id, kind, "лимит предупреждений", minutes * 60 or None)
+    why = f"лимит предупреждений ({cmd.reason})" if cmd.reason else "лимит предупреждений"
+    await app.repo.add_punishment(chat_id, target_id, kind, why, minutes * 60 or None)
     if kind == "mod_ban":
-        await app.repo.add_ban(chat_id, target_id, _known_name(target_name), 0, "лимит предупреждений",
-                               message.from_user.id)
+        await app.repo.add_ban(chat_id, target_id, _known_name(target_name), 0, why, message.from_user.id)
     else:
-        await app.repo.add_mute(chat_id, target_id, _known_name(target_name), now + minutes * 60,
-                                "лимит предупреждений", message.from_user.id)
-    await app.gw.send_message(chat_id, texts.warn_limit_hit(who, limit, minutes))
+        await app.repo.add_mute(chat_id, target_id, _known_name(target_name), now + minutes * 60, why,
+                                message.from_user.id)
+    await app.gw.send_message(chat_id, texts.warn_limit_hit(who, limit, minutes, cmd.reason))
     await _journal(app, message, "warn_limit", target, f"{limit}/{limit} предупреждений → {punishment}",
                    f"Причина: {cmd.reason}" if cmd.reason else "")
 
@@ -382,12 +389,12 @@ async def _warn(app: AppContext, message: Message, cmd: ModCommand, target: tupl
 async def _unwarn(app: AppContext, message: Message, target: tuple[int, str]) -> None:
     chat_id = message.chat.id
     target_id, target_name = target
-    since = app.repo.now() - WARN_TTL
-    if not await app.repo.remove_last_warn(chat_id, target_id, since):
+    now = app.repo.now()
+    if not await app.repo.remove_last_warn(chat_id, target_id, now):
         await _tell(app, message, texts.UNWARN_NONE)
         return
     limit, _ = await _warn_settings(app, chat_id)
-    left = len(await app.repo.active_warns(chat_id, target_id, since))
+    left = len(await app.repo.active_warns(chat_id, target_id, now))
     await app.gw.send_message(chat_id, texts.unwarn_done(mention(target_id, target_name), left, limit))
     await _journal(app, message, "unwarn", target, f"Осталось {left}/{limit}")
 
@@ -477,8 +484,9 @@ async def _info(app: AppContext, message: Message, cmd: ModCommand, rank: Rank) 
     if target is None or rank < Rank.MODERATOR:
         target = (message.from_user.id, _name(message.from_user))
     limit, _ = await _warn_settings(app, chat_id)
-    warns = await app.repo.active_warns(chat_id, target[0], app.repo.now() - WARN_TTL)
-    await _tell(app, message, texts.warns_list(mention(*target), warns, limit), info=True)
+    now = app.repo.now()
+    warns = await app.repo.active_warns(chat_id, target[0], now)
+    await _tell(app, message, texts.warns_list(mention(*target), warns, limit, now), info=True)
 
 
 # ---------- списки ----------
@@ -489,7 +497,7 @@ async def _list_text(app: AppContext, chat_id: int, action: str) -> str:
     if action == "mutelist":
         return texts.mutelist(await app.repo.active_mutes(chat_id), now)
     limit, _ = await _warn_settings(app, chat_id)
-    return texts.warnlist(await app.repo.warned_members(chat_id, now - WARN_TTL), limit)
+    return texts.warnlist(await app.repo.warned_members(chat_id, now), limit)
 
 
 # ---------- вернуть участника ----------

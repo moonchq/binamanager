@@ -6,7 +6,7 @@ from __future__ import annotations
 import time
 from typing import Callable
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from .models import (
@@ -24,6 +24,7 @@ from .models import (
     TrustedUser,
     Warn,
 )
+from .services.moderation import WARN_DEFAULT
 
 Clock = Callable[[], float]
 
@@ -441,21 +442,28 @@ class Repository:
 
     # ---------- предупреждения ----------
     async def add_warn(self, group_id: int, user_id: int, issued_by: int, reason: str,
-                       name: str | None = None) -> None:
+                       name: str | None = None, seconds: int = WARN_DEFAULT) -> None:
+        now = self.now()
         async with self._sm() as s, s.begin():
             s.add(Warn(group_id=group_id, user_id=user_id, issued_by=issued_by, reason=reason[:255],
-                       name=(name or "")[:128] or None, created_at=self.now()))
+                       name=(name or "")[:128] or None, created_at=now, until=now + seconds))
 
-    async def active_warns(self, group_id: int, user_id: int, since: int) -> list[Warn]:
+    @staticmethod
+    def _warn_alive(now: int):
+        """Действующее: не снято и не истекло (у старых записей без until — 30 дней)."""
+        return and_(Warn.active.is_(True), or_(
+            Warn.until > now, and_(Warn.until.is_(None), Warn.created_at >= now - WARN_DEFAULT)))
+
+    async def active_warns(self, group_id: int, user_id: int, now: int) -> list[Warn]:
         async with self._sm() as s:
             rows = await s.scalars(
-                select(Warn).where(Warn.group_id == group_id, Warn.user_id == user_id, Warn.active.is_(True),
-                                   Warn.created_at >= since).order_by(Warn.created_at)
+                select(Warn).where(Warn.group_id == group_id, Warn.user_id == user_id, self._warn_alive(now))
+                .order_by(Warn.created_at)
             )
             return list(rows.all())
 
-    async def remove_last_warn(self, group_id: int, user_id: int, since: int) -> bool:
-        warns = await self.active_warns(group_id, user_id, since)
+    async def remove_last_warn(self, group_id: int, user_id: int, now: int) -> bool:
+        warns = await self.active_warns(group_id, user_id, now)
         if not warns:
             return False
         async with self._sm() as s, s.begin():
@@ -547,16 +555,18 @@ class Repository:
             return list(rows)
 
     # ---------- предлист ----------
-    async def warned_members(self, group_id: int, since: int) -> list[tuple[int, str | None, int, str]]:
-        """(user_id, имя, сколько действующих варнов, последняя причина), больше варнов — выше."""
+    async def warned_members(self, group_id: int, now: int) -> list[tuple[int, str | None, int, list[str]]]:
+        """(user_id, имя, сколько действующих варнов, причины — новые первыми), больше варнов — выше."""
         async with self._sm() as s:
             rows = list(await s.scalars(
-                select(Warn).where(Warn.group_id == group_id, Warn.active.is_(True), Warn.created_at >= since)
+                select(Warn).where(Warn.group_id == group_id, self._warn_alive(now))
                 .order_by(Warn.created_at.desc())
             ))
         out: dict[int, list] = {}
         for w in rows:
-            item = out.setdefault(w.user_id, [w.user_id, w.name, 0, w.reason])
+            item = out.setdefault(w.user_id, [w.user_id, w.name, 0, []])
             item[2] += 1
             item[1] = item[1] or w.name
+            if w.reason and w.reason not in item[3]:
+                item[3].append(w.reason)
         return sorted((tuple(v) for v in out.values()), key=lambda v: -v[2])

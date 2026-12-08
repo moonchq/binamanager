@@ -148,7 +148,8 @@ class StaffRank(Base):
 
 
 class Warn(Base):
-    """Предупреждение. Действует WARN_TTL дней — старые просто не учитываются."""
+    """Предупреждение. Действует до until (старые записи без until — 30 дней);
+    истёкшие просто не учитываются."""
 
     __tablename__ = "warns"
     __table_args__ = (Index("ix_warn_member", "group_id", "user_id", "created_at"),)
@@ -161,6 +162,7 @@ class Warn(Base):
     reason: Mapped[str] = mapped_column(String(255), default="")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[int] = mapped_column(BigInteger)
+    until: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # когда перестаёт действовать
 
 
 class _Sanction:

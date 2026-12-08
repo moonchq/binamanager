@@ -274,8 +274,8 @@ def punishment_done(minutes: int) -> str:
     return "забанен навсегда" if minutes == 0 else f"замьючен {fmt_duration(minutes * 60)}"
 
 
-def warn_done(target: str, count: int, limit: int, punishment: str, reason: str = "") -> str:
-    text = f"{ce.WARN} {target} получил предупреждение {count}/{limit}."
+def warn_done(target: str, count: int, limit: int, punishment: str, reason: str = "", term: str = "") -> str:
+    text = f"{ce.WARN} {target} получил предупреждение {count}/{limit}" + (f" {term}." if term else ".")
     if count < limit:
         text += f"\n<i>На {limit}-м — {punishment}.</i>"
     if reason:
@@ -283,8 +283,11 @@ def warn_done(target: str, count: int, limit: int, punishment: str, reason: str 
     return text
 
 
-def warn_limit_hit(target: str, limit: int, minutes: int) -> str:
-    return f"{ce.STOP} {target} {punishment_done(minutes)}: {limit}/{limit} предупреждений. Счётчик обнулён."
+def warn_limit_hit(target: str, limit: int, minutes: int, reason: str = "") -> str:
+    text = f"{ce.STOP} {target} {punishment_done(minutes)}: {limit}/{limit} предупреждений. Счётчик обнулён."
+    if reason:
+        text += f"\n<i>Причина последнего: {esc(reason)}</i>"
+    return text
 
 
 def unwarn_done(target: str, left: int, limit: int) -> str:
@@ -294,11 +297,18 @@ def unwarn_done(target: str, left: int, limit: int) -> str:
 UNWARN_NONE = "У этого участника нет действующих предупреждений."
 
 
-def warns_list(name: str, warns, limit: int) -> str:
+def _warn_until(w, now: int) -> int:
+    return w.until or w.created_at + 30 * 86400  # старые записи — 30 дней
+
+
+def warns_list(name: str, warns, limit: int, now: int) -> str:
     if not warns:
         return f"{ce.BADGE} У {name} нет действующих предупреждений."
-    rows = "\n".join(f"{i}. {esc(w.reason) or '<i>без причины</i>'}" for i, w in enumerate(warns, 1))
-    return f"{ce.WARN} Предупреждения {name}: {len(warns)}/{limit}\n{rows}\n<i>Каждое действует 30 дней.</i>"
+    rows = "\n".join(
+        f"{i}. {esc(w.reason) or '<i>без причины</i>'} · ещё {_left(_warn_until(w, now) - now)}"
+        for i, w in enumerate(warns, 1)
+    )
+    return f"{ce.WARN} Предупреждения {name}: {len(warns)}/{limit}\n{rows}"
 
 
 BANLIST_SHOW = 30
@@ -316,7 +326,7 @@ def _sanction_rows(items, now: int) -> list[str]:
     rows = []
     for i, b in enumerate(items[:BANLIST_SHOW], 1):
         term = "навсегда" if not b.until else f"ещё {_left(b.until - now)}"
-        reason = f" — {esc(b.reason)}" if b.reason else ""
+        reason = f" — {esc(b.reason)}" if b.reason else " — <i>без причины</i>"
         rows.append(f"{i}. {mention(b.user_id, b.name or f'ID {b.user_id}')} · <code>{b.user_id}</code> · {term}{reason}")
     if len(items) > BANLIST_SHOW:
         rows.append(f"…и ещё {len(items) - BANLIST_SHOW}")
@@ -339,12 +349,11 @@ def warnlist(rows, limit: int) -> str:
     if not rows:
         return f"{ce.BADGE} Ни у кого нет действующих предупреждений."
     out = [f"{ce.WARN} <b>Предупреждения: {len(rows)}</b>"]
-    for i, (uid, name, count, reason) in enumerate(rows[:BANLIST_SHOW], 1):
-        last = f" — {esc(reason)}" if reason else ""
-        out.append(f"{i}. {mention(uid, name or f'ID {uid}')} · <code>{uid}</code> · {count}/{limit}{last}")
+    for i, (uid, name, count, reasons) in enumerate(rows[:BANLIST_SHOW], 1):
+        why = f" — {esc('; '.join(reasons))}" if reasons else " — <i>без причины</i>"
+        out.append(f"{i}. {mention(uid, name or f'ID {uid}')} · <code>{uid}</code> · {count}/{limit}{why}")
     if len(rows) > BANLIST_SHOW:
         out.append(f"…и ещё {len(rows) - BANLIST_SHOW}")
-    out.append("<i>Каждое действует 30 дней.</i>")
     return "\n".join(out)
 
 

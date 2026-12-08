@@ -1,13 +1,16 @@
 """Команды модерации в группе: разбор текста команды.
 
-Формат:  <команда> [кто] [срок] [причина]
+Формат:  <команда> [кто] [на] [срок] [причина]
   команда  — /mute, !мут, .мут или просто «мут» (см. ALIASES);
   кто      — ответ на сообщение, @username, ID или упоминание;
   срок     — число без единицы — часы: «мут 30» = 30 часов;
              минуты: 30м, 30 м, 30мин, 30 мин, 30минут, 30 минут;
              часы: 2ч, 2 часа; дни: 1д, 1 день, 3дня; недели: 1н, 2 недели;
              «навсегда». Без срока: мут — 1 час, бан — навсегда;
-  причина  — остальной текст.
+             у предупреждения срок только с единицей («пред на 7 дней»), без срока — 30 дней;
+  причина  — остальной текст, можно с новой строки:
+             мут 1ч
+             спам
 
 «мут?» (любая команда со знаком вопроса) — подсказка, как пользоваться.
 
@@ -21,13 +24,13 @@ from dataclasses import dataclass
 
 # действие -> алиасы (первый — основное имя, оно же /команда)
 ALIASES: dict[str, tuple[str, ...]] = {
-    "mute": ("mute", "мут", "замутить", "заглушить", "ро", "ro"),
+    "mute": ("mute", "мут", "мьют", "замутить", "замьютить", "заглушить", "ро", "ro"),
     "unmute": ("unmute", "размут", "размутить", "анмут", "разглушить"),
     "ban": ("ban", "бан", "забанить", "блок"),
     "unban": ("unban", "разбан", "разбанить", "анбан", "разблок"),
     "kick": ("kick", "кик", "кикнуть", "выгнать", "исключить"),
     "del": ("del", "удалить", "дел", "delete"),
-    "warn": ("warn", "варн", "пред", "предупреждение", "предупредить"),
+    "warn": ("warn", "варн", "варнуть", "пред", "предупреждение", "предупредить"),
     "unwarn": ("unwarn", "разварн", "анварн", "снять варн"),
     "warns": ("warns", "варны", "преды", "предупреждения"),
     "trust": ("trust", "доверие", "доверять", "+доверие"),
@@ -59,6 +62,9 @@ FOREVER = 0
 MUTE_DEFAULT = 3600  # «мут» без срока — на час
 BAN_DEFAULT = FOREVER  # «бан» без срока — навсегда
 MIN_SECONDS = 60
+WARN_DEFAULT = 30 * 86400  # предупреждение без срока действует 30 дней
+WARN_MIN = 3600
+WARN_MAX = 365 * 86400
 MAX_SECONDS = 366 * 86400  # дольше Telegram считает «навсегда»
 
 _MINUTE = ("м", "мин", "минута", "минуты", "минут", "минуту", "m", "min", "mins", "minute", "minutes")
@@ -87,13 +93,17 @@ class ModCommand:
     word: str = ""  # как написана команда: «повысить», «понизить»…
 
 
-def parse_duration(tokens: list[str]) -> tuple[int | None, int]:
-    """(секунды или None, сколько токенов занято). Число без единицы — часы."""
+def parse_duration(tokens: list[str], bare_hours: bool = True) -> tuple[int | None, int]:
+    """(секунды или None, сколько токенов занято). Число без единицы — часы
+    (если bare_hours=False — это не срок). «на» перед сроком можно писать: «на 7 дней»."""
+    if tokens and tokens[0].lower() == "на":
+        seconds, used = parse_duration(tokens[1:], bare_hours)
+        return (seconds, used + 1) if used else (None, 0)
     if not tokens:
         return None, 0
     first = tokens[0].lower().rstrip(",")
     if first in _FOREVER_WORDS:
-        return FOREVER, 1
+        return (FOREVER, 1) if bare_hours or first != "0" else (None, 0)
     m = _DURATION.match(first)
     if not m:
         return None, 0
@@ -104,6 +114,8 @@ def parse_duration(tokens: list[str]) -> tuple[int | None, int]:
         if nxt in _UNITS:
             unit, used = nxt, 2
     if not unit:
+        if not bare_hours:
+            return None, 0
         unit = "ч"
     if unit not in _UNITS:
         return None, 0
@@ -181,8 +193,8 @@ def parse(text: str | None, bot_username: str) -> ModCommand | None:
             continue
         rest = rest[:i] + rest[i + 1:]
         break
-    if action in ("mute", "ban"):
-        seconds, n = parse_duration(rest)
+    if action in ("mute", "ban", "warn"):
+        seconds, n = parse_duration(rest, bare_hours=action != "warn")
         if n:
             cmd.duration, rest = seconds, rest[n:]
     if action == "promote" or word in STEP_DOWN:
