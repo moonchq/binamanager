@@ -257,3 +257,22 @@ async def test_connecting_admin_becomes_head(world):
     await connect_group(app, new_group, "Новая", TGADMIN, "Аня")
     assert await app.ranks.of(new_group, TGADMIN) == Rank.HEAD
     assert BOT_ID  # бот не получает ранг
+
+
+
+async def test_rank_word_assigns_rank(world):
+    """«ранг модератор» ответом назначает ранг, а не показывает чужой ранг."""
+    session, app, feed, message = world
+    await feed(_group_msg(ADMIN, "ранг модератор", 450, reply=_victim_message(user_id=MOD)))
+    assert await app.ranks.of(GROUP, MOD, fresh=True) == Rank.MODERATOR
+    assert "теперь модератор" in _group_texts(session)[-1]
+    # вопрос остаётся вопросом
+    await feed(_group_msg(ADMIN, "ранг", 451, reply=_victim_message(user_id=MOD)))
+    assert "Модератор" in _ephemeral(session)[-1].text
+
+
+async def test_member_promote_gets_explanation(world):
+    session, app, feed, message = world
+    await feed(_group_msg(USER, "назначить модератор", 452, reply=_victim_message(user_id=MOD)))
+    assert await app.ranks.of(GROUP, MOD, fresh=True) == Rank.NONE
+    assert "Администратор" in _ephemeral(session)[-1].text

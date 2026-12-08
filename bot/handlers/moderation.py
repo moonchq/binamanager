@@ -174,12 +174,19 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
     if action == "report":
         await _report(app, message, cmd)
         return
+    if action == "rank" and len(cmd.reason.split()) <= 2 and "?" not in cmd.reason and parse_rank(cmd.reason):
+        # «ранг модератор» ответом — назначение, а не вопрос «какой у него ранг»
+        cmd.action = action = "promote"
+        cmd.rank_text, cmd.reason = cmd.reason, ""
     if action in ("staff", "rank", "warns"):
         await _info(app, message, cmd, rank)
         if rank == Rank.NONE:
             raise SkipHandler()
         return
     if rank == Rank.NONE:
+        if action in ("promote", "demote") and (cmd.explicit or parse_rank(cmd.rank_text) is not None) and (
+                message.reply_to_message or cmd.username or cmd.user_id):
+            await _tell(app, message, texts.mod_rank_low(TITLES[REQUIRED[action]]))
         raise SkipHandler()  # не модератор — обычное сообщение
 
     if action == "del":
