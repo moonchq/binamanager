@@ -47,3 +47,18 @@ async def test_repeat_messages_hit_no_db_and_one_admin_list(world):
     assert len(session.of(GetChatAdministrators)) == 1  # админы — один запрос на группу
     group_member_checks = [c for c in session.of(GetChatMember) if c.chat_id == GROUP]
     assert group_member_checks == []
+
+
+def test_startup_objects_are_frozen():
+    """После запуска долгоживущие объекты не обходятся сборщиком мусора."""
+    import gc
+
+    from bot.__main__ import _freeze_startup_objects
+
+    try:
+        if _freeze_startup_objects():
+            assert gc.get_freeze_count() > 10_000
+        else:  # 3.14.0–3.14.4: инкрементный сборщик, freeze там вредит
+            assert gc.get_freeze_count() == 0
+    finally:
+        gc.unfreeze()
