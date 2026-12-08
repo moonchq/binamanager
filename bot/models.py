@@ -33,6 +33,8 @@ class Group(Base):
     warn_mute_minutes: Mapped[int] = mapped_column(Integer, default=1440, server_default="1440")
     # Журнал действий: чат или канал, куда бот пишет о модерации.
     log_chat_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # Постоянная ссылка-приглашение, которую бот создал для команды «ссылка».
+    invite_link: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[int] = mapped_column(BigInteger, default=0)
 
 

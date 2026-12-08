@@ -33,6 +33,7 @@ LEARN_CACHE = 300
 
 GROUP_FIELDS = {
     "title",
+    "invite_link",
     "sub_enabled",
     "flood_enabled",
     "flood_window",

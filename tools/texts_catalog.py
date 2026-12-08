@@ -366,6 +366,11 @@ async def run() -> str:
     sqlite3.connect(app.db_path).close()
     await c.say("Резервная копия (только владелец)", OWNER, "бэкап", chat=OWNER)
 
+    c.section("Ссылка на группу", "Может любой подписанный участник; ответом — ссылка уходит человеку в личку.")
+    await c.say("Участник просит ссылку", USER, "ссылка")
+    await c.say("Ответом человеку, который запускал бота", ADMIN, "ссылка", reply_to=MOD)
+    await c.say("Ответом человеку, который бота не запускал", ADMIN, "чат ссылка", reply_to=OLYA)
+
     c.section("Чистка рекламы ботов · бета", "Удаление молча; запись в журнале с кнопкой «Это не реклама».")
     await repo.update_group(GROUP, log_chat_id=LOG_CHAT)
     app.ads._asked._data.clear()  # последнюю минуту никто не звал ботов

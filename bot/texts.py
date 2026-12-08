@@ -371,6 +371,25 @@ ADD_ALREADY = "этот участник и так в группе."
 ADD_BANNED_RANK = "этот участник забанен — вернуть его может администратор и выше."
 
 
+def group_link(group_title: str, link: str, who: str | None = None) -> str:
+    head = f"{who}, ссылка" if who else "Ссылка"
+    return f"{ce.PEOPLE} {head} на группу «{esc(group_title)}»: {esc(link)}"
+
+
+def group_link_dm(group_title: str, link: str) -> str:
+    return f"{ce.PEOPLE} Ссылка на группу «{esc(group_title)}»: {esc(link)}"
+
+
+def group_link_sent(who: str) -> str:
+    return f"{ce.BADGE} {who}, отправил ссылку вам в личку."
+
+
+GROUP_LINK_NO_RIGHTS = (
+    f"{ce.STOP} Не могу дать ссылку: у бота нет права «Пригласительные ссылки». "
+    "Его включают в правах администратора бота."
+)
+
+
 def add_invite_dm(group_title: str) -> str:
     return (f"{ce.PERSON_ADD} Вас пригласили вернуться в группу «{esc(group_title)}».\n"
             "<i>Ссылка одноразовая и действует сутки.</i>")
