@@ -85,3 +85,9 @@ async def test_owner_sees_details_and_gets_backup(world, tmp_path):
     docs = len(session.of(SendDocument))
     await feed(message(USER, USER, "бэкап"))
     assert len(session.of(SendDocument)) == docs
+
+
+def test_bot_descriptions_fit_telegram_limits():
+    from bot import texts
+    assert len(texts.BOT_DESCRIPTION) <= 512
+    assert len(texts.BOT_SHORT_DESCRIPTION) <= 120

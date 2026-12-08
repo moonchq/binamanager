@@ -15,6 +15,7 @@ from aiogram.types import BotCommand, BotCommandScopeAllGroupChats, BotCommandSc
 from .config import load_config
 from .context import build_context
 from .database import create_engine, make_sessionmaker, optimize
+from . import texts
 from .backup import db_path
 from .handlers import captcha, group, inline, members, moderation, panel, private, reports, service
 from .help_docs import SECTIONS
@@ -83,6 +84,14 @@ async def _configure_bot(bot: Bot) -> None:
         )
     except TelegramBadRequest as e:
         log.warning("setMySettings: %s — включите Bot-to-Bot и inline в @BotFather", e.message)
+    # Описание бота — из texts.py; меняем, только если отличается.
+    try:
+        if (await bot.get_my_description()).description != texts.BOT_DESCRIPTION:
+            await bot.set_my_description(texts.BOT_DESCRIPTION)
+        if (await bot.get_my_short_description()).short_description != texts.BOT_SHORT_DESCRIPTION:
+            await bot.set_my_short_description(texts.BOT_SHORT_DESCRIPTION)
+    except TelegramBadRequest as e:
+        log.warning("Описание бота: %s", e.message)
 
 
 def build_dispatcher(stats: Stats | None = None) -> Dispatcher:
