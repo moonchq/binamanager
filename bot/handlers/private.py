@@ -190,6 +190,9 @@ async def my_groups(message: Message, app: AppContext, state: FSMContext) -> Non
     await state.clear()
     await app.repo.mark_started(message.from_user.id)
     groups = await admin_groups(app, message.from_user.id)
+    if app.perms.is_owner(message.from_user.id) and len(groups) < len(await app.repo.list_groups()):
+        # Владелец бота — обычный участник: в части групп у него нет ранга для настроек.
+        await app.gw.send_message(message.chat.id, texts.SELF_SETUP_HINT)
     if not groups:
         await app.tidy.anchor(message.chat.id, texts.NO_GROUPS, kb.main_menu())
         return

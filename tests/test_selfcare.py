@@ -98,3 +98,14 @@ async def test_others_cannot_use_self_service(world):
     await feed(_cb(USER, f"me:{GROUP}:r4"))
     assert texts.SELF_ONLY_OWNER in [a.text for a in session.of(AnswerCallbackQuery) if a.show_alert]
     assert await app.ranks.of(GROUP, USER, fresh=True) == Rank.NONE
+
+
+async def test_setup_hints_owner_to_take_rank(world):
+    session, app, feed, message = world
+    app.perms.owner_ids = frozenset({OWNER})
+    session.statuses[(GROUP, OWNER)] = "administrator"  # админ Telegram, но не создатель
+    assert await app.ranks.of(GROUP, OWNER, fresh=True) == Rank.ADMIN
+    await feed(_private(OWNER, text="/setup"))
+    assert texts.SELF_SETUP_HINT in [m.text for m in session.of(SendMessage) if m.chat_id == OWNER]
+    await feed(_cb(OWNER, f"me:{GROUP}:r3"))
+    assert [g.chat_id for g in await admin_groups(app, OWNER)] == [GROUP]
