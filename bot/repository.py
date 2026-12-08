@@ -18,6 +18,7 @@ from .models import (
     KeyValue,
     KnownUser,
     MemberState,
+    GroupMember,
     Mute,
     Punishment,
     Resource,
@@ -31,6 +32,7 @@ Clock = Callable[[], float]
 LEARN_GROUPS = 2  # в стольких разных группах удалена — реклама везде
 LEARN_CACHE = 300
 
+SEEN_EVERY = 3600  # «писал в группе» записывается в БД не чаще раза в час на человека
 GROUP_FIELDS = {
     "title",
     "invite_link",
@@ -65,6 +67,7 @@ class Repository:
         self._flood: dict[tuple[int, int], str] = {}
         self._sub_block_at: dict[tuple[int, int], int] = {}
         self._learned: tuple[int, frozenset[str]] | None = None  # (до какого времени, ссылки)
+        self._seen: dict[tuple[int, int], int] = {}  # когда последний раз записали «писал в группе»
 
     def now(self) -> int:
         return int(self._clock())
@@ -117,6 +120,7 @@ class Repository:
             (Ban, Ban.group_id),
             (Mute, Mute.group_id),
             (AdMark, AdMark.group_id),
+            (GroupMember, GroupMember.group_id),
         )
 
     async def migrate_group(self, old_id: int, new_id: int) -> None:
@@ -386,6 +390,39 @@ class Repository:
         async with self._sm() as s:
             return int(await s.scalar(q) or 0)
 
+    # ---------- кто писал в группе (для /all) ----------
+    async def note_member(self, group_id: int, user_id: int, name: str) -> None:
+        """Запомнить, что человек писал. В БД — не чаще раза в SEEN_EVERY на человека."""
+        now = self.now()
+        key = (group_id, user_id)
+        if now - self._seen.get(key, -SEEN_EVERY) < SEEN_EVERY:
+            return
+        if len(self._seen) > 200_000:
+            self._seen.clear()
+        self._seen[key] = now
+        async with self._sm() as s, s.begin():
+            row = await s.get(GroupMember, key)
+            if row is None:
+                s.add(GroupMember(group_id=group_id, user_id=user_id, name=name[:128], last_seen=now))
+            else:
+                row.name, row.last_seen = name[:128], now
+
+    async def forget_member(self, group_id: int, user_id: int) -> None:
+        self._seen.pop((group_id, user_id), None)
+        async with self._sm() as s, s.begin():
+            await s.execute(delete(GroupMember).where(GroupMember.group_id == group_id,
+                                                      GroupMember.user_id == user_id))
+
+    async def recent_members(self, group_id: int, since: int, limit: int) -> list[tuple[int, str]]:
+        """(id, имя) писавших с момента since, недавние первыми."""
+        async with self._sm() as s:
+            rows = await s.execute(
+                select(GroupMember.user_id, GroupMember.name)
+                .where(GroupMember.group_id == group_id, GroupMember.last_seen >= since)
+                .order_by(GroupMember.last_seen.desc()).limit(limit)
+            )
+            return [(uid, name) for uid, name in rows.all()]
+
     # ---------- @username -> ID ----------
     async def remember_username(self, username: str | None, user_id: int) -> None:
         if not username:
@@ -538,6 +575,7 @@ class Repository:
 
     def _invalidate_all(self) -> None:
         self._learned = None
+        self._seen.clear()
         self._ranks.clear()
         self._groups.clear()
         self._resources.clear()

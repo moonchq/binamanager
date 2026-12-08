@@ -858,3 +858,16 @@ def perms_reset(title: str | None, rank=None) -> str:
 
 def perms_locked(rank) -> str:
     return f"Это право меняет только ранг {int(rank)} · {RANK_SHORT[int(rank)]} и выше."
+
+
+# ---------- /all ----------
+def all_call(who: str, text: str, mentions: list[str]) -> str:
+    head = f"{ce.MEGAPHONE} <b>{who} зовёт всех</b>" + (f": {esc(text)}" if text else "")
+    return head + ("\n" + ", ".join(mentions) if mentions else "")
+
+
+ALL_NOBODY = "Пока некого звать: бот знает только тех, кто писал в группе при нём."
+
+
+def all_wait(minutes: int) -> str:
+    return f"Всех уже звали недавно. Ещё раз — через {minutes} мин."

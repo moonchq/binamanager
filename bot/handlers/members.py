@@ -85,6 +85,8 @@ async def _track_ban(app: AppContext, event: ChatMemberUpdated) -> None:
     попадают в списки, снятие (в том числе вручную) — убирает."""
     new, old = event.new_chat_member, event.old_chat_member
     user = new.user
+    if new.status in ("left", "kicked"):
+        await app.repo.forget_member(event.chat.id, user.id)  # для /all
     if new.status == "kicked":
         until = getattr(new, "until_date", None)
         ts = int(until.timestamp()) if until else 0

@@ -110,6 +110,7 @@ async def group_message(message: Message, app: AppContext) -> None:
         return
     # Для команд вида «мут @username»: Telegram не ищет людей по username.
     await app.repo.remember_username(message.from_user.username, message.from_user.id)
+    await app.repo.note_member(message.chat.id, message.from_user.id, _user_name(message))
     if message.content_type not in CHECKED:
         return
     await app.guard.handle(

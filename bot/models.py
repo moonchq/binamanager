@@ -181,6 +181,18 @@ class AdMark(Base):
     created_at: Mapped[int] = mapped_column(BigInteger)
 
 
+class GroupMember(Base):
+    """Кто писал в группе (для «/all»): Telegram не даёт ботам список участников."""
+
+    __tablename__ = "group_members"
+    __table_args__ = (Index("ix_group_members_seen", "group_id", "last_seen"),)
+
+    group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    name: Mapped[str] = mapped_column(String(128), default="")
+    last_seen: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
 class _Sanction:
     """Кто сейчас забанен или замьючен. Telegram не отдаёт боту такие списки,
     поэтому бот ведёт их сам: свои наказания и события chat_member (вручную в
