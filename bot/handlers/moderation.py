@@ -182,6 +182,10 @@ async def _journal(app: AppContext, message: Message, kind: str, target: tuple[i
     await app.journal.write(message.chat.id, texts.log_entry(kind, message.chat.title or "", [*entry, *lines]))
 
 
+# Что владелец бота может сделать сам себе прямо в группе (мут и бан — из лички: /me).
+SELF_ACTIONS = frozenset({"unwarn", "promote", "demote", "trust", "untrust", "unmute", "unban"})
+
+
 # ---------- команды ----------
 @router.message(ModCommandFilter())
 async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None:
@@ -213,6 +217,11 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
         if rank == Rank.NONE:
             raise SkipHandler()
         return
+    if action in SELF_ACTIONS and rank < Rank.OWNER and app.perms.is_owner(actor.id):
+        # Владелец бота сам себе: снять варн, поменять ранг, доверие — без проверки ранга.
+        own = await _resolve_target(app, message, cmd)
+        if isinstance(own, tuple) and own[0] == actor.id:
+            rank = Rank.OWNER
     if rank == Rank.NONE:
         if action in ("promote", "demote") and (cmd.explicit or not cmd.rank_text or parse_rank(cmd.rank_text)) and (
                 message.reply_to_message or cmd.username or cmd.user_id):

@@ -44,7 +44,7 @@ async def connect_group(app: AppContext, chat_id: int, title: str, user_id: int,
 
 
 async def is_group_owner(app: AppContext, chat_id: int, user_id: int) -> bool:
-    """Владелец группы в Telegram (или владелец бота): подключает и удаляет группу."""
+    """Владелец группы в Telegram: подключает и удаляет группу."""
     return await app.ranks.of(chat_id, user_id, fresh=True) >= Rank.OWNER
 
 

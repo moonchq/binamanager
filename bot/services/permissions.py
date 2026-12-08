@@ -31,11 +31,8 @@ class Permissions:
         return user_id in self.owner_ids
 
     async def is_admin(self, chat_id: int, user_id: int, fresh: bool = False) -> bool:
-        """Администратор группы. Владелец бота считается администратором
-        везде, даже без прав в самой группе: панель, команды и все
-        исключения из проверок работают для него всегда."""
-        if self.is_owner(user_id):
-            return True
+        """Администратор группы в Telegram. Владелец бота — обычный участник:
+        особых прав в группах у него нет (кроме самообслуживания, см. selfcare)."""
         key = (chat_id, user_id)
         if not fresh:
             cached = self._admins.get(key)

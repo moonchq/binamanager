@@ -9,7 +9,9 @@
 Ранги — внутренние: модератору не нужны права администратора Telegram,
 команду выполняет бот (у бота самого права в группе должны быть).
 Администраторы Telegram без назначенного ранга — «Администратор».
-Владелец бота (OWNER_IDS) может всё во всех группах.
+Владелец бота (OWNER_IDS) в группах — обычный участник: его можно наказать
+и понизить. Но с себя он снимает мут, бан и варны и сам меняет себе ранг
+(см. handlers/selfcare.py).
 
 Действовать можно только на тех, у кого ранг ниже, и назначать только ранги
 ниже своего (владелец и заместитель — вплоть до заместителя)."""
@@ -31,7 +33,6 @@ class Rank(IntEnum):
     HEAD = 3
     DEPUTY = 4
     OWNER = 5
-    BOT_OWNER = 6
 
 
 TITLES = {
@@ -41,7 +42,6 @@ TITLES = {
     Rank.HEAD: "Главный администратор",
     Rank.DEPUTY: "Заместитель",
     Rank.OWNER: "Владелец",
-    Rank.BOT_OWNER: "Владелец бота",
 }
 
 # Минимальный ранг для действия.
@@ -109,8 +109,6 @@ class Ranks:
         self.perms = perms
 
     async def of(self, chat_id: int, user_id: int, fresh: bool = False) -> Rank:
-        if self.perms.is_owner(user_id):
-            return Rank.BOT_OWNER
         info = await self.perms.member(chat_id, user_id, fresh=fresh)
         if info is not None and info.status == "creator":
             return Rank.OWNER

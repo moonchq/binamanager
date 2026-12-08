@@ -1,0 +1,179 @@
+"""Владелец бота (OWNER_IDS) сам себе.
+
+В группах владелец бота — обычный участник: его проверяет защита, его можно
+замьютить, забанить, предупредить и понизить. Но он может сам с себя всё
+снять и сам поменять себе ранг — в личке: /me (или «я») → группа → кнопки.
+Каждое такое действие записывается в журнал группы, владелец группы может
+вернуть всё обратно."""
+
+from __future__ import annotations
+
+import logging
+
+from aiogram import F, Router
+from aiogram.filters import Command, Filter
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
+
+from .. import emoji as ce
+from .. import keyboards as kb
+from .. import texts
+from ..context import AppContext
+from ..rich import mention
+from ..services.ranks import TITLES, Rank
+
+log = logging.getLogger(__name__)
+router = Router(name="selfcare")
+
+ME_WORDS = frozenset({"я", "/я", "me"})
+RANKS = {"r1": Rank.MODERATOR, "r2": Rank.ADMIN, "r3": Rank.HEAD, "r4": Rank.DEPUTY, "r0": Rank.NONE}
+INVITE_TTL = 86400
+
+
+class OwnerDM(Filter):
+    async def __call__(self, message: Message, app: AppContext) -> bool:
+        return (message.chat.type == "private" and message.from_user is not None
+                and app.perms.is_owner(message.from_user.id))
+
+
+def _groups_kb(groups) -> InlineKeyboardMarkup:
+    return kb._kb([[kb._btn(g.title[:60] or str(g.chat_id), ce.PERSON, callback_data=f"me:{g.chat_id}")]
+                   for g in groups])
+
+
+def _card_kb(gid: int, rank: Rank, muted: bool, banned: bool, warns: int, trusted: bool,
+             invite: str | None = None) -> InlineKeyboardMarkup:
+    b = kb._btn
+    rows = []
+    fixes = []
+    if muted:
+        fixes.append(b("Снять мут", ce.MUTE, callback_data=f"me:{gid}:um", style="success"))
+    if banned:
+        fixes.append(b("Разбан", ce.SHIELD_CHECK, callback_data=f"me:{gid}:ub", style="success"))
+    if warns:
+        fixes.append(b("Снять преды", ce.WARN, callback_data=f"me:{gid}:uw", style="success"))
+    if fixes:
+        rows.append(fixes)
+    if invite:
+        rows.append([b("Вернуться в группу", ce.PLUS, url=invite)])
+    if rank < Rank.OWNER:  # владелец группы в Telegram — ранг не меняется
+        ranks = [(k, r) for k, r in RANKS.items() if r != rank]
+        for i in range(0, len(ranks), 2):
+            rows.append([b(("Без ранга" if r == Rank.NONE else TITLES[r]), ce.PEOPLE, callback_data=f"me:{gid}:{k}")
+                         for k, r in ranks[i:i + 2]])
+    rows.append([b("Убрать из доверенных" if trusted else "В доверенные", ce.BADGE,
+                   callback_data=f"me:{gid}:{'ut' if trusted else 'tr'}")])
+    rows.append([b("Все группы", ce.BACK, callback_data="me")])
+    return kb._kb(rows)
+
+
+async def _state(app: AppContext, gid: int, uid: int) -> tuple[Rank, bool, bool, int, int, bool]:
+    info = await app.perms.member(gid, uid, fresh=True)
+    now = app.repo.now()
+    muted = (info is not None and info.status == "restricted") or any(
+        m.user_id == uid for m in await app.repo.active_mutes(gid))
+    banned = (info is not None and info.status == "kicked") or any(
+        x.user_id == uid for x in await app.repo.active_bans(gid))
+    group = await app.repo.get_group(gid)
+    limit = group.warn_limit if group else 3
+    warns = len(await app.repo.active_warns(gid, uid, now))
+    rank = await app.ranks.of(gid, uid)
+    return rank, muted, banned, warns, limit, await app.repo.is_trusted(gid, uid)
+
+
+async def _show_card(app: AppContext, chat_id: int, message_id: int | None, gid: int, uid: int,
+                     invite: str | None = None) -> None:
+    group = await app.repo.get_group(gid)
+    rank, muted, banned, warns, limit, trusted = await _state(app, gid, uid)
+    text = texts.self_card(group.title, TITLES[rank], muted, banned, warns, limit, trusted)
+    markup = _card_kb(gid, rank, muted, banned, warns, trusted, invite)
+    if message_id is None:
+        await app.gw.send_message(chat_id, text, markup)
+    else:
+        await app.gw.edit_message(chat_id, message_id, text, markup)
+
+
+@router.message(OwnerDM(), Command("me"))
+@router.message(OwnerDM(), F.text.func(lambda t: t.strip().lower() in ME_WORDS))
+async def me(message: Message, app: AppContext) -> None:
+    groups = await app.repo.list_groups()
+    if not groups:
+        await app.gw.send_message(message.chat.id, texts.SELF_NO_GROUPS)
+    elif len(groups) == 1:
+        await _show_card(app, message.chat.id, None, groups[0].chat_id, message.from_user.id)
+    else:
+        await app.gw.send_message(message.chat.id, texts.self_groups(), _groups_kb(groups))
+
+
+@router.callback_query(F.data == "me")
+@router.callback_query(F.data.startswith("me:"))
+async def me_button(cb: CallbackQuery, app: AppContext) -> None:
+    uid = cb.from_user.id
+    if not app.perms.is_owner(uid) or cb.message is None or cb.message.chat.type != "private":
+        await cb.answer(texts.SELF_ONLY_OWNER, show_alert=True)
+        return
+    chat_id, mid = cb.message.chat.id, cb.message.message_id
+    parts = cb.data.split(":")
+    if len(parts) == 1:
+        await app.gw.edit_message(chat_id, mid, texts.self_groups(), _groups_kb(await app.repo.list_groups()))
+        await cb.answer()
+        return
+    gid = int(parts[1])
+    group = await app.repo.get_group(gid)
+    if group is None:
+        await cb.answer("Группа не подключена.", show_alert=True)
+        return
+    if len(parts) == 2:
+        await _show_card(app, chat_id, mid, gid, uid)
+        await cb.answer()
+        return
+    note, invite = await _apply(app, gid, cb, parts[2])
+    await _show_card(app, chat_id, mid, gid, uid, invite)
+    await cb.answer(note)
+
+
+async def _apply(app: AppContext, gid: int, cb: CallbackQuery, act: str) -> tuple[str, str | None]:
+    """Выполнить действие над собой; (что ответить, ссылка-приглашение)."""
+    uid = cb.from_user.id
+    name = cb.from_user.full_name
+    group = await app.repo.get_group(gid)
+    invite = None
+    if act == "um":
+        if not await app.gw.unrestrict(gid, uid):
+            return texts.MOD_FAILED, None
+        await app.repo.remove_mute(gid, uid)
+        app.flood.reset(gid, uid)
+        await app.repo.set_flood_state(gid, uid, "normal")
+        kind, line = "unmute", ""
+    elif act == "ub":
+        if not await app.gw.unban(gid, uid):
+            return texts.MOD_FAILED, None
+        await app.repo.remove_ban(gid, uid)
+        invite = await app.gw.create_invite(gid, f"Возврат {uid}", app.repo.now() + INVITE_TTL)
+        kind, line = "unban", ""
+    elif act == "uw":
+        await app.repo.clear_warns(gid, uid)
+        kind, line = "unwarn", "Все предупреждения сняты"
+    elif act in ("tr", "ut"):
+        if act == "tr":
+            await app.repo.add_trusted(gid, uid, uid)
+        else:
+            await app.repo.remove_trusted(gid, uid)
+        kind, line = ("trust" if act == "tr" else "untrust"), ""
+    elif act in RANKS:
+        old = await app.ranks.of(gid, uid, fresh=True)
+        if old >= Rank.OWNER:
+            return texts.MOD_OWNER_FIXED, None
+        new = RANKS[act]
+        await app.repo.set_rank(gid, uid, new, uid, name=name)
+        kind = "promote" if new > old else "demote"
+        line = f"Ранг: {TITLES[old]} → {TITLES[new] if new else 'нет'}"
+        await app.journal.write(gid, texts.log_entry(kind, group.title, [
+            f"Кто: {mention(uid, name)} (ID <code>{uid}</code>)", texts.SELF_NOTE, line]))
+        log.info("Владелец бота %s сам себе в %s: ранг %s → %s", uid, gid, old, new)
+        return texts.self_rank_done(TITLES[new] if new else "без ранга"), None
+    else:
+        return "", None
+    await app.journal.write(gid, texts.log_entry(kind, group.title, [
+        f"Кто: {mention(uid, name)} (ID <code>{uid}</code>)", texts.SELF_NOTE, line]))
+    log.info("Владелец бота %s сам себе в %s: %s", uid, gid, act)
+    return texts.SELF_DONE[act], invite

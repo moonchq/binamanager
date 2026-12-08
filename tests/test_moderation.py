@@ -174,15 +174,3 @@ async def test_bot_itself_cannot_be_banned(world):
     assert [b.user_id for b in session.of(BanChatMember)] == [BOT_ID * 1000]
 
 
-async def test_owner_can_moderate_without_admin_rights(world):
-    session, app, feed, message = world
-    app.perms.owner_ids = frozenset({OWNER})  # OWNER не админ в группе
-    await feed(_group_msg(OWNER, "мут 5м", 316, reply=_victim_message()))
-    assert session.of(RestrictChatMember)[-1].user_id == USER
-
-
-async def test_bot_owner_cannot_be_punished(world):
-    session, app, feed, message = world
-    app.perms.owner_ids = frozenset({OWNER})
-    await feed(_group_msg(ADMIN, "бан", 317, reply=_victim_message(user_id=OWNER)))
-    assert session.of(BanChatMember) == []

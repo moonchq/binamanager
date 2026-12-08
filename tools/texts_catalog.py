@@ -376,6 +376,16 @@ async def run() -> str:
                      button=("Играть", "https://t.me/game_bot?start=1"))
     await repo.update_group(GROUP, log_chat_id=None)
 
+    c.section("Владелец бота сам себе",
+              "В группах владелец бота — обычный участник, но может снять с себя наказания и поменять себе ранг.")
+    await c.say("Админ мутит владельца бота", ADMIN, "мут 1ч флуд", reply_to=OWNER)
+    await c.say("Админ даёт ему предупреждение", ADMIN, "пред", reply_to=OWNER)
+    await c.say("Владелец бота открывает «я»", OWNER, "/me", chat=OWNER)
+    await c.press("Кнопка «Снять мут»", OWNER, f"me:{GROUP}:um", chat=OWNER)
+    await c.say("В группе — ответом на своё сообщение", OWNER, "снять пред", reply_to=OWNER)
+    await c.press("Кнопка «Заместитель»", OWNER, f"me:{GROUP}:r4", chat=OWNER)
+    await c.say("Владелец группы понижает обратно", ADMIN, "снять ранг", reply_to=OWNER)
+
     c.section("Подключение и удаление группы",
               "Подключает и удаляет группу только её владелец.")
     group2 = GROUP2

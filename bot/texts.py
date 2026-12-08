@@ -729,3 +729,38 @@ BOT_DESCRIPTION = (
 )
 # Строка в профиле бота и в поиске — до 120 символов.
 BOT_SHORT_DESCRIPTION = "Защищаю группы от спама и помогаю их модерировать."
+
+
+# ---------- владелец бота: сам себе ----------
+SELF_NO_GROUPS = "Бот пока не подключён ни к одной группе."
+SELF_ONLY_OWNER = "Это только для владельца бота."
+
+
+def self_groups() -> str:
+    return (
+        f"<h4>{ce.PERSON} Я в группах</h4>"
+        "<p>В группах вы обычный участник: вас можно наказать и понизить. "
+        "Здесь можно снять с себя мут, бан и предупреждения и поменять себе ранг.</p>"
+    )
+
+
+def self_card(title: str, rank: str, muted: bool, banned: bool, warns: int, limit: int, trusted: bool) -> str:
+    rows = [
+        f"Ранг: <b>{esc(rank)}</b>",
+        f"Мут: {'<b>да</b>' if muted else 'нет'}",
+        f"Бан: {'<b>да</b>' if banned else 'нет'}",
+        f"Предупреждения: {warns}/{limit}",
+        f"Доверенный: {'да' if trusted else 'нет'}",
+    ]
+    return f"<h4>{ce.PERSON} Я в «{esc(title)}»</h4><p>" + "<br>".join(rows) + "</p>"
+
+
+SELF_DONE = {
+    "um": "Мут снят.", "ub": "Бан снят.", "uw": "Предупреждения сняты.",
+    "tr": "Вы в доверенных.", "ut": "Вы больше не в доверенных.",
+}
+SELF_NOTE = "Сам себе (владелец бота)"
+
+
+def self_rank_done(rank: str) -> str:
+    return f"Ранг: {rank}."

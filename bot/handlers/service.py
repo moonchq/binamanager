@@ -69,7 +69,7 @@ class BackupFilter(Filter):
 async def ping(message: Message, bot: Bot, app: AppContext) -> None:
     chat_id, uid = message.chat.id, message.from_user.id
     private = message.chat.type == "private"
-    staff = private or app.perms.is_owner(uid) or await app.ranks.of(chat_id, uid) > Rank.NONE
+    staff = private or await app.ranks.of(chat_id, uid) > Rank.NONE
     if not private and not app.perms.is_owner(uid):
         if _pauses.get(chat_id):
             if staff:
