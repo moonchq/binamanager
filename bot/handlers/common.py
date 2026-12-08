@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from .. import texts
+from .. import keyboards, texts
 from ..context import AppContext
 from ..models import Group
 from ..services.permissions import missing_group_rights
+from ..rich import mention
 from ..services.ranks import Rank
 
 
@@ -40,6 +41,25 @@ async def connect_group(app: AppContext, chat_id: int, title: str, user_id: int,
     if is_new and await app.ranks.of(chat_id, user_id, fresh=True) < Rank.HEAD:
         await app.repo.set_rank(chat_id, user_id, Rank.HEAD, user_id, name=name)
     return group
+
+
+async def is_group_owner(app: AppContext, chat_id: int, user_id: int) -> bool:
+    """Владелец группы в Telegram (или владелец бота): подключает и удаляет группу."""
+    return await app.ranks.of(chat_id, user_id, fresh=True) >= Rank.OWNER
+
+
+async def owner_mention(app: AppContext, chat_id: int) -> str | None:
+    """Ссылка на владельца группы; None, если он скрыт (анонимен) или неизвестен."""
+    for a in await app.gw.list_admins(chat_id):
+        if a.status == "creator" and not a.is_anonymous:
+            return mention(a.user_id, a.name)
+    return None
+
+
+async def ask_owner_to_connect(app: AppContext, chat_id: int) -> None:
+    """Бота добавил не владелец — просим владельца подключить защиту."""
+    await app.gw.send_message(chat_id, texts.group_added(await owner_mention(app, chat_id)),
+                              keyboards.group_connect(chat_id))
 
 
 async def can_configure(app: AppContext, chat_id: int, user_id: int) -> bool:

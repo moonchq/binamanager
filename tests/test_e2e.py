@@ -7,12 +7,13 @@ import datetime as dt
 import pytest
 from aiogram import Bot
 from aiogram.client.session.base import BaseSession
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramBadRequest, TelegramMigrateToChat
 from aiogram.methods import (
     AnswerCallbackQuery,
     AnswerInlineQuery,
     BanChatMember,
     CreateChatInviteLink,
+    LeaveChat,
     UnbanChatMember,
     DeleteMessage,
     EditMessageText,
@@ -74,6 +75,7 @@ class FakeSession(BaseSession):
         self.statuses: dict[tuple[int, int], str] = {}
         self.reject_rich = False
         self.chats: dict[int, tuple[str, str, str | None]] = {}
+        self.migrated: dict[int, int] = {}
         self._mid = 500
 
     async def make_request(self, bot, method, timeout=None):
@@ -111,9 +113,12 @@ class FakeSession(BaseSession):
             ctype = "private" if method.chat_id > 0 else "supergroup"
             return Message(message_id=self._mid, date=dt.datetime.now(), chat=Chat(id=method.chat_id, type=ctype))
         if isinstance(method, (DeleteMessage, RestrictChatMember, AnswerCallbackQuery, EditMessageText,
-                               BanChatMember, UnbanChatMember, AnswerInlineQuery)):
+                               BanChatMember, UnbanChatMember, AnswerInlineQuery, LeaveChat)):
             return True
         if isinstance(method, GetChat):
+            if method.chat_id in self.migrated:
+                raise TelegramMigrateToChat(method=method, message="Bad Request: group chat was upgraded",
+                                            migrate_to_chat_id=self.migrated[method.chat_id])
             if method.chat_id not in self.chats:
                 raise TelegramBadRequest(method=method, message="Bad Request: chat not found")
             ctype, title, username = self.chats[method.chat_id]

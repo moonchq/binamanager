@@ -24,7 +24,7 @@ from ..services.captcha import Issue
 from ..services.permissions import missing_group_rights
 from ..services.resources import ResourceError, parse_identifier, resolve
 from ..services.moderation import parse as parse_command
-from .common import admin_groups, can_configure, connect_group, render_status
+from .common import admin_groups, can_configure, connect_group, is_group_owner, render_status
 
 log = logging.getLogger(__name__)
 router = Router(name="private")
@@ -226,6 +226,9 @@ async def chat_shared(message: Message, app: AppContext, state: FSMContext, bot:
             return
         if not await app.perms.is_admin(gid, user_id, fresh=True):
             await app.tidy.transient(message.chat.id, texts.NOT_ADMIN)
+            return
+        if await app.repo.get_group(gid) is None and not await is_group_owner(app, gid, user_id):
+            await app.gw.send_message(message.chat.id, texts.CONNECT_ASKED_OWNER)
             return
         group = await connect_group(app, gid, shared.title or str(gid), user_id, message.from_user.full_name)
         need = missing_group_rights(rights)

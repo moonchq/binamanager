@@ -79,12 +79,33 @@ def resource_alert(group_title: str, res: Resource, error: str) -> str:
     )
 
 
-def group_added() -> str:
+def group_added(owner: str | None = None) -> str:
+    who = f"{owner}, нажмите" if owner else "Владелец группы, нажмите"
     return (
         f"{ce.WAVE} <b>Спасибо, что добавили!</b>\n"
         "Я проверяю обязательную подписку и защищаю чат от флуда.\n\n"
-        "<i>Администратор, нажмите кнопку ниже, чтобы включить защиту.</i>"
+        f"<i>{who} кнопку ниже, чтобы включить защиту. Подключить группу может только её владелец.</i>"
     )
+
+
+CONNECT_OWNER_ONLY = "Подключить защиту может только владелец группы."
+CONNECT_ASKED_OWNER = (
+    f"{ce.STOP} Подключить группу может только её владелец. "
+    "Бот уже в группе и попросил владельца нажать «Подключить защиту»."
+)
+DROP_OWNER_ONLY = "Удалить группу может только её владелец."
+
+
+def drop_ask(title: str) -> str:
+    return (
+        f"<h4>{ce.TRASH} Удалить группу «{esc(title)}»?</h4>"
+        "<p>Бот выйдет из группы. Настройки, ресурсы, ранги, банлист, мутлист, предупреждения "
+        "и история будут удалены. Отменить нельзя.</p>"
+    )
+
+
+def group_deleted(title: str) -> str:
+    return f"<p>{ce.BADGE} Группа «{esc(title)}» удалена, бот вышел из неё.</p>"
 
 
 def setup_done(group: Group, need_rights: Sequence[str], in_group: bool = True) -> str:

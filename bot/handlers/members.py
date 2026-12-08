@@ -15,7 +15,7 @@ from .. import keyboards, texts
 from ..context import AppContext
 from ..services.permissions import missing_group_rights
 from ..telegram_gateway import member_info_from
-from .common import connect_group
+from .common import ask_owner_to_connect, connect_group, is_group_owner
 
 log = logging.getLogger(__name__)
 router = Router(name="members")
@@ -53,19 +53,26 @@ async def on_my_chat_member(event: ChatMemberUpdated, app: AppContext) -> None:
         if not just_added:
             return
         adder = event.from_user
-        if adder and await app.perms.is_admin(chat_id, adder.id, fresh=True):
-            # Добавил администратор — подключаем сразу, без команд.
+        if adder and await is_group_owner(app, chat_id, adder.id):
+            # Добавил владелец — подключаем сразу, без команд.
             group = await connect_group(app, chat_id, event.chat.title or str(chat_id), adder.id, adder.full_name)
             await app.gw.send_message(
                 chat_id, texts.setup_done(group, missing_group_rights(info)), keyboards.open_settings(app.bot_username)
             )
             log.info("Группа %s подключена при добавлении бота (%s)", chat_id, adder.id)
         else:
-            await app.gw.send_message(chat_id, texts.group_added(), keyboards.group_connect(chat_id))
+            await ask_owner_to_connect(app, chat_id)
         return
 
     if info.status in ("left", "kicked"):
-        log.warning("Бота удалили из управляемой группы %s", chat_id)
+        # Обычная группа, ставшая супергруппой, тоже «теряет» бота — её данные переносим.
+        new_id = await app.gw.migrated_to(chat_id) if event.chat.type == "group" else None
+        if new_id:
+            await app.repo.migrate_group(chat_id, new_id)
+            log.info("Миграция группы %s → %s (при выходе бота)", chat_id, new_id)
+            return
+        await app.repo.delete_group(chat_id)
+        log.warning("Бота удалили из группы %s — данные группы удалены", chat_id)
         return
     need = missing_group_rights(info)
     if need:

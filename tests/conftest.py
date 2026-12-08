@@ -50,6 +50,7 @@ class FakeGateway:
     unrestricted: list[tuple[int, int]] = field(default_factory=list)
     banned: list[tuple[int, int, int]] = field(default_factory=list)
     unbanned: list[tuple[int, int]] = field(default_factory=list)
+    left_chats: list[int] = field(default_factory=list)
     ephemeral: list[tuple[int, int, str]] = field(default_factory=list)
     edited: list = field(default_factory=list)
     member_calls: int = 0
@@ -110,6 +111,13 @@ class FakeGateway:
     async def send_ephemeral(self, chat_id: int, user_id: int, text: str) -> bool:
         self.ephemeral.append((chat_id, user_id, text))
         return True
+
+    async def leave_chat(self, chat_id: int) -> bool:
+        self.left_chats.append(chat_id)
+        return True
+
+    async def migrated_to(self, chat_id: int) -> int | None:
+        return None
 
     async def list_admins(self, chat_id: int) -> list[AdminInfo]:
         return [

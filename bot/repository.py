@@ -95,22 +95,34 @@ class Repository:
         async with self._sm() as s:
             return list((await s.scalars(select(Group))).all())
 
+    @staticmethod
+    def _group_columns():
+        """Все таблицы с данными группы и их колонка с ID группы."""
+        return (
+            (Group, Group.chat_id),
+            (Resource, Resource.group_id),
+            (TrustedUser, TrustedUser.group_id),
+            (MemberState, MemberState.group_id),
+            (Captcha, Captcha.group_id),
+            (Punishment, Punishment.group_id),
+            (StaffRank, StaffRank.group_id),
+            (Warn, Warn.group_id),
+            (Ban, Ban.group_id),
+            (Mute, Mute.group_id),
+        )
+
     async def migrate_group(self, old_id: int, new_id: int) -> None:
         """Группа превратилась в супергруппу — переносим все данные на новый ID."""
         async with self._sm() as s, s.begin():
-            for model, col in (
-                (Group, Group.chat_id),
-                (Resource, Resource.group_id),
-                (TrustedUser, TrustedUser.group_id),
-                (MemberState, MemberState.group_id),
-                (Captcha, Captcha.group_id),
-                (Punishment, Punishment.group_id),
-                (StaffRank, StaffRank.group_id),
-                (Warn, Warn.group_id),
-                (Ban, Ban.group_id),
-                (Mute, Mute.group_id),
-            ):
+            for model, col in self._group_columns():
                 await s.execute(update(model).where(col == old_id).values({col.key: new_id}))
+        self._invalidate_all()
+
+    async def delete_group(self, chat_id: int) -> None:
+        """Удалить группу и все её данные: настройки, ресурсы, ранги, списки, историю."""
+        async with self._sm() as s, s.begin():
+            for model, col in self._group_columns():
+                await s.execute(delete(model).where(col == chat_id))
         self._invalidate_all()
 
     # ---------- обязательные ресурсы ----------

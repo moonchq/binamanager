@@ -14,7 +14,7 @@ from ..context import AppContext
 from ..services.guard import Incoming
 from ..services.permissions import missing_group_rights
 from ..services.ranks import Rank
-from .common import can_configure, connect_group, render_status
+from .common import ask_owner_to_connect, can_configure, connect_group, is_group_owner, render_status
 from .moderation import remove_bot_ad
 
 log = logging.getLogger(__name__)
@@ -64,6 +64,9 @@ async def anonymous_admin(message: Message, app: AppContext) -> None:
 @router.message(Command("setup"), GroupAdmin())
 async def group_setup(message: Message, app: AppContext) -> None:
     user_id = message.from_user.id
+    if await app.repo.get_group(message.chat.id) is None and not await is_group_owner(app, message.chat.id, user_id):
+        await ask_owner_to_connect(app, message.chat.id)
+        return
     group = await connect_group(
         app, message.chat.id, message.chat.title or str(message.chat.id), user_id, message.from_user.full_name
     )
@@ -79,7 +82,7 @@ async def group_setup(message: Message, app: AppContext) -> None:
 async def group_status(message: Message, app: AppContext) -> None:
     group = await app.repo.get_group(message.chat.id)
     if group is None:
-        await app.gw.send_message(message.chat.id, texts.group_added(), keyboards.group_connect(message.chat.id))
+        await ask_owner_to_connect(app, message.chat.id)
         return
     await app.gw.send_message(message.chat.id, await render_status(app, group), keyboards.open_settings(app.bot_username))
 

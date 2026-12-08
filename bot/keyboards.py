@@ -245,6 +245,7 @@ def panel(group: Group) -> InlineKeyboardMarkup:
                   style="success" if group.log_chat_id else None)],
             [_btn("Доверенные", ce.PERSON, callback_data=f"pa:{g}:trust"),
              _btn("Ранги", ce.PEOPLE, callback_data=f"pa:{g}:ranks")],
+            [_btn("Удалить группу", ce.TRASH, callback_data=f"pa:{g}:drop", style="danger")],
             [_btn("Мои группы", ce.BACK, callback_data="pg")],
         ]
     )
@@ -330,6 +331,17 @@ def delete_resources(group_id: int, items: Sequence[Resource]) -> InlineKeyboard
 
 def _back(group_id: int) -> Btn:
     return _btn("Назад", ce.BACK, callback_data=f"pn:{group_id}")
+
+
+def drop_confirm(group_id: int) -> InlineKeyboardMarkup:
+    return _kb([[
+        _btn("Удалить", ce.TRASH, callback_data=f"pa:{group_id}:dropy", style="danger"),
+        _btn("Отмена", ce.CROSS, callback_data=f"pn:{group_id}"),
+    ]])
+
+
+def to_groups() -> InlineKeyboardMarkup:
+    return _kb([[_btn("Мои группы", ce.BACK, callback_data="pg")]])
 
 
 def back(group_id: int) -> InlineKeyboardMarkup:

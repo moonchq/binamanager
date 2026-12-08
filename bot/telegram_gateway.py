@@ -14,6 +14,7 @@ from aiogram.client.session.middlewares.base import BaseRequestMiddleware
 from aiogram.exceptions import (
     TelegramBadRequest,
     TelegramForbiddenError,
+    TelegramMigrateToChat,
     TelegramNetworkError,
     TelegramRetryAfter,
 )
@@ -55,6 +56,7 @@ class AdminInfo:
     name: str
     is_bot: bool
     status: str
+    is_anonymous: bool = False
 
 
 class ChatUnavailable(Exception):
@@ -78,6 +80,8 @@ class Gateway(Protocol):
     async def send_ephemeral(self, chat_id: int, user_id: int, text: str) -> bool: ...
     async def list_admins(self, chat_id: int) -> list[AdminInfo]: ...
     async def create_invite(self, chat_id: int, name: str, expire: int, member_limit: int = 1) -> str | None: ...
+    async def leave_chat(self, chat_id: int) -> bool: ...
+    async def migrated_to(self, chat_id: int) -> int | None: ...
 
 
 # Все права участника: так Telegram снимает ограничения (мут) полностью,
@@ -178,6 +182,23 @@ class AiogramGateway:
             log.warning("createChatInviteLink %s: %s", chat_id, e.message)
             return None
 
+    async def leave_chat(self, chat_id: int) -> bool:
+        try:
+            return bool(await self.bot.leave_chat(chat_id))
+        except (TelegramBadRequest, TelegramForbiddenError) as e:
+            log.warning("leaveChat %s: %s", chat_id, e.message)
+            return False
+
+    async def migrated_to(self, chat_id: int) -> int | None:
+        """Новый ID, если обычная группа стала супергруппой; иначе None."""
+        try:
+            await self.bot.get_chat(chat_id)
+        except TelegramMigrateToChat as e:
+            return e.migrate_to_chat_id
+        except (TelegramBadRequest, TelegramForbiddenError):
+            pass
+        return None
+
     async def unrestrict(self, chat_id: int, user_id: int) -> bool:
         try:
             return bool(await self.bot.restrict_chat_member(chat_id, user_id, permissions=FULL_PERMISSIONS))
@@ -222,6 +243,7 @@ class AiogramGateway:
             AdminInfo(
                 user_id=m.user.id, name=m.user.full_name or m.user.username or str(m.user.id),
                 is_bot=m.user.is_bot, status=str(m.status.value if hasattr(m.status, "value") else m.status),
+                is_anonymous=bool(getattr(m, "is_anonymous", False)),
             )
             for m in members
         ]

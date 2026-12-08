@@ -26,7 +26,8 @@ from aiogram.methods import (  # noqa: E402
     AnswerCallbackQuery, DeleteMessage, EditMessageText, SendDocument, SendMessage, SendRichMessage,
 )
 from aiogram.types import (  # noqa: E402
-    CallbackQuery, Chat, InlineKeyboardMarkup, Message, ReplyKeyboardMarkup, Update, User,
+    CallbackQuery, Chat, ChatMemberLeft, ChatMemberMember, ChatMemberUpdated, InlineKeyboardMarkup, Message,
+    ReplyKeyboardMarkup, Update, User,
 )
 
 from bot import texts  # noqa: E402
@@ -37,7 +38,7 @@ from bot.services.ranks import Rank  # noqa: E402
 from bot.telegram_gateway import AiogramGateway  # noqa: E402
 from tests.test_e2e import BOT_ID, CHANNEL, DP, FakeSession  # noqa: E402
 
-GROUP = -100111
+GROUP, GROUP2 = -100111, -100222
 OWNER, ADMIN, MOD, USER, NEWBIE, OLYA, KOLYA, ADMIN2, FLOODER = (
     7000000001, 1, 21, 42, 77, 55, 66, 5, 88)
 NAMES = {OWNER: "Владелец", ADMIN: "Админ", MOD: "Петя", USER: "Вася", NEWBIE: "Новичок", OLYA: "Олег",
@@ -101,6 +102,8 @@ class Catalog:
             return f"в группе, видит только {NAMES.get(ephemeral_for, ephemeral_for)}"
         if chat_id == GROUP:
             return "в группе"
+        if chat_id == GROUP2:
+            return "в новой группе"
         if chat_id < 0:
             return "в журнале (канал)"
         return f"в личке ({NAMES.get(chat_id, chat_id)})"
@@ -171,6 +174,18 @@ class Catalog:
             self.out.append(f"_{note}_\n")
         lines = self._collect(start)
         self.out.extend(lines or ["*Бот ничего не отвечает.*\n"])
+
+    async def bot_added(self, title: str, chat: int, by: int) -> None:
+        """Кто-то добавил бота в группу (событие my_chat_member)."""
+        start = len(self.session.calls)
+        me = User(id=BOT_ID, is_bot=True, first_name="Bina")
+        await self._feed({"my_chat_member": ChatMemberUpdated(
+            chat=Chat(id=chat, type="supergroup", title="Новая группа"),
+            from_user=User(id=by, is_bot=False, first_name=NAMES[by]), date=dt.datetime.now(),
+            old_chat_member=ChatMemberLeft(user=me), new_chat_member=ChatMemberMember(user=me))})
+        self.out.append(f"### {title}\n")
+        self.out.append(f"**{NAMES[by]} ({WHO.get(by, 'администратор')}) добавляет бота в группу.**\n")
+        self.out.extend(self._collect(start) or ["*Бот ничего не отвечает.*\n"])
 
     async def press(self, title: str, user: int, data: str, *, chat: int, text: str = "…") -> None:
         start = len(self.session.calls)
@@ -332,6 +347,16 @@ async def run() -> str:
     await c.say("Пинг в личке", USER, "бот жив?", chat=USER)
     sqlite3.connect(app.db_path).close()
     await c.say("Резервная копия (только владелец)", OWNER, "бэкап", chat=OWNER)
+
+    c.section("Подключение и удаление группы",
+              "Подключает и удаляет группу только её владелец.")
+    group2 = GROUP2
+    st.update({(group2, ADMIN): "creator", (group2, ADMIN2): "administrator", (group2, BOT_ID): "administrator"})
+    await c.bot_added("Бота добавил не владелец", group2, ADMIN2)
+    await c.press("Кнопку «Подключить защиту» нажимает не владелец", ADMIN2, f"gs:{group2}", chat=group2)
+    await c.press("Кнопку нажимает владелец", ADMIN, f"gs:{group2}", chat=group2)
+    await c.press("Панель → «Удалить группу»", ADMIN, f"pa:{GROUP}:drop", chat=ADMIN)
+    await c.press("Подтверждение «Удалить»", ADMIN, f"pa:{GROUP}:dropy", chat=ADMIN)
 
     await app.tidy.close()
     await engine.dispose()

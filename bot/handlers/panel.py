@@ -14,7 +14,7 @@ from .. import texts
 from ..context import AppContext
 from ..services.permissions import missing_group_rights
 from ..services.ranks import TITLES
-from .common import admin_groups, can_configure, connect_group, render_status
+from .common import admin_groups, can_configure, connect_group, is_group_owner, render_status
 from .private import PICKER_STATES, PanelInput, validate_captcha, validate_mute
 
 log = logging.getLogger(__name__)
@@ -67,8 +67,8 @@ async def connect_from_group(cb: CallbackQuery, app: AppContext) -> None:
     if cb.message is None or cb.message.chat.id != gid:
         await cb.answer()
         return
-    if not await app.perms.is_admin(gid, cb.from_user.id, fresh=True):
-        await cb.answer("Подключить защиту может только администратор группы.", show_alert=True)
+    if await app.repo.get_group(gid) is None and not await is_group_owner(app, gid, cb.from_user.id):
+        await cb.answer(texts.CONNECT_OWNER_ONLY, show_alert=True)
         return
     group = await connect_group(app, gid, cb.message.chat.title or str(gid), cb.from_user.id, cb.from_user.full_name)
     need = missing_group_rights(await app.perms.bot_rights(gid))
@@ -127,6 +127,21 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
         await _leave_input(cb, app, state)
         await _show_panel(cb, app, gid)
         await cb.answer(texts.JOURNAL_OFF)
+        return
+    if action in ("drop", "dropy"):
+        if not await is_group_owner(app, gid, cb.from_user.id):
+            await cb.answer(texts.DROP_OWNER_ONLY, show_alert=True)
+            return
+        await _leave_input(cb, app, state)
+        if action == "drop":
+            await _edit(cb, app, texts.drop_ask(group.title), kb.drop_confirm(gid))
+            await cb.answer()
+            return
+        await app.repo.delete_group(gid)
+        await app.gw.leave_chat(gid)
+        await _edit(cb, app, texts.group_deleted(group.title), kb.to_groups())
+        await cb.answer("Группа удалена")
+        log.info("Группа %s удалена владельцем %s", gid, cb.from_user.id)
         return
     if action == "list":
         await _edit(cb, app, texts.resources_list(group, await app.repo.list_resources(gid)), kb.back(gid))
