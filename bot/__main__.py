@@ -19,7 +19,7 @@ from .context import build_context
 from .database import create_engine, make_sessionmaker, optimize
 from . import texts
 from .backup import db_path
-from .handlers import captcha, group, inline, members, moderation, panel, private, reports, selfcare, service
+from .handlers import captcha, group, inline, members, moderation, panel, perms, private, reports, selfcare, service
 from .help_docs import SECTIONS
 from .repository import Repository
 from .services.telegraph import publish_help
@@ -85,7 +85,8 @@ def build_dispatcher() -> Dispatcher:
     dp = Dispatcher(storage=MemoryStorage())
     # service («пинг») и moderation раньше group: команды до общей проверки сообщений.
     dp.include_routers(
-        service.router, selfcare.router, moderation.router, group.router, private.router, panel.router, reports.router, captcha.router,
+        service.router, selfcare.router, perms.router, moderation.router, group.router, private.router,
+        panel.router, reports.router, captcha.router,
         members.router, inline.router
     )
     dp.message.outer_middleware(_note_requests)

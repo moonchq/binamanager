@@ -27,7 +27,7 @@ async def admin_groups(app: AppContext, user_id: int) -> list[Group]:
     """Подключённые группы, где пользователю доступны настройки (владелец, заместитель)."""
     result = []
     for group in await app.repo.list_groups():
-        if await app.ranks.of(group.chat_id, user_id) >= REQUIRED["settings"]:
+        if await app.ranks.of(group.chat_id, user_id) >= await app.ranks.required(group.chat_id, "settings"):
             result.append(group)
     return result
 

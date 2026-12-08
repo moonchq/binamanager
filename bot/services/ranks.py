@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import json
 from enum import IntEnum
 
 from dataclasses import dataclass
@@ -57,7 +58,50 @@ REQUIRED: dict[str, Rank] = {
     "add": Rank.MODERATOR,  # забаненного вернуть — только тот, кто может разбанить (ADMIN)
     "settings": Rank.DEPUTY,  # менять что-то в боте — только заместитель и владелец
     "status": Rank.ADMIN,
+    "all": Rank.ADMIN,  # упомянуть всех
+    "perms": Rank.DEPUTY,  # менять права («пд»)
 }
+
+# Что можно перенастроить командой «пд»: ключ → (действия, название, как ещё написать).
+# Парные действия (мут/размут, бан/разбан…) меняются вместе.
+PERMS: dict[str, tuple[tuple[str, ...], str, tuple[str, ...]]] = {
+    "mute": (("mute", "unmute"), "Мут и размут", ("мут", "размут", "mute")),
+    "ban": (("ban", "unban"), "Бан и разбан", ("бан", "разбан", "ban")),
+    "kick": (("kick",), "Кик", ("кик", "kick")),
+    "del": (("del",), "Удаление сообщений", ("удалить", "удаление", "del")),
+    "warn": (("warn", "unwarn"), "Предупреждения", ("пред", "преды", "варн", "варны", "warn")),
+    "trust": (("trust", "untrust"), "Доверенные", ("доверие", "доверенные", "trust")),
+    "promote": (("promote", "demote"), "Назначать ранги", ("ранг", "ранги", "повысить", "понизить", "promote")),
+    "add": (("add",), "Вернуть участника", ("вернуть", "добавить", "add")),
+    "mutelist": (("mutelist",), "Мутлист", ("мутлист", "mutelist")),
+    "banlist": (("banlist",), "Банлист", ("банлист", "banlist")),
+    "warnlist": (("warnlist",), "Предлист", ("предлист", "варнлист", "warnlist")),
+    "amnesty": (("amnesty",), "Амнистия", ("амнистия", "amnesty")),
+    "all": (("all",), "Упомянуть всех", ("all", "алл", "олл", "все")),
+    "status": (("status",), "Статус группы", ("статус", "status")),
+    "settings": (("settings",), "Настройки бота", ("настройки", "панель", "settings")),
+    "perms": (("perms",), "Менять права (пд)", ("пд", "права", "perms")),
+}
+PERM_BY_WORD = {w: key for key, (_, _, words) in PERMS.items() for w in words}
+PERM_OF_ACTION = {a: key for key, (actions, _, _) in PERMS.items() for a in actions}
+PERM_NUMBERS = {"1": Rank.MODERATOR, "2": Rank.ADMIN, "3": Rank.HEAD, "4": Rank.DEPUTY, "5": Rank.OWNER}
+
+
+def parse_perms(raw: str | None) -> dict[str, Rank]:
+    try:
+        data = json.loads(raw) if raw else {}
+    except ValueError:
+        return {}
+    return {k: Rank(v) for k, v in data.items()
+            if k in PERMS and isinstance(v, int) and Rank.MODERATOR <= v <= Rank.OWNER}
+
+
+def dump_perms(perms: dict[str, Rank]) -> str | None:
+    return json.dumps({k: int(v) for k, v in sorted(perms.items())}) if perms else None
+
+
+def default_of(key: str) -> Rank:
+    return REQUIRED[PERMS[key][0][0]]
 
 MODERATOR_MAX_MUTE = 86400  # модератор мутит не больше чем на сутки
 
@@ -120,8 +164,21 @@ class Ranks:
             return Rank.ADMIN
         return Rank.NONE
 
+    async def overrides(self, chat_id: int) -> dict[str, Rank]:
+        group = await self.repo.get_group(chat_id)
+        return parse_perms(group.perms if group else None)
+
+    async def required(self, chat_id: int, action: str) -> Rank:
+        """Минимальный ранг для действия в этой группе: своё («пд») или по умолчанию."""
+        key = PERM_OF_ACTION.get(action)
+        if key is not None:
+            own = (await self.overrides(chat_id)).get(key)
+            if own is not None:
+                return own
+        return REQUIRED[action]
+
     async def allowed(self, chat_id: int, user_id: int, action: str, fresh: bool = True) -> bool:
-        return await self.of(chat_id, user_id, fresh=fresh) >= REQUIRED[action]
+        return await self.of(chat_id, user_id, fresh=fresh) >= await self.required(chat_id, action)
 
     async def staff(self, chat_id: int) -> list[StaffMember]:
         """Состав группы: владелец, администраторы Telegram и назначенные в боте."""

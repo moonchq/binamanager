@@ -33,7 +33,7 @@ from ..services.moderation import (
     format_duration,
     parse,
 )
-from ..services.ranks import MODERATOR_MAX_MUTE, REQUIRED, TITLES, Rank, can_act_on, can_assign, parse_rank
+from ..services.ranks import MODERATOR_MAX_MUTE, TITLES, Rank, can_act_on, can_assign, parse_rank
 from ..services.reports import MAX_RECIPIENTS, Report, message_link
 
 log = logging.getLogger(__name__)
@@ -203,7 +203,7 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
 
     if cmd.hint:
         section = help_docs.BY_ACTION[action]
-        await _tell(app, message, texts.cmd_hint(section, action, TITLES[rank], rank >= REQUIRED[action]), info=True)
+        await _tell(app, message, texts.cmd_hint(section, action, TITLES[rank], rank >= await app.ranks.required(chat_id, action)), info=True)
         if rank == Rank.NONE:
             raise SkipHandler()  # дальше — обычная проверка сообщения
         return
@@ -227,14 +227,14 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
     if rank == Rank.NONE:
         if action in ("promote", "demote") and (cmd.explicit or not cmd.rank_text or parse_rank(cmd.rank_text)) and (
                 message.reply_to_message or cmd.username or cmd.user_id):
-            await _tell(app, message, texts.mod_rank_low(TITLES[REQUIRED[action]]))
+            await _tell(app, message, texts.mod_rank_low(TITLES[await app.ranks.required(chat_id, action)]))
         raise SkipHandler()  # не модератор — обычное сообщение
 
     if action in ("banlist", "mutelist", "warnlist", "amnesty"):
         if (cmd.reason or cmd.username or cmd.user_id) and not cmd.explicit:
             raise SkipHandler()  # «баны тут редкость» — обычная речь
-        if rank < REQUIRED[action]:
-            await _tell(app, message, texts.mod_rank_low(TITLES[REQUIRED[action]]))
+        if rank < await app.ranks.required(chat_id, action):
+            await _tell(app, message, texts.mod_rank_low(TITLES[await app.ranks.required(chat_id, action)]))
         elif action == "amnesty":
             await _amnesty_ask(app, message)
         else:
@@ -256,8 +256,8 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
         return
     if cmd.rank_text and parse_rank(cmd.rank_text) is None and not cmd.explicit:
         raise SkipHandler()  # «повысить зарплату» в разговоре
-    if rank < REQUIRED[action]:
-        await _tell(app, message, texts.mod_rank_low(TITLES[REQUIRED[action]]))
+    if rank < await app.ranks.required(chat_id, action):
+        await _tell(app, message, texts.mod_rank_low(TITLES[await app.ranks.required(chat_id, action)]))
         return
     if action in ("promote", "demote"):
         await _set_rank(app, message, cmd, rank, target)
@@ -534,7 +534,7 @@ async def _add_back(app: AppContext, message: Message, rank: Rank, target: tuple
         await _tell(app, message, texts.ADD_ALREADY)
         return
     banned = info is not None and info.status == "kicked"
-    if banned and rank < Rank.ADMIN:
+    if banned and rank < await app.ranks.required(chat_id, "unban"):
         await _tell(app, message, texts.ADD_BANNED_RANK)
         return
     rights = await app.perms.bot_rights(chat_id)
@@ -599,8 +599,9 @@ async def amnesty_button(cb: CallbackQuery, app: AppContext) -> None:
         await cb.answer(texts.AMNESTY_CANCELLED)
         return
     rank = await app.ranks.of(chat_id, uid, fresh=True)
-    if rank < REQUIRED["amnesty"]:
-        await cb.answer(texts.mod_rank_low(TITLES[REQUIRED["amnesty"]]), show_alert=True)
+    need = await app.ranks.required(chat_id, "amnesty")
+    if rank < need:
+        await cb.answer(texts.mod_rank_low(TITLES[need]), show_alert=True)
         return
     if chat_id in _amnesty_running:
         await cb.answer("Уже разбаниваю…")

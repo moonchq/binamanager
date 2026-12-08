@@ -568,7 +568,8 @@ LOG_TAGS = {
     "mute": "#мут", "unmute": "#размут", "ban": "#бан", "unban": "#разбан", "kick": "#кик", "del": "#удаление",
     "warn": "#варн", "unwarn": "#разварн", "trust": "#доверие", "untrust": "#доверие",
     "promote": "#ранг", "demote": "#ранг", "report": "#жалоба", "resolve": "#жалоба", "ad": "#реклама",
-    "flood": "#антифлуд", "warn_limit": "#варн", "amnesty": "#амнистия", "add": "#возврат",
+    "flood": "#антифлуд", "warn_limit": "#варн", "amnesty": "#амнистия", "add": "#возврат", "perms": "#права",
+    "all": "#все",
 }
 
 
@@ -819,3 +820,41 @@ SELF_NOTE = "Сам себе (владелец бота)"
 
 def self_rank_done(rank: str) -> str:
     return f"Ранг: {rank}."
+
+
+# ---------- права («пд») ----------
+RANK_SHORT = {1: "модератор", 2: "администратор", 3: "главный админ", 4: "заместитель", 5: "владелец"}
+PERMS_HELP = ("Изменить: <code>пд бан 5</code> — бан только у владельца. "
+              "Вернуть как было: <code>пд бан сброс</code>, всё сразу — <code>пд сброс</code>.\n"
+              "<i>1 — модератор, 2 — администратор, 3 — главный админ, 4 — заместитель, 5 — владелец.</i>")
+PERMS_UNKNOWN = "Не знаю такой функции. Список всех — <code>пд</code>."
+PERMS_ABOVE_OWN = "Нельзя поставить ранг выше своего."
+
+
+def perms_table(group_title: str, rows) -> str:
+    """rows: (название, ранг, изменено ли)."""
+    out = [f"{ce.LOCK} <b>Права в группе «{esc(group_title)}»</b>", ""]
+    for title, rank, changed in rows:
+        mark = " · <i>изменено</i>" if changed else ""
+        out.append(f"{esc(title)} — {int(rank)} · {RANK_SHORT[int(rank)]}{mark}")
+    out += ["", PERMS_HELP]
+    return "\n".join(out)
+
+
+def perms_line(title: str, rank, changed: bool) -> str:
+    note = "" if not changed else " (изменено, по умолчанию другое)"
+    return f"{ce.LOCK} {esc(title)} — с ранга {int(rank)} · {RANK_SHORT[int(rank)]}{note}."
+
+
+def perms_set(title: str, rank) -> str:
+    return f"{ce.BADGE} {esc(title)} — теперь с ранга {int(rank)} · {RANK_SHORT[int(rank)]}."
+
+
+def perms_reset(title: str | None, rank=None) -> str:
+    if title is None:
+        return f"{ce.BADGE} Все права — снова как по умолчанию."
+    return f"{ce.BADGE} {esc(title)} — снова по умолчанию: с ранга {int(rank)} · {RANK_SHORT[int(rank)]}."
+
+
+def perms_locked(rank) -> str:
+    return f"Это право меняет только ранг {int(rank)} · {RANK_SHORT[int(rank)]} и выше."

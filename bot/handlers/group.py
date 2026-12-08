@@ -13,7 +13,6 @@ from .. import keyboards, texts
 from ..context import AppContext
 from ..services.guard import Incoming
 from ..services.permissions import missing_group_rights
-from ..services.ranks import Rank
 from .common import ask_owner_to_connect, can_configure, connect_group, is_group_owner, render_status
 from .moderation import remove_bot_ad
 
@@ -39,16 +38,16 @@ class GroupAdmin(Filter):
         return await app.perms.is_admin(message.chat.id, message.from_user.id, fresh=True)
 
 
-class StaffAtLeast(Filter):
-    """Ранг отправителя в этой группе не ниже заданного."""
+class Allowed(Filter):
+    """Ранг отправителя позволяет действие в этой группе (с учётом «пд»)."""
 
-    def __init__(self, rank: Rank) -> None:
-        self.rank = rank
+    def __init__(self, action: str) -> None:
+        self.action = action
 
     async def __call__(self, message: Message, app: AppContext) -> bool:
         if message.from_user is None or message.sender_chat is not None:
             return False
-        return await app.ranks.of(message.chat.id, message.from_user.id, fresh=True) >= self.rank
+        return await app.ranks.allowed(message.chat.id, message.from_user.id, self.action)
 
 
 def _user_name(message: Message) -> str:
@@ -78,7 +77,7 @@ async def group_setup(message: Message, app: AppContext) -> None:
     log.info("Группа %s подключена администратором %s", group.chat_id, user_id)
 
 
-@router.message(Command("status"), StaffAtLeast(Rank.ADMIN))
+@router.message(Command("status"), Allowed("status"))
 async def group_status(message: Message, app: AppContext) -> None:
     group = await app.repo.get_group(message.chat.id)
     if group is None:

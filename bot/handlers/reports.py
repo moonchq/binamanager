@@ -17,6 +17,7 @@ log = logging.getLogger(__name__)
 router = Router(name="reports")
 
 NEED = {"d": Rank.MODERATOR, "m": Rank.MODERATOR, "b": Rank.ADMIN, "x": Rank.MODERATOR}
+ACTION = {"d": "del", "m": "mute", "b": "ban"}  # права берутся из настроек группы («пд»)
 REPORT_MUTE = 3600
 
 
@@ -37,8 +38,9 @@ async def report_action(cb: CallbackQuery, app: AppContext) -> None:
         return
     presser = cb.from_user
     rank = await app.ranks.of(gid, presser.id, fresh=True)
-    if rank < NEED[decision]:
-        await cb.answer(texts.mod_rank_low(TITLES[NEED[decision]]), show_alert=True)
+    need = await app.ranks.required(gid, ACTION[decision]) if decision in ACTION else NEED[decision]
+    if rank < need:
+        await cb.answer(texts.mod_rank_low(TITLES[need]), show_alert=True)
         return
     report = app.reports.get(gid, mid)
     if report is not None and report.resolved:

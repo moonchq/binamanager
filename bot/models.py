@@ -35,6 +35,8 @@ class Group(Base):
     log_chat_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     # Постоянная ссылка-приглашение, которую бот создал для команды «ссылка».
     invite_link: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # Свои права группы («пд бан 5»): JSON {ключ: ранг}. Пусто — по умолчанию (REQUIRED).
+    perms: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[int] = mapped_column(BigInteger, default=0)
 
 
