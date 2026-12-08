@@ -1,13 +1,14 @@
 """Распознавание рекламы в сообщениях других ботов.
 
 Проверяются только сообщения ботов: отправленные самим ботом или
-пользователем через inline-бота («via @bot»). Сообщения людей не трогаем.
+пользователем через inline-бота («via @bot»). Сообщения людей не трогаем — в том
+числе анонимных админов и постов от имени канала (Telegram подписывает их
+служебными ботами @GroupAnonymousBot и @Channel_Bot).
 
-Сообщение считается рекламой, если в нём есть:
-  * кнопка-ссылка (url / login_url / web_app) — так выглядит почти вся реклама ботов;
-  * ссылка (http, www, t.me, telegram.me, tg://, приглашение +...);
-  * упоминание @канала/бота вместе с рекламным словом;
-  * два и больше рекламных слова.
+Сообщение считается рекламой, если в нём (в тексте или на кнопках) есть рекламное
+слово И куда-то зовут: ссылка, кнопка-ссылка или @упоминание. Или сразу три
+рекламных слова. Одна ссылка или кнопка — не реклама: так выглядят игры,
+музыка, видео и другие обычные боты.
 """
 
 from __future__ import annotations
@@ -22,10 +23,10 @@ from aiogram.types import InlineKeyboardMarkup, Message
 KEYWORDS: tuple[str, ...] = (
     "реклам", "#ad", "#промо", "спонсор", "партнер", "промокод", "скидк", "акци", "распродаж",
     "бесплатн", "заработ", "доход", "пассивн", "казино", "ставк", "букмекер", "бонус", "розыгрыш",
-    "подпишис", "подписывайс", "подписат", "переходи", "переходит", "жми", "нажми", "кликни", "успей",
+    "подпишис", "подписывайс", "подписат", "переходи", "переходит", "успей",
     "только сегодня", "лучший канал", "наш канал", "в нашем канале", "крипт", "airdrop", "usdt",
     "инвест", "трейд", "giveaway", "promo", "sponsor", "sale", "discount", "earn", "free", "casino",
-    "subscribe", "join now", "click",
+    "subscribe", "join now",
 )
 
 _LINK = re.compile(
@@ -50,6 +51,8 @@ def normalize(text: str) -> str:
 
 def is_bot_message(message: Message, own_bot_id: int) -> bool:
     """Сообщение от другого бота или отправленное через inline-бота."""
+    if message.sender_chat is not None:  # анонимный админ, пост канала — это люди
+        return False
     user = message.from_user
     if user is not None and user.is_bot and user.id != own_bot_id:
         return True
@@ -57,24 +60,26 @@ def is_bot_message(message: Message, own_bot_id: int) -> bool:
     return via is not None and via.id != own_bot_id
 
 
-def _has_url_button(markup: InlineKeyboardMarkup | None) -> bool:
+def _buttons(markup: InlineKeyboardMarkup | None) -> list:
     if not isinstance(markup, InlineKeyboardMarkup):
-        return False
-    return any(b.url or b.login_url or b.web_app for row in markup.inline_keyboard for b in row)
+        return []
+    return [b for row in markup.inline_keyboard for b in row]
 
 
 def detect(message: Message) -> AdVerdict | None:
-    if _has_url_button(message.reply_markup):
-        return AdVerdict("кнопка-ссылка")
+    buttons = _buttons(message.reply_markup)
     text = message.text or message.caption or ""
     entities = message.entities or message.caption_entities or []
+    # Призыв часто только на кнопке: «Подписаться», «Забрать бонус».
+    words = sum(1 for k in _KEYWORDS_RE if k.search(normalize(" ".join([text, *(b.text for b in buttons)]))))
+    if not words:
+        return None
+    if any(b.url or b.login_url or b.web_app for b in buttons):
+        return AdVerdict("кнопка-ссылка и рекламные слова")
     if any(e.type in ("url", "text_link") for e in entities) or _LINK.search(text):
-        return AdVerdict("ссылка")
-    norm = normalize(text)
-    words = sum(1 for k in _KEYWORDS_RE if k.search(norm))
-    mentioned = any(e.type == "mention" for e in entities) or bool(_MENTION.search(text))
-    if mentioned and words >= 1:
+        return AdVerdict("ссылка и рекламные слова")
+    if any(e.type == "mention" for e in entities) or _MENTION.search(text):
         return AdVerdict("упоминание и рекламные слова")
-    if words >= 2:
+    if words >= 3:
         return AdVerdict("рекламные слова")
     return None
