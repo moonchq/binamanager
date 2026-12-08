@@ -140,3 +140,30 @@ async def test_old_database_gets_new_column(tmp_path):
     con = sqlite3.connect(path)
     assert con.execute("SELECT ads_enabled FROM groups").fetchone() == (1,)
     con.close()
+
+
+async def test_simple_panel(world):
+    """Главный экран панели: защита включается одним нажатием, без мута и варнов;
+    антифлуд и каналы — в своих разделах."""
+    session, app, feed, message = world
+    from aiogram.methods import EditMessageText
+
+    from bot import keyboards as kb
+
+    group = await app.repo.get_group(GROUP)
+    actions = [b.callback_data.split(":")[-1] for row in kb.panel(group).inline_keyboard for b in row]
+    assert "mute" not in actions and "warns" not in actions and "cth" not in actions
+    assert {"tsub", "flood", "tads", "list"} <= set(actions)
+
+    await feed(_cb(ADMIN, f"pa:{GROUP}:flood"))
+    edit = session.of(EditMessageText)[-1]
+    shown = edit.text or edit.rich_message.html
+    assert "Антифлуд" in shown and "обычно" in shown
+    await feed(_cb(ADMIN, f"pv:{GROUP}:c:5:10"))  # строго
+    assert (await app.repo.get_group(GROUP)).captcha_threshold == 5
+    await feed(_cb(ADMIN, f"pa:{GROUP}:tflood"))
+    assert not (await app.repo.get_group(GROUP)).flood_enabled
+
+    await feed(_cb(ADMIN, f"pa:{GROUP}:list"))
+    datas = [b.callback_data for row in session.of(EditMessageText)[-1].reply_markup.inline_keyboard for b in row]
+    assert datas[:2] == [f"pa:{GROUP}:add", f"pa:{GROUP}:del"]

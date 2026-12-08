@@ -612,15 +612,50 @@ def panel(group: Group, resources: Sequence[Resource]) -> str:
     return (
         f"<h3>{ce.GEAR} {esc(group.title)}</h3>"
         "<table bordered compact>"
-        f"<tr><td>{ce.MEGAPHONE} Обязательная подписка</td><td>{_on(group.sub_enabled)} · ресурсов: {len(resources)}</td></tr>"
-        f"<tr><td>{ce.SHIELD} Антифлуд</td><td>{_on(group.flood_enabled)}</td></tr>"
-        f"<tr><td>{ce.PUZZLE} CAPTCHA</td><td>от {group.captcha_threshold} сообщ. за {group.flood_window} с</td></tr>"
-        f"<tr><td>{ce.MUTE} Мут</td><td>от {group.mute_threshold} сообщ. → {group.mute_minutes} мин</td></tr>"
-        f"<tr><td>{ce.TRASH} Антиреклама · бета</td><td>{_on(group.ads_enabled)}</td></tr>"
-        f"<tr><td>{ce.WARN} Варны</td><td>{group.warn_limit} → {punishment_label(group.warn_mute_minutes)}</td></tr>"
+        f"<tr><td>{ce.MEGAPHONE} Подписка</td><td>{_on(group.sub_enabled)} · {_count(len(resources))}</td></tr>"
+        f"<tr><td>{ce.SHIELD} Антифлуд</td><td>{_on(group.flood_enabled)} · {_strength(group)}</td></tr>"
+        f"<tr><td>{ce.TRASH} Антиреклама</td><td>{_on(group.ads_enabled)}</td></tr>"
         f"<tr><td>{ce.LIST} Журнал</td><td>{_on(bool(group.log_chat_id))}</td></tr>"
         "</table>"
+        "<footer>Нажмите на защиту, чтобы включить или выключить.</footer>"
     )
+
+
+def _count(n: int) -> str:
+    if n == 0:
+        return "каналов нет"
+    word = "канал" if n % 10 == 1 and n % 100 != 11 else (
+        "канала" if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else "каналов")
+    return f"{n} {word}"
+
+
+def _strength(group: Group) -> str:
+    return {12: "мягко", 8: "обычно", 5: "строго"}.get(group.captcha_threshold, f"{group.captcha_threshold} сообщ.")
+
+
+def flood_view(group: Group) -> str:
+    return (
+        f"<h4>{ce.SHIELD} Антифлуд — {_on(group.flood_enabled)}</h4>"
+        "<p>Кто шлёт слишком много сообщений подряд — проходит короткую проверку в личке, "
+        "а если продолжает — получает временный мут.</p>"
+        f"<p>Строгость: <b>{_strength(group)}</b> (проверка с {group.captcha_threshold} сообщений "
+        f"за {group.flood_window} с).</p>"
+        "<footer>Мягко — для живых чатов, строго — если часто спамят.</footer>"
+    )
+
+
+def resources_view(group: Group, resources: Sequence[Resource]) -> str:
+    """Обязательные каналы и группы: подписка на них нужна, чтобы писать."""
+    head = (f"<h4>{ce.MEGAPHONE} Каналы и группы для подписки</h4>"
+            "<p>Чтобы писать в группе, нужно быть подписанным на всё из списка.</p>")
+    if not resources:
+        return head + "<p>Пока пусто — нажмите «Добавить». Без списка писать могут все.</p>"
+    rows = "".join(
+        f"<tr><td>{i}</td><td>{esc(r.title)}</td><td>{_kind(r)}</td>"
+        f"<td>{f'{ce.WARN} нет доступа' if r.error else ce.BADGE}</td></tr>"
+        for i, r in enumerate(resources, 1)
+    )
+    return head + f"<table bordered striped compact><tr><th>#</th><th>Название</th><th>Тип</th><th>Доступ</th></tr>{rows}</table>"
 
 
 def choose_group() -> str:
@@ -628,20 +663,6 @@ def choose_group() -> str:
 
 
 DELETE_PROMPT = f"<h4>{ce.TRASH} Какой ресурс удалить?</h4>"
-
-
-def resources_list(group: Group, resources: Sequence[Resource]) -> str:
-    if not resources:
-        return f"<h4>{ce.LIST} Ресурсы «{esc(group.title)}»</h4><p>Пока пусто — нажмите «{ce.PLUS} Добавить ресурс».</p>"
-    rows = "".join(
-        f"<tr><td>{i}</td><td>{esc(r.title)}</td><td>{_kind(r)}</td>"
-        f"<td>{f'{ce.WARN} нет доступа' if r.error else ce.BADGE}</td></tr>"
-        for i, r in enumerate(resources, 1)
-    )
-    return (
-        f"<h4>{ce.LIST} Ресурсы «{esc(group.title)}»</h4>"
-        f"<table bordered striped compact><tr><th>#</th><th>Название</th><th>Тип</th><th>Доступ</th></tr>{rows}</table>"
-    )
 
 
 ASK_RESOURCE = (

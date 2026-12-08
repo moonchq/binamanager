@@ -135,9 +135,13 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
         await cb.answer("Подписка " + ("выключена" if group.sub_enabled else "включена"))
         return
     if action == "tflood":
-        await app.repo.update_group(gid, flood_enabled=not group.flood_enabled)
-        await _show_panel(cb, app, gid)
-        await cb.answer("Антифлуд " + ("выключен" if group.flood_enabled else "включён"))
+        group = await app.repo.update_group(gid, flood_enabled=not group.flood_enabled)
+        await _edit(cb, app, texts.flood_view(group), kb.flood_menu(group))
+        await cb.answer("Антифлуд " + ("включён" if group.flood_enabled else "выключен"))
+        return
+    if action == "flood":
+        await _edit(cb, app, texts.flood_view(group), kb.flood_menu(group))
+        await cb.answer()
         return
     if action == "tads":
         await app.repo.update_group(gid, ads_enabled=not group.ads_enabled)
@@ -166,7 +170,8 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
         log.info("Группа %s удалена владельцем %s", gid, cb.from_user.id)
         return
     if action == "list":
-        await _edit(cb, app, texts.resources_list(group, await app.repo.list_resources(gid)), kb.back(gid))
+        resources = await app.repo.list_resources(gid)
+        await _edit(cb, app, texts.resources_view(group, resources), kb.resources_menu(gid, len(resources)))
     elif action == "status":
         await _edit(cb, app, await render_status(app, group), kb.back(gid))
     elif action == "del":
@@ -229,9 +234,12 @@ async def preset_value(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
     if problem:
         await cb.answer(problem, show_alert=True)
         return
-    await app.repo.update_group(gid, **fields)
+    group = await app.repo.update_group(gid, **fields)
     await state.clear()
-    await _show_panel(cb, app, gid)
+    if kind == "c":  # строгость антифлуда — остаёмся в разделе антифлуда
+        await _edit(cb, app, texts.flood_view(group), kb.flood_menu(group))
+    else:
+        await _show_panel(cb, app, gid)
     await cb.answer("Сохранено")
 
 
@@ -246,4 +254,5 @@ async def delete_resource(cb: CallbackQuery, app: AppContext) -> None:
     if resources:
         await _edit(cb, app, texts.DELETE_PROMPT, kb.delete_resources(gid, resources))
     else:
-        await _show_panel(cb, app, gid)
+        group = await app.repo.get_group(gid)
+        await _edit(cb, app, texts.resources_view(group, resources), kb.resources_menu(gid, 0))

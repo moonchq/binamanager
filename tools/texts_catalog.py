@@ -274,8 +274,8 @@ async def run() -> str:
     await c.say("Состояние защиты", ADMIN, "/status", chat=ADMIN)
 
     c.section("Панель настроек — кнопки", "Панель открывается командой /setup в личке (см. выше).")
-    for title, action in (("Ресурсы", "list"), ("Статус", "status"), ("Порог CAPTCHA", "cth"), ("Мут", "mute"),
-                          ("Варны", "warns"), ("Журнал", "log"), ("Доверенные", "trust"), ("Ранги", "ranks"),
+    for title, action in (("Каналы и группы", "list"), ("Антифлуд", "flood"), ("Статус", "status"),
+                          ("Журнал", "log"), ("Доверенные", "trust"), ("Ранги", "ranks"),
                           ("Подписка: выключить", "tsub"), ("Подписка: включить", "tsub")):
         await c.press(f"Кнопка «{title}»", ADMIN, f"pa:{GROUP}:{action}", chat=ADMIN)
         await c.say("", ADMIN, "/cancel", chat=ADMIN, record=False)

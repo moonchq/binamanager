@@ -231,24 +231,44 @@ def panel(group: Group) -> InlineKeyboardMarkup:
     sub = (ce.BADGE, "success") if group.sub_enabled else (ce.STOP, "danger")
     flood = (ce.BADGE, "success") if group.flood_enabled else (ce.STOP, "danger")
     ads = (ce.BADGE, "success") if group.ads_enabled else (ce.STOP, "danger")
+    # Главный экран: включить/выключить защиту одним нажатием, остальное — по разделам.
     return _kb(
         [
-            [_btn("Добавить ресурс", ce.PLUS, callback_data=f"pa:{g}:add", style="primary"),
-             _btn("Удалить", ce.MINUS, callback_data=f"pa:{g}:del")],
-            [_btn("Ресурсы", ce.LIST, callback_data=f"pa:{g}:list"),
-             _btn("Статус", ce.GAUGE, callback_data=f"pa:{g}:status")],
             [_btn("Подписка", sub[0], callback_data=f"pa:{g}:tsub", style=sub[1]),
-             _btn("Антифлуд", flood[0], callback_data=f"pa:{g}:tflood", style=flood[1])],
-            [_btn("Антиреклама · бета", ads[0], callback_data=f"pa:{g}:tads", style=ads[1])],
-            [_btn("Порог CAPTCHA", ce.PUZZLE, callback_data=f"pa:{g}:cth"),
-             _btn("Мут", ce.MUTE, callback_data=f"pa:{g}:mute")],
-            [_btn("Варны", ce.WARN, callback_data=f"pa:{g}:warns"),
+             _btn("Антифлуд", flood[0], callback_data=f"pa:{g}:flood", style=flood[1])],
+            [_btn("Антиреклама", ads[0], callback_data=f"pa:{g}:tads", style=ads[1]),
              _btn("Журнал", ce.LIST, callback_data=f"pa:{g}:log",
                   style="success" if group.log_chat_id else None)],
-            [_btn("Доверенные", ce.PERSON, callback_data=f"pa:{g}:trust"),
-             _btn("Ранги", ce.PEOPLE, callback_data=f"pa:{g}:ranks")],
+            [_btn("Каналы и группы", ce.MEGAPHONE, callback_data=f"pa:{g}:list"),
+             _btn("Доверенные", ce.PERSON, callback_data=f"pa:{g}:trust")],
+            [_btn("Ранги", ce.PEOPLE, callback_data=f"pa:{g}:ranks"),
+             _btn("Статус", ce.GAUGE, callback_data=f"pa:{g}:status")],
             [_btn("Удалить группу", ce.TRASH, callback_data=f"pa:{g}:drop", style="danger")],
             [_btn("Мои группы", ce.BACK, callback_data="pg")],
+        ]
+    )
+
+
+def resources_menu(group_id: int, count: int) -> InlineKeyboardMarkup:
+    g = group_id
+    row = [_btn("Добавить", ce.PLUS, callback_data=f"pa:{g}:add", style="primary")]
+    if count:
+        row.append(_btn("Удалить", ce.MINUS, callback_data=f"pa:{g}:del"))
+    return _kb([row, [_back(g)]])
+
+
+def flood_menu(group: Group) -> InlineKeyboardMarkup:
+    g = group.chat_id
+    on = group.flood_enabled
+    return _kb(
+        [
+            [_btn("Выключить" if on else "Включить", ce.STOP if on else ce.BADGE,
+                  callback_data=f"pa:{g}:tflood", style="danger" if on else "success")],
+            [_btn(name, icon, callback_data=f"pv:{g}:c:{n}:10",
+                  style="primary" if group.captcha_threshold == n and group.flood_window == 10 else None)
+             for name, icon, n in (("Мягко", ce.SHIELD, 12), ("Обычно", ce.SHIELD_CHECK, 8),
+                                   ("Строго", ce.SHIELD_ALERT, 5))],
+            [_back(g)],
         ]
     )
 
