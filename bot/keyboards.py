@@ -312,10 +312,6 @@ def report_actions(group_id: int, user_id: int, message_id: int) -> InlineKeyboa
     ])
 
 
-def to_message(url: str) -> InlineKeyboardMarkup:
-    return _kb([[_btn("Перейти к сообщению", ce.LIST, url=url, style="primary")]])
-
-
 def open_group(url: str) -> InlineKeyboardMarkup:
     return _kb([[_btn("Открыть группу", ce.PEOPLE, url=url, style="primary")]])
 

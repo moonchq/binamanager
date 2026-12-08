@@ -429,8 +429,8 @@ def _quiet(m) -> str:
     return esc(m.name)
 
 
-def staff_list(members, titles, notified: int | None = None) -> str:
-    """Состав модерации. Имена не упоминают людей — уведомление уходит в личку (notified — скольким)."""
+def staff_list(members, titles) -> str:
+    """Состав модерации. Имена не упоминают людей — никого не пингует."""
     if not members:
         return f"{ce.PEOPLE} Состав модерации пуст."
     out, current = [f"{ce.PEOPLE} <b>Состав модерации</b>"], None
@@ -439,13 +439,7 @@ def staff_list(members, titles, notified: int | None = None) -> str:
             current = m.rank
             out.append(f"\n<b>{titles[m.rank]}</b>")
         out.append(f"• {_quiet(m)}")
-    if notified:
-        out.append(f"\n<i>{ce.BADGE} Уведомление отправлено администраторам в личку.</i>")
     return "\n".join(out)
-
-
-def admins_called(group_title: str, who: str) -> str:
-    return f"{ce.MEGAPHONE} {who} зовёт администраторов в группе «{esc(group_title)}»."
 
 
 def rank_info(name: str, title: str, can: str) -> str:

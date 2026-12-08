@@ -34,7 +34,6 @@ from ..services.moderation import (
     parse,
 )
 from ..services.ranks import MODERATOR_MAX_MUTE, REQUIRED, TITLES, Rank, can_act_on, can_assign, parse_rank
-from ..services.cache import TTLCache
 from ..services.reports import MAX_RECIPIENTS, Report, message_link
 
 log = logging.getLogger(__name__)
@@ -478,39 +477,12 @@ async def _set_rank(app: AppContext, message: Message, cmd: ModCommand, rank: Ra
 
 
 # ---------- справочные: состав, ранг, варны ----------
-CALL_WORDS = frozenset({"админы", "модераторы", "staff"})  # «ранги», «состав» — просто список
-CALL_PAUSE = 60  # секунд: уведомлять админов не чаще раза в минуту на группу
-_called: TTLCache[bool] = TTLCache(max_size=10_000)
-
-
-async def _call_admins(app: AppContext, message: Message, staff) -> int:
-    """«админы» — в чате список без упоминаний, а модераторам и выше — уведомление в личку
-    с кнопкой к сообщению (тем, кто запускал бота). Возвращает, скольким ушло."""
-    chat_id = message.chat.id
-    if _called.get(chat_id):
-        return 0
-    _called.set(chat_id, True, CALL_PAUSE)
-    actor = message.from_user
-    text = texts.admins_called(message.chat.title or "", mention(actor.id, _name(actor)))
-    markup = kb.to_message(message_link(chat_id, message.chat.username, message.message_id))
-    sent = 0
-    for member in staff:
-        if sent >= MAX_RECIPIENTS:
-            break
-        if member.rank < Rank.MODERATOR or member.user_id == actor.id:
-            continue
-        if await app.repo.has_started(member.user_id) and await app.gw.send_message(member.user_id, text, markup):
-            sent += 1
-    log.info("Вызов админов в %s от %s: уведомлено %s", chat_id, actor.id, sent)
-    return sent
 async def _info(app: AppContext, message: Message, cmd: ModCommand, rank: Rank) -> None:
     chat_id = message.chat.id
     if cmd.action == "staff":
         if cmd.reason and not cmd.explicit:
             raise SkipHandler()  # «админы, помогите» — обычная речь
-        staff = await app.ranks.staff(chat_id)
-        notified = await _call_admins(app, message, staff) if cmd.word in CALL_WORDS else None
-        await _tell(app, message, texts.staff_list(staff, TITLES, notified), info=True)
+        await _tell(app, message, texts.staff_list(await app.ranks.staff(chat_id), TITLES), info=True)
         return
     target = await _resolve_target(app, message, cmd)
     if isinstance(target, str):
