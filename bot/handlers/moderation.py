@@ -24,6 +24,7 @@ from ..services.moderation import (
     FOREVER,
     MUTE_DEFAULT,
     PUNISHING,
+    STEP_DOWN,
     ModCommand,
     clamp_duration,
     format_duration,
@@ -85,9 +86,26 @@ class ModCommandFilter(Filter):
         return {"cmd": cmd} if cmd else False
 
 
-async def _tell(app: AppContext, message: Message, text: str) -> None:
-    """Ответ видит только автор команды (эфемерное сообщение исчезает само);
-    если Telegram не поддержит — обычное сообщение, удаляемое через 10 с."""
+INFO_DELAY = 60  # подсказка, ранг, состав, варны — успеть прочитать
+ERROR_DELAY = 20  # «кому?», «не хватает ранга» и т.п.
+
+
+async def _tell(app: AppContext, message: Message, text: str, *, info: bool = False) -> None:
+    """Ответ на команду виден всей группе, чтобы не выглядело, будто человек
+    говорит сам с собой. Через минуту (ошибка — через 20 с) ответ и сама
+    команда удаляются, чат не засоряется."""
+    actor = message.from_user
+    if not info and actor is not None:
+        if "А" <= text[:1] <= "Я" or text[:1] == "Ё":
+            text = text[0].lower() + text[1:]
+        text = f"{mention(actor.id, _name(actor))}, {text}"
+    delay = INFO_DELAY if info else ERROR_DELAY
+    await app.tidy.transient(message.chat.id, text, delay=delay)
+    app.tidy.later(message.chat.id, message.message_id, delay)
+
+
+async def _whisper(app: AppContext, message: Message, text: str) -> None:
+    """Видит только автор (жалобы — чтобы не выдать, кто пожаловался)."""
     if message.from_user and await app.gw.send_ephemeral(message.chat.id, message.from_user.id, text):
         return
     await app.tidy.transient(message.chat.id, text, delay=10)
@@ -167,7 +185,7 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
 
     if cmd.hint:
         section = help_docs.BY_ACTION[action]
-        await _tell(app, message, texts.cmd_hint(section, action, TITLES[rank], rank >= REQUIRED[action]))
+        await _tell(app, message, texts.cmd_hint(section, action, TITLES[rank], rank >= REQUIRED[action]), info=True)
         if rank == Rank.NONE:
             raise SkipHandler()  # дальше — обычная проверка сообщения
         return
@@ -184,7 +202,7 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
             raise SkipHandler()
         return
     if rank == Rank.NONE:
-        if action in ("promote", "demote") and (cmd.explicit or parse_rank(cmd.rank_text) is not None) and (
+        if action in ("promote", "demote") and (cmd.explicit or not cmd.rank_text or parse_rank(cmd.rank_text)) and (
                 message.reply_to_message or cmd.username or cmd.user_id):
             await _tell(app, message, texts.mod_rank_low(TITLES[REQUIRED[action]]))
         raise SkipHandler()  # не модератор — обычное сообщение
@@ -202,8 +220,8 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
     if isinstance(target, str):
         await _tell(app, message, target)
         return
-    if action == "promote" and parse_rank(cmd.rank_text) is None and not cmd.explicit:
-        raise SkipHandler()  # «повысить …» в разговоре
+    if cmd.rank_text and parse_rank(cmd.rank_text) is None and not cmd.explicit:
+        raise SkipHandler()  # «повысить зарплату» в разговоре
     if rank < REQUIRED[action]:
         await _tell(app, message, texts.mod_rank_low(TITLES[REQUIRED[action]]))
         return
@@ -363,7 +381,13 @@ async def _set_rank(app: AppContext, message: Message, cmd: ModCommand, rank: Ra
         return
     who = mention(target_id, target_name)
     if cmd.action == "promote":
-        new = parse_rank(cmd.rank_text)
+        if cmd.rank_text:
+            new = parse_rank(cmd.rank_text)
+        else:  # «повысить» без ранга — на ступень выше
+            new = Rank.MODERATOR if target_rank < Rank.MODERATOR else Rank(target_rank + 1)
+            if new > Rank.DEPUTY:
+                await _tell(app, message, texts.MOD_RANK_TOP)
+                return
         if new is None:
             await _tell(app, message, texts.MOD_RANK_USAGE)
             return
@@ -377,6 +401,20 @@ async def _set_rank(app: AppContext, message: Message, cmd: ModCommand, rank: Ra
         if target_rank == Rank.NONE:
             await _tell(app, message, "У этого участника нет ранга.")
             return
+        if cmd.word in STEP_DOWN:  # «понизить» — на ступень или до указанного ранга
+            lower = parse_rank(cmd.rank_text) if cmd.rank_text else Rank(target_rank - 1)
+            if lower is None:
+                await _tell(app, message, texts.MOD_RANK_USAGE)
+                return
+            if lower >= target_rank:
+                await _tell(app, message, texts.MOD_NOT_LOWER)
+                return
+            if lower > Rank.NONE:
+                await app.repo.set_rank(chat_id, target_id, lower, message.from_user.id, name=target_name)
+                await app.gw.send_message(chat_id, texts.mod_done("lower", who, extra=TITLES[lower].lower()))
+                await _journal(app, message, "demote", target, f"Ранг: {TITLES[target_rank]} → {TITLES[lower]}")
+                log.info("Ранг понижен: %s -> %s в %s", message.from_user.id, target_id, chat_id)
+                return
         await app.repo.set_rank(chat_id, target_id, Rank.NONE, message.from_user.id, name=target_name)
         await app.gw.send_message(chat_id, texts.mod_done("demote", who))
         await _journal(app, message, "demote", target, f"Ранг: {TITLES[target_rank]} → нет")
@@ -389,7 +427,7 @@ async def _info(app: AppContext, message: Message, cmd: ModCommand, rank: Rank) 
     if cmd.action == "staff":
         if cmd.reason and not cmd.explicit:
             raise SkipHandler()  # «админы, помогите» — обычная речь
-        await _tell(app, message, texts.staff_list(await app.ranks.staff(chat_id), TITLES))
+        await _tell(app, message, texts.staff_list(await app.ranks.staff(chat_id), TITLES), info=True)
         return
     target = await _resolve_target(app, message, cmd)
     if isinstance(target, str):
@@ -400,14 +438,14 @@ async def _info(app: AppContext, message: Message, cmd: ModCommand, rank: Rank) 
     if cmd.action == "rank":
         uid, name = target or (message.from_user.id, _name(message.from_user))
         their = await app.ranks.of(chat_id, uid, fresh=True)
-        await _tell(app, message, texts.rank_info(mention(uid, name), TITLES[their], texts.RANK_CAN[int(their)]))
+        await _tell(app, message, texts.rank_info(mention(uid, name), TITLES[their], texts.RANK_CAN[int(their)]), info=True)
         return
     # варны: свои — всем, чужие — модераторам
     if target is None or rank < Rank.MODERATOR:
         target = (message.from_user.id, _name(message.from_user))
     limit, _ = await _warn_settings(app, chat_id)
     warns = await app.repo.active_warns(chat_id, target[0], app.repo.now() - WARN_TTL)
-    await _tell(app, message, texts.warns_list(mention(*target), warns, limit))
+    await _tell(app, message, texts.warns_list(mention(*target), warns, limit), info=True)
 
 
 # ---------- жалобы ----------
@@ -417,21 +455,21 @@ async def _report(app: AppContext, message: Message, cmd: ModCommand) -> None:
     reply = _real_reply(message)
     if reply is None or reply.from_user is None or reply.sender_chat is not None:
         if cmd.explicit:
-            await _tell(app, message, texts.REPORT_NO_REPLY)
+            await _whisper(app, message, texts.REPORT_NO_REPLY)
             return
         raise SkipHandler()
     culprit = reply.from_user
     if culprit.id == actor.id:
-        await _tell(app, message, texts.REPORT_SELF)
+        await _whisper(app, message, texts.REPORT_SELF)
         return
     if culprit.id == app.gw.bot_id:
         return
     await app.gw.delete_message(chat_id, message.message_id)
     if app.reports.get(chat_id, reply.message_id) is not None:
-        await _tell(app, message, texts.REPORT_DUPLICATE)
+        await _whisper(app, message, texts.REPORT_DUPLICATE)
         return
     if not app.reports.allow(chat_id, actor.id):
-        await _tell(app, message, texts.REPORT_COOLDOWN)
+        await _whisper(app, message, texts.REPORT_COOLDOWN)
         return
     excerpt = reply.text or reply.caption or f"[{reply.content_type}]"
     report = Report(
@@ -455,4 +493,4 @@ async def _report(app: AppContext, message: Message, cmd: ModCommand) -> None:
     log.info("Жалоба в %s на %s от %s: получателей %s", chat_id, culprit.id, actor.id, len(report.dms))
     await _journal(app, message, "report", (culprit.id, report.target_name),
                    f'<a href="{report.link}">Сообщение</a>', f"Причина: {cmd.reason}" if cmd.reason else "")
-    await _tell(app, message, texts.report_sent(len(report.dms)) if report.dms else texts.REPORT_NOBODY)
+    await _whisper(app, message, texts.report_sent(len(report.dms)) if report.dms else texts.REPORT_NOBODY)

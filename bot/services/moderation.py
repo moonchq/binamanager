@@ -44,6 +44,8 @@ _LOOKUP = {alias: action for action, names in ALIASES.items() for alias in names
 NEEDS_TARGET = {"mute", "unmute", "ban", "unban", "kick", "warn", "unwarn", "trust", "untrust", "promote", "demote"}
 # Команды, которые работают без адресата и без префикса только как отдельное слово.
 STANDALONE = {"staff", "rank", "warns"}
+# «понизить» — на ступень (или до указанного ранга), «снять ранг» — совсем.
+STEP_DOWN = {"понизить"}
 # Какое право нужно самому боту в Telegram.
 BOT_RIGHT = {
     "mute": "restrict", "unmute": "restrict", "ban": "restrict", "unban": "restrict", "kick": "restrict",
@@ -80,7 +82,8 @@ class ModCommand:
     user_id: int | None = None
     duration: int | None = None  # секунды, 0 — навсегда, None — по умолчанию
     reason: str = ""
-    rank_text: str = ""  # для «назначить»
+    rank_text: str = ""  # для «назначить» / «понизить»
+    word: str = ""  # как написана команда: «повысить», «понизить»…
 
 
 def parse_duration(tokens: list[str]) -> tuple[int | None, int]:
@@ -164,7 +167,8 @@ def parse(text: str | None, bot_username: str) -> ModCommand | None:
     rest = tokens[used:]
     if rest and rest[0] == "?":  # «мут ?»
         hint, rest = True, rest[1:]
-    cmd = ModCommand(action=action, explicit=explicit, hint=hint)
+    word = tokens[0].lstrip("/!.").split("@")[0].rstrip("?").lower()
+    cmd = ModCommand(action=action, explicit=explicit, hint=hint, word=word)
     if hint:
         return cmd
     # Адресат может стоять где угодно среди первых слов: «назначить модератором @user».
@@ -181,7 +185,7 @@ def parse(text: str | None, bot_username: str) -> ModCommand | None:
         seconds, n = parse_duration(rest)
         if n:
             cmd.duration, rest = seconds, rest[n:]
-    if action == "promote":
+    if action == "promote" or word in STEP_DOWN:
         cmd.rank_text = " ".join(rest)
         return cmd
     cmd.reason = " ".join(rest)[:200]

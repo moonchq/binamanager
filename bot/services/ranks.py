@@ -72,11 +72,17 @@ def can_assign(actor: Rank, new_rank: Rank) -> bool:
     return Rank.MODERATOR <= new_rank <= Rank.DEPUTY and new_rank < power(actor)
 
 
+# «повысить 2» — ранг цифрой.
+BY_NUMBER = {"1": Rank.MODERATOR, "2": Rank.ADMIN, "3": Rank.HEAD, "4": Rank.DEPUTY}
+
+
 def parse_rank(text: str) -> Rank | None:
     t = text.strip().lower().replace("ё", "е")
     if not t:
         return None
-    if t.startswith(("глав", "head", "гладм", "старш")):
+    if t in BY_NUMBER:
+        return BY_NUMBER[t]
+    if t in ("ст", "ст.") or t.startswith(("ст ", "ст.", "глав", "head", "гладм", "старш")):
         return Rank.HEAD
     if t.startswith(("зам", "deput", "заместит")):
         return Rank.DEPUTY

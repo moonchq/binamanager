@@ -20,7 +20,7 @@ from bot.services.ranks import Rank, can_act_on, can_assign, parse_rank
 
 from .test_e2e import ADMIN, BOT_ID, GROUP, USER
 from . import test_e2e
-from .test_moderation import _ephemeral, _group_msg, _victim_message
+from .test_moderation import _ephemeral, _group_msg, _replies, _victim_message
 
 world = test_e2e.world
 
@@ -32,6 +32,12 @@ LOGCHAN = -100777
 
 def _until(call) -> int:
     return call.until_date if isinstance(call.until_date, int) else int(call.until_date.timestamp())
+
+
+def _answer(session) -> str:
+    """Последний ответ бота на команду (без напоминания о подписке, которое
+    получает неподписанный участник после своей команды)."""
+    return [t for t in _replies(session) if "подпишитесь" not in t][-1]
 
 
 def _group_texts(session) -> list[str]:
@@ -86,17 +92,17 @@ async def test_ban_default_forever(world):
 
 
 # ---------- подсказки ----------
-async def test_hint_is_ephemeral_and_shows_rank(world):
+async def test_hint_is_public_and_shows_rank(world):
     session, app, feed, message = world
     await feed(_group_msg(ADMIN, "мут?", 403))
-    text = _ephemeral(session)[-1].text
+    text = _answer(session)
     assert "1 час" in text and "Владелец" in text and session.of(RestrictChatMember) == []
 
 
 async def test_hint_for_regular_user(world):
     session, app, feed, message = world
     await feed(_group_msg(USER, "бан?", 404))
-    text = _ephemeral(session)[-1].text
+    text = _answer(session)
     assert "Участник" in text and "пока нет" in text
 
 
@@ -118,9 +124,9 @@ async def test_moderator_without_telegram_rights(world):
     assert session.of(RestrictChatMember)[-1].user_id == USER
     n = len(session.of(RestrictChatMember))
     await feed(_group_msg(MOD, "мут 2д", 412, reply=_victim_message()))
-    assert len(session.of(RestrictChatMember)) == n and "1 день" in _ephemeral(session)[-1].text
+    assert len(session.of(RestrictChatMember)) == n and "1 день" in _answer(session)
     await feed(_group_msg(MOD, "бан", 413, reply=_victim_message()))
-    assert session.of(BanChatMember) == [] and "Администратор" in _ephemeral(session)[-1].text
+    assert session.of(BanChatMember) == [] and "Администратор" in _answer(session)
     # модератор не проходит проверку подписки
     await feed(_group_msg(MOD, "привет", 414))
     assert (GROUP, 414) not in {(d.chat_id, d.message_id) for d in session.of(DeleteMessage)}
@@ -162,14 +168,14 @@ async def test_staff_and_rank_info(world):
     session, app, feed, message = world
     await app.repo.set_rank(GROUP, MOD, Rank.MODERATOR, ADMIN, name="Петя")
     await feed(_group_msg(USER, "ранги", 430))
-    text = _ephemeral(session)[-1].text
+    text = _answer(session)
     assert "Владелец" in text and "Петя" in text and "Модератор" in text
     await feed(_group_msg(MOD, "кто я", 431))
-    assert "Модератор" in _ephemeral(session)[-1].text
+    assert "Модератор" in _answer(session)
     # «админы, помогите» — не команда
-    count = len(_ephemeral(session))
+    count = len(_replies(session))
     await feed(_group_msg(ADMIN, "админы помогите", 432))
-    assert len(_ephemeral(session)) == count
+    assert len(_replies(session)) == count
 
 
 # ---------- варны ----------
@@ -201,7 +207,7 @@ async def test_user_sees_own_warns(world):
     session, app, feed, message = world
     await feed(_group_msg(ADMIN, "варн оффтоп", 455, reply=_victim_message()))
     await feed(_group_msg(USER, "варны", 456))
-    assert "1/3" in _ephemeral(session)[-1].text and "оффтоп" in _ephemeral(session)[-1].text
+    assert "1/3" in _answer(session) and "оффтоп" in _answer(session)
 
 
 # ---------- жалобы и журнал ----------
@@ -268,11 +274,47 @@ async def test_rank_word_assigns_rank(world):
     assert "теперь модератор" in _group_texts(session)[-1]
     # вопрос остаётся вопросом
     await feed(_group_msg(ADMIN, "ранг", 451, reply=_victim_message(user_id=MOD)))
-    assert "Модератор" in _ephemeral(session)[-1].text
+    assert "Модератор" in _answer(session)
 
 
 async def test_member_promote_gets_explanation(world):
     session, app, feed, message = world
     await feed(_group_msg(USER, "назначить модератор", 452, reply=_victim_message(user_id=MOD)))
     assert await app.ranks.of(GROUP, MOD, fresh=True) == Rank.NONE
-    assert "Администратор" in _ephemeral(session)[-1].text
+    assert "Администратор" in _answer(session)
+
+
+async def test_rank_by_number_and_step(world):
+    """«повысить 2», «повысить» на ступень, «понизить» на ступень, «ст админ»."""
+    session, app, feed, message = world
+    await feed(_group_msg(ADMIN, "повысить 2", 460, reply=_victim_message(user_id=MOD)))
+    assert await app.ranks.of(GROUP, MOD, fresh=True) == Rank.ADMIN
+    await feed(_group_msg(ADMIN, "повысить", 461, reply=_victim_message(user_id=MOD)))
+    assert await app.ranks.of(GROUP, MOD, fresh=True) == Rank.HEAD
+    await feed(_group_msg(ADMIN, "понизить", 462, reply=_victim_message(user_id=MOD)))
+    assert await app.ranks.of(GROUP, MOD, fresh=True) == Rank.ADMIN
+    assert "понижен до ранга «администратор»" in _answer(session)
+    await feed(_group_msg(ADMIN, "понизить 1", 463, reply=_victim_message(user_id=MOD)))
+    assert await app.ranks.of(GROUP, MOD, fresh=True) == Rank.MODERATOR
+    await feed(_group_msg(ADMIN, "понизить", 464, reply=_victim_message(user_id=MOD)))
+    assert await app.ranks.of(GROUP, MOD, fresh=True) == Rank.NONE
+    await feed(_group_msg(ADMIN, "назначить ст админ", 465, reply=_victim_message(user_id=MOD)))
+    assert await app.ranks.of(GROUP, MOD, fresh=True) == Rank.HEAD
+    # «повысить зарплату» в разговоре — не команда
+    n = len(_replies(session))
+    await feed(_group_msg(ADMIN, "повысить зарплату", 466, reply=_victim_message(user_id=USER)))
+    assert len(_replies(session)) == n and await app.ranks.of(GROUP, USER, fresh=True) == Rank.NONE
+
+
+def test_parse_rank_numbers():
+    assert parse_rank("1") == Rank.MODERATOR and parse_rank("2") == Rank.ADMIN
+    assert parse_rank("3") == Rank.HEAD and parse_rank("4") == Rank.DEPUTY
+    assert parse_rank("ст админ") == Rank.HEAD and parse_rank("ст. админ") == Rank.HEAD
+    assert parse_rank("стоимость") is None and parse_rank("5") is None
+
+
+async def test_error_reply_is_public_and_addressed(world):
+    session, app, feed, message = world
+    await feed(_group_msg(USER, "назначить модератор", 467, reply=_victim_message(user_id=MOD)))
+    text = _answer(session)
+    assert "эта команда доступна" in text and str(USER) in text

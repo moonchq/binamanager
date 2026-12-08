@@ -86,12 +86,12 @@ async def group_status(message: Message, app: AppContext) -> None:
 
 @router.message(Command("help"))
 async def group_help(message: Message, app: AppContext) -> None:
-    """Справку видит только тот, кто спросил (эфемерное сообщение), чат не засоряется."""
+    """Справка видна всем; через минуту она и команда удаляются."""
     if message.from_user is None or message.sender_chat is not None:
         return
     text = texts.help_group(app.bot_username, app.help_url)
-    if not await app.gw.send_ephemeral(message.chat.id, message.from_user.id, text):
-        await app.tidy.transient(message.chat.id, text, delay=20)
+    await app.tidy.transient(message.chat.id, text, delay=60)
+    app.tidy.later(message.chat.id, message.message_id, 60)
 
 
 @router.message()

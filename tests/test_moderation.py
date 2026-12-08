@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import time
 
-from aiogram.methods import BanChatMember, DeleteMessage, RestrictChatMember, SendMessage, UnbanChatMember
+from aiogram.methods import BanChatMember, DeleteMessage, RestrictChatMember, SendMessage, SendRichMessage, UnbanChatMember
 from aiogram.types import Chat, Message, MessageEntity, User
 
 from bot.services.moderation import format_duration, parse
@@ -39,6 +39,17 @@ def _victim_message(mid: int = 100, user_id: int = USER) -> Message:
 
 def _ephemeral(session) -> list[SendMessage]:
     return [m for m in session.of(SendMessage) if m.ephemeral_message_parameters is not None]
+
+
+def _replies(session) -> list[str]:
+    """Тексты, которые бот написал в группу для всех (обычные и rich)."""
+    out = []
+    for c in session.calls:
+        if isinstance(c, SendMessage) and c.chat_id == GROUP and c.ephemeral_message_parameters is None:
+            out.append(c.text)
+        elif isinstance(c, SendRichMessage) and c.chat_id == GROUP:
+            out.append(c.rich_message.html)
+    return out
 
 
 # ---------- разбор ----------
@@ -86,8 +97,7 @@ async def test_unknown_username_answers_only_to_admin(world):
     session, app, feed, message = world
     await feed(_group_msg(ADMIN, "бан @nobody_here", 302))
     assert session.of(BanChatMember) == []
-    eph = _ephemeral(session)[-1]
-    assert eph.ephemeral_message_parameters.receiver_user_id == ADMIN and "username" in eph.text
+    assert _ephemeral(session) == [] and "username" in _replies(session)[-1]
 
 
 async def test_ban_forever_by_id_and_unban(world):
@@ -140,13 +150,13 @@ async def test_non_admin_command_is_ordinary_message(world):
 async def test_word_without_target_is_just_speech(world):
     session, app, feed, message = world
     await feed(_group_msg(ADMIN, "бан это крайняя мера", 311))
-    assert session.of(BanChatMember) == [] and _ephemeral(session) == []
+    assert session.of(BanChatMember) == [] and _replies(session) == []
 
 
 async def test_explicit_command_without_target_explains(world):
     session, app, feed, message = world
     await feed(_group_msg(ADMIN, "/ban", 312))
-    assert "Ответьте" in _ephemeral(session)[-1].text
+    assert "Ответьте" in _replies(session)[-1]
 
 
 async def test_admin_cannot_be_punished(world):
@@ -154,7 +164,7 @@ async def test_admin_cannot_be_punished(world):
     session.statuses[(GROUP, ADMIN2)] = "administrator"
     await feed(_group_msg(ADMIN, "мут", 313, reply=_victim_message(user_id=ADMIN2)))
     assert session.of(RestrictChatMember) == []
-    assert "администратору" in _ephemeral(session)[-1].text
+    assert "администратору" in _replies(session)[-1]
 
 
 async def test_bot_itself_cannot_be_banned(world):

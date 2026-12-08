@@ -240,6 +240,7 @@ def mod_done(action: str, target: str, duration: str = "", reason: str = "", ext
         "untrust": f"{ce.SHIELD} {target} убран из доверенных.",
         "promote": f"{ce.PERSON_ADD} {target} теперь {extra}.",
         "demote": f"{ce.PERSON} {target} лишён ранга.",
+        "lower": f"{ce.PERSON} {target} понижен до ранга «{extra}».",
     }
     text = lines[action]
     if reason:
@@ -330,9 +331,11 @@ MOD_OWNER_FIXED = "Владельца группы нельзя назначит
 MOD_NO_REPLY = "Ответьте этой командой на сообщение, которое нужно удалить."
 MOD_FAILED = "Telegram не выполнил действие. Проверьте права бота в группе."
 MOD_RANK_USAGE = (
-    "Какой ранг? <code>назначить @user модератор</code> — или <code>админ</code>, <code>главный</code>, "
-    "<code>заместитель</code>."
+    "Какой ранг? Цифрой или словом: 1 — модератор, 2 — админ, 3 — ст. админ, 4 — заместитель. "
+    "Например: <code>повысить 2</code> ответом на сообщение."
 )
+MOD_RANK_TOP = "Выше заместителя повысить нельзя."
+MOD_NOT_LOWER = "Это не понижение: укажите ранг ниже нынешнего."
 
 
 def mod_cant_assign(allowed: str) -> str:
@@ -526,9 +529,9 @@ def ranks_view(group: Group, members, titles) -> str:
     return (
         f"<h4>{ce.PEOPLE} Ранги «{esc(group.title)}»</h4>"
         f"<table bordered striped compact><tr><th>Кто</th><th>Ранг</th></tr>{rows}</table>"
-        "<p>Назначить — в группе ответом на сообщение человека: <code>назначить модератор</code>, "
-        "<code>назначить админ</code>, <code>назначить главный</code>, <code>назначить заместитель</code>. "
-        "Снять: <code>снять ранг</code>.</p>"
+        "<p>В группе ответом на сообщение человека: <code>повысить 1</code> — модератор, <code>2</code> — админ, "
+        "<code>3</code> — ст. админ, <code>4</code> — заместитель. <code>повысить</code> / <code>понизить</code> "
+        "без цифры — на одну ступень, <code>снять ранг</code> — совсем.</p>"
         "<footer>Владелец — создатель группы. Заместитель может всё, что владелец; главный администратор — "
         "все команды и эти настройки; администратор — бан, кик, мут; модератор — мут до 1 дня, удаление, варны.</footer>"
     )

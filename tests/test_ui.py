@@ -100,11 +100,11 @@ async def test_inline_search(world):
     assert answer.results[0].title == "Бан"
 
 
-async def test_group_help_is_ephemeral(world):
+async def test_group_help_is_public_and_tidied(world):
     session, app, feed, message = world
     await feed(message(GROUP, USER, "/help"))
-    eph = [m for m in session.of(SendMessage) if m.ephemeral_message_parameters]
-    assert eph and eph[-1].ephemeral_message_parameters.receiver_user_id == USER
+    assert not [m for m in session.of(SendMessage) if m.ephemeral_message_parameters]
+    assert app.tidy._timers  # ответ и команда удалятся сами
 
 
 def test_telegraph_page_has_contents_with_anchors():
