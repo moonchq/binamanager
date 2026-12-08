@@ -15,6 +15,7 @@ from aiogram.methods import (
 from aiogram.types import CallbackQuery, Chat, Message, User
 import datetime as dt
 
+from bot import texts
 from bot.services.moderation import parse
 from bot.services.ranks import Rank, can_act_on, can_assign, parse_rank
 
@@ -147,6 +148,8 @@ async def test_rank_hierarchy(world):
     n = len(session.of(RestrictChatMember))
     await feed(_group_msg(MOD, "мут", 423, reply=_victim_message(user_id=MOD + 100)))
     assert len(session.of(RestrictChatMember)) == n
+    await feed(_group_msg(MOD, "бан", 426, reply=_victim_message(user_id=MOD + 100)))
+    assert texts.mod_target_higher("ban")[1:] in _answer(session)
     # владельца понизить нельзя
     await feed(_group_msg(HEAD, "снять ранг", 424, reply=_victim_message(user_id=ADMIN)))
     assert await app.ranks.of(GROUP, ADMIN) == Rank.OWNER
@@ -462,8 +465,6 @@ async def test_add_back_sends_dm_and_refuses_members(world):
 async def test_head_cannot_open_panel(world):
     session, app, feed, message = world
     from aiogram.methods import AnswerCallbackQuery
-
-    from bot import texts
 
     from .test_buttons import _cb
     await app.repo.set_rank(GROUP, HEAD, Rank.HEAD, ADMIN)

@@ -164,7 +164,7 @@ async def test_admin_cannot_be_punished(world):
     session.statuses[(GROUP, ADMIN2)] = "administrator"
     await feed(_group_msg(ADMIN, "мут", 313, reply=_victim_message(user_id=ADMIN2)))
     assert session.of(RestrictChatMember) == []
-    assert "администратору" in _replies(session)[-1]
+    assert "нельзя замутить администратора группы" in _replies(session)[-1]
 
 
 async def test_bot_itself_cannot_be_banned(world):

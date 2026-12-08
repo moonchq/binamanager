@@ -163,15 +163,15 @@ async def _bot_allowed(app: AppContext, chat_id: int, right: str | None) -> str 
     return None
 
 
-async def _protected(app: AppContext, chat_id: int, actor_rank: Rank, target_id: int) -> str | None:
+async def _protected(app: AppContext, chat_id: int, action: str, actor_rank: Rank, target_id: int) -> str | None:
     """Можно ли наказать цель: не бот, ранг ниже, не администратор Telegram."""
     if target_id == app.gw.bot_id:
-        return texts.MOD_PROTECTED
+        return texts.mod_target_bot(action)
     if not can_act_on(actor_rank, await app.ranks.of(chat_id, target_id, fresh=True)):
-        return texts.MOD_TARGET_HIGHER
+        return texts.mod_target_higher(action)
     info = await app.perms.member(chat_id, target_id, fresh=True)
     if info is not None and info.is_admin:
-        return texts.MOD_PROTECTED  # Telegram не даёт ограничивать администраторов
+        return texts.mod_target_admin(action)  # Telegram не даёт ограничивать администраторов
     return None
 
 
@@ -268,7 +268,7 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
 
     target_id, target_name = target
     if action in PUNISHING:
-        problem = await _protected(app, chat_id, rank, target_id)
+        problem = await _protected(app, chat_id, action, rank, target_id)
         if problem:
             await _tell(app, message, problem)
             return
@@ -425,14 +425,14 @@ async def _set_rank(app: AppContext, message: Message, cmd: ModCommand, rank: Ra
     chat_id = message.chat.id
     target_id, target_name = target
     if target_id == app.gw.bot_id:
-        await _tell(app, message, texts.MOD_PROTECTED)
+        await _tell(app, message, texts.mod_target_bot(cmd.action))
         return
     target_rank = await app.ranks.of(chat_id, target_id, fresh=True)
     if target_rank >= Rank.OWNER:
         await _tell(app, message, texts.MOD_OWNER_FIXED)
         return
     if not can_act_on(rank, target_rank):
-        await _tell(app, message, texts.MOD_TARGET_HIGHER)
+        await _tell(app, message, texts.mod_target_higher(cmd.action))
         return
     who = mention(target_id, target_name)
     if cmd.action == "promote":
@@ -527,7 +527,7 @@ async def _add_back(app: AppContext, message: Message, rank: Rank, target: tuple
     target_id, target_name = target
     actor = message.from_user
     if target_id == app.gw.bot_id:
-        await _tell(app, message, texts.MOD_PROTECTED)
+        await _tell(app, message, texts.mod_target_bot("add"))
         return
     info = await app.perms.member(chat_id, target_id, fresh=True)
     if info is not None and info.is_member:
