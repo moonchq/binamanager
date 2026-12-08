@@ -296,3 +296,31 @@ async def test_owner_setup_and_panel_without_group_rights(tmp_path):
         assert not any(a.show_alert for a in session.of(AnswerCallbackQuery))
     finally:
         await engine.dispose()
+
+
+async def test_asks_again_after_unsubscribing(world):
+    """Подписался → написал → отписался: бот снова просит подписаться, а не удаляет молча."""
+    from aiogram.types import ChatMemberLeft, ChatMemberMember, ChatMemberUpdated
+
+    session, app, feed, message = world
+    user = User(id=USER, is_bot=False, first_name="Иван")
+
+    def channel_event(old, new) -> dict:
+        return {"chat_member": ChatMemberUpdated(
+            chat=Chat(id=CHANNEL, type="channel", title="Канал"), from_user=user, date=dt.datetime.now(),
+            old_chat_member=old(user=user), new_chat_member=new(user=user))}
+
+    def asks() -> int:
+        return len([m for m in session.of(SendMessage) if m.chat_id == GROUP and "подпиш" in m.text])
+
+    await feed(message(GROUP, USER, "1"))
+    assert asks() == 1
+    session.statuses[(CHANNEL, USER)] = "member"
+    await feed(channel_event(ChatMemberLeft, ChatMemberMember))
+    await feed(message(GROUP, USER, "2"))
+    assert len(session.of(DeleteMessage)) == 1  # подписан — сообщение осталось
+    session.statuses[(CHANNEL, USER)] = "left"
+    await feed(channel_event(ChatMemberMember, ChatMemberLeft))
+    app.guard._cooldowns.pop(("subg", GROUP))  # прошло больше 10 с — общая пауза группы истекла
+    await feed(message(GROUP, USER, "3"))
+    assert len(session.of(DeleteMessage)) == 2 and asks() == 2

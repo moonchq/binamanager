@@ -89,6 +89,9 @@ class GroupGuard:
                 await self.repo.mark_sub_block(m.group_id, m.user_id)
                 await self._sub_notice(group, m, missing)
                 return Verdict.BLOCKED_SUB
+            # Был подписан — пауза уведомления сбрасывается: если отпишется,
+            # бот снова попросит подписаться, а не удалит молча.
+            self._cooldowns.pop(("sub", m.group_id, m.user_id))
         return Verdict.OK
 
     async def _exempt(self, group_id: int, user_id: int) -> bool:
