@@ -10,6 +10,11 @@ from ..rich import mention
 from ..services.ranks import REQUIRED, Rank
 
 
+def menu(app: AppContext, user_id: int):
+    """Главное меню под полем ввода; у владельца бота — ещё «Админ-меню»."""
+    return keyboards.main_menu(app.perms.is_owner(user_id))
+
+
 async def render_status(app: AppContext, group: Group) -> str:
     since = app.repo.now() - 86400
     return texts.status(
@@ -59,6 +64,19 @@ async def ask_owner_to_connect(app: AppContext, chat_id: int) -> None:
     """Бота добавил не владелец — просим владельца подключить защиту."""
     await app.gw.send_message(chat_id, texts.group_added(await owner_mention(app, chat_id)),
                               keyboards.group_connect(chat_id))
+
+
+async def group_invite(app: AppContext, group: Group, username: str | None = None) -> str | None:
+    """Ссылка на группу: публичная — t.me/имя, иначе постоянное приглашение бота
+    (создаётся один раз и запоминается; нужно право «Пригласительные ссылки»)."""
+    if username:
+        return f"https://t.me/{username}"
+    if group.invite_link:
+        return group.invite_link
+    link = await app.gw.create_invite(group.chat_id, "Ссылка группы", None, None)
+    if link:
+        await app.repo.update_group(group.chat_id, invite_link=link)
+    return link
 
 
 async def can_configure(app: AppContext, chat_id: int, user_id: int) -> bool:

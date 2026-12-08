@@ -1,25 +1,33 @@
-"""Владелец бота (OWNER_IDS) сам себе.
+"""Владелец бота (OWNER_IDS): админ-меню (статистика, «я в группах», бэкап)
+и самообслуживание.
 
 В группах владелец бота — обычный участник: его проверяет защита, его можно
 замьютить, забанить, предупредить и понизить. Но он может сам с себя всё
 снять и сам поменять себе ранг — в личке: /me (или «я») → группа → кнопки.
 Каждое такое действие записывается в журнал группы, владелец группы может
-вернуть всё обратно."""
+вернуть всё обратно.
+
+Админ-меню — /admin, «админка» или кнопка «Админ-меню» внизу экрана (видна только владельцу)."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import os
+import time
 
-from aiogram import F, Router
+from aiogram import Bot, F, Router
 from aiogram.filters import Command, Filter
-from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardMarkup, Message
 
 from .. import emoji as ce
 from .. import keyboards as kb
 from .. import texts
+from ..backup import caption, make_backup
 from ..context import AppContext
 from ..rich import mention
 from ..services.ranks import TITLES, Rank
+from .common import group_invite
 
 log = logging.getLogger(__name__)
 router = Router(name="selfcare")
@@ -36,12 +44,18 @@ class OwnerDM(Filter):
 
 
 def _groups_kb(groups) -> InlineKeyboardMarkup:
-    return kb._kb([[kb._btn(g.title[:60] or str(g.chat_id), ce.PERSON, callback_data=f"me:{g.chat_id}")]
-                   for g in groups])
+    rows = []
+    for g in groups:
+        row = [kb._btn(g.title[:60] or str(g.chat_id), ce.PERSON, callback_data=f"me:{g.chat_id}")]
+        if g.invite_link:
+            row.append(kb._btn("Открыть", ce.PEOPLE, url=g.invite_link))
+        rows.append(row)
+    rows.append([kb._btn("Админ-меню", ce.GEAR, callback_data="ad:menu")])
+    return kb._kb(rows)
 
 
 def _card_kb(gid: int, rank: Rank, muted: bool, banned: bool, warns: int, trusted: bool,
-             invite: str | None = None) -> InlineKeyboardMarkup:
+             invite: str | None = None, link: str | None = None) -> InlineKeyboardMarkup:
     b = kb._btn
     rows = []
     fixes = []
@@ -55,6 +69,8 @@ def _card_kb(gid: int, rank: Rank, muted: bool, banned: bool, warns: int, truste
         rows.append(fixes)
     if invite:
         rows.append([b("Вернуться в группу", ce.PLUS, url=invite)])
+    elif link:
+        rows.append([b("Открыть группу", ce.PEOPLE, url=link)])
     if rank < Rank.OWNER:  # владелец группы в Telegram — ранг не меняется
         ranks = [(k, r) for k, r in RANKS.items() if r != rank]
         for i in range(0, len(ranks), 2):
@@ -85,7 +101,8 @@ async def _show_card(app: AppContext, chat_id: int, message_id: int | None, gid:
     group = await app.repo.get_group(gid)
     rank, muted, banned, warns, limit, trusted = await _state(app, gid, uid)
     text = texts.self_card(group.title, TITLES[rank], muted, banned, warns, limit, trusted)
-    markup = _card_kb(gid, rank, muted, banned, warns, trusted, invite)
+    link = None if invite else await group_invite(app, group)
+    markup = _card_kb(gid, rank, muted, banned, warns, trusted, invite, link)
     if message_id is None:
         await app.gw.send_message(chat_id, text, markup)
     else:
@@ -101,7 +118,7 @@ async def me(message: Message, app: AppContext) -> None:
     elif len(groups) == 1:
         await _show_card(app, message.chat.id, None, groups[0].chat_id, message.from_user.id)
     else:
-        await app.gw.send_message(message.chat.id, texts.self_groups(), _groups_kb(groups))
+        await app.gw.send_message(message.chat.id, texts.self_groups(groups), _groups_kb(groups))
 
 
 @router.callback_query(F.data == "me")
@@ -114,7 +131,8 @@ async def me_button(cb: CallbackQuery, app: AppContext) -> None:
     chat_id, mid = cb.message.chat.id, cb.message.message_id
     parts = cb.data.split(":")
     if len(parts) == 1:
-        await app.gw.edit_message(chat_id, mid, texts.self_groups(), _groups_kb(await app.repo.list_groups()))
+        groups = await app.repo.list_groups()
+        await app.gw.edit_message(chat_id, mid, texts.self_groups(groups), _groups_kb(groups))
         await cb.answer()
         return
     gid = int(parts[1])
@@ -177,3 +195,59 @@ async def _apply(app: AppContext, gid: int, cb: CallbackQuery, act: str) -> tupl
         f"Кто: {mention(uid, name)} (ID <code>{uid}</code>)", texts.SELF_NOTE, line]))
     log.info("Владелец бота %s сам себе в %s: %s", uid, gid, act)
     return texts.SELF_DONE[act], invite
+
+
+# ---------- админ-меню ----------
+ADMIN_WORDS = frozenset({"админка", "админ меню"})
+
+
+def _admin_kb() -> InlineKeyboardMarkup:
+    b = kb._btn
+    return kb._kb([
+        [b("Обновить", ce.GAUGE, callback_data="ad:menu")],
+        [b("Я в группах", ce.PERSON, callback_data="me"), b("Копия базы", ce.LIST, callback_data="ad:backup")],
+    ])
+
+
+def _memory_mb() -> float | None:
+    try:
+        with open("/proc/self/statm") as f:
+            pages = int(f.read().split()[1])
+        return pages * os.sysconf("SC_PAGE_SIZE") / 2**20
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+async def _admin_text(app: AppContext) -> str:
+    now = app.repo.now()
+    stats = await app.repo.bot_stats(now - 86400, now - 30 * 86400)
+    db_mb = app.db_path.stat().st_size / 2**20 if app.db_path and app.db_path.exists() else None
+    return texts.admin_menu(stats, time.monotonic() - app.started, _memory_mb(), db_mb)
+
+
+@router.message(OwnerDM(), Command("admin"))
+@router.message(OwnerDM(), F.text.func(kb.menu_text(kb.BTN_ADMIN)))
+@router.message(OwnerDM(), F.text.func(lambda t: t.strip().lower() in ADMIN_WORDS))
+async def admin_menu(message: Message, app: AppContext) -> None:
+    await app.gw.send_message(message.chat.id, await _admin_text(app), _admin_kb())
+
+
+@router.callback_query(F.data.startswith("ad:"))
+async def admin_button(cb: CallbackQuery, app: AppContext, bot: Bot) -> None:
+    if not app.perms.is_owner(cb.from_user.id) or cb.message is None or cb.message.chat.type != "private":
+        await cb.answer(texts.SELF_ONLY_OWNER, show_alert=True)
+        return
+    chat_id = cb.message.chat.id
+    if cb.data == "ad:menu":
+        await app.gw.edit_message(chat_id, cb.message.message_id, await _admin_text(app), _admin_kb())
+        await cb.answer()
+    elif cb.data == "ad:backup":
+        if app.db_path is None or not app.db_path.exists():
+            await cb.answer(texts.BACKUP_NO_DB, show_alert=True)
+            return
+        await cb.answer("Готовлю копию…")
+        path = await asyncio.to_thread(make_backup, app.db_path)
+        await bot.send_document(chat_id, FSInputFile(path), caption=caption(path))
+        log.info("Копия базы из админ-меню владельца %s: %s", cb.from_user.id, path.name)
+    else:
+        await cb.answer()

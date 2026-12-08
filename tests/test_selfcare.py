@@ -111,3 +111,31 @@ async def test_setup_hints_owner_to_take_rank(world):
     assert await admin_groups(app, OWNER) == []  # главному админу настройки недоступны
     await feed(_cb(OWNER, f"me:{GROUP}:r4"))
     assert [g.chat_id for g in await admin_groups(app, OWNER)] == [GROUP]
+
+
+async def test_admin_menu_with_stats(world):
+    session, app, feed, message = world
+    app.perms.owner_ids = frozenset({OWNER})
+    await app.repo.add_punishment(GROUP, USER, "ad", "реклама")
+    await feed(_private(OWNER, text="/admin"))
+    menu = [m for m in session.of(SendRichMessage) if m.chat_id == OWNER][-1]
+    html = menu.rich_message.html
+    assert "Админ-меню" in html and "<tr><td>Групп подключено</td><td>1</td></tr>" in html
+    assert "<tr><td>Рекламы удалено</td><td>1</td></tr>" in html
+    datas = [b.callback_data for row in menu.reply_markup.inline_keyboard for b in row]
+    assert datas == ["ad:menu", "me", "ad:backup"]
+    # Чужой не откроет.
+    await feed(_cb(USER, "ad:menu"))
+    assert texts.SELF_ONLY_OWNER in [a.text for a in session.of(AnswerCallbackQuery) if a.show_alert]
+
+
+async def test_owner_menu_button_and_group_link_in_me(world):
+    session, app, feed, message = world
+    from bot import keyboards as kb
+    assert kb.BTN_ADMIN in str(kb.main_menu(True)) and kb.BTN_ADMIN not in str(kb.main_menu(False))
+    app.perms.owner_ids = frozenset({OWNER})
+    await feed(_private(OWNER, text="/me"))
+    card = [m for m in session.of(SendRichMessage) if m.chat_id == OWNER][-1]
+    urls = [b.url for row in card.reply_markup.inline_keyboard for b in row if b.url]
+    link = (await app.repo.get_group(GROUP)).invite_link
+    assert link and urls == [link]

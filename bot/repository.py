@@ -390,6 +390,26 @@ class Repository:
         async with self._sm() as s:
             return int(await s.scalar(q) or 0)
 
+    # ---------- статистика бота (админ-меню владельца) ----------
+    async def bot_stats(self, since: int, active_since: int) -> dict[str, int]:
+        """Цифры по всем группам: сколько групп, кто запускал бота, активные люди,
+        наказания с момента since по видам."""
+        async with self._sm() as s:
+            out = {
+                "groups": int(await s.scalar(select(func.count()).select_from(Group)) or 0),
+                "users": int(await s.scalar(select(func.count()).select_from(BotUser)) or 0),
+                "active": int(await s.scalar(
+                    select(func.count(func.distinct(GroupMember.user_id))).where(GroupMember.last_seen >= active_since)
+                ) or 0),
+                "warns": int(await s.scalar(select(func.count()).select_from(Warn).where(Warn.created_at >= since))
+                             or 0),
+            }
+            rows = await s.execute(select(Punishment.kind, func.count()).where(Punishment.created_at >= since)
+                                   .group_by(Punishment.kind))
+            for kind, n in rows.all():
+                out[kind] = int(n)
+        return out
+
     # ---------- кто писал в группе (для /all) ----------
     async def note_member(self, group_id: int, user_id: int, name: str) -> None:
         """Запомнить, что человек писал. В БД — не чаще раза в SEEN_EVERY на человека."""

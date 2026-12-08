@@ -792,11 +792,16 @@ SELF_SETUP_HINT = (
 )
 
 
-def self_groups() -> str:
+def self_groups(groups=()) -> str:
+    items = "".join(
+        f"<li><a href=\"{esc(g.invite_link)}\">{esc(g.title)}</a></li>" if g.invite_link else f"<li>{esc(g.title)}</li>"
+        for g in groups
+    )
     return (
         f"<h4>{ce.PERSON} Я в группах</h4>"
         "<p>В группах вы обычный участник: вас можно наказать и понизить. "
         "Здесь можно снять с себя мут, бан и предупреждения и поменять себе ранг.</p>"
+        + (f"<ul>{items}</ul>" if items else "")
     )
 
 
@@ -871,3 +876,33 @@ ALL_NOBODY = "Пока некого звать: бот знает только �
 
 def all_wait(minutes: int) -> str:
     return f"Всех уже звали недавно. Ещё раз — через {minutes} мин."
+
+
+# ---------- админ-меню владельца бота ----------
+def admin_menu(stats: dict[str, int], uptime: float, memory_mb: float | None, db_mb: float | None) -> str:
+    def n(key: str) -> int:
+        return stats.get(key, 0)
+    system = f"работаю {_uptime(uptime)}"
+    if memory_mb is not None:
+        system += f" · память {memory_mb:.0f} МБ"
+    if db_mb is not None:
+        system += f" · база {db_mb:.1f} МБ"
+    rows = [
+        ("Групп подключено", n("groups")),
+        ("Запустили бота", n("users")),
+        ("Писали в группах за 30 дней", n("active")),
+    ]
+    day = [
+        ("Мутов", n("mod_mute") + n("mute")), ("Банов", n("mod_ban")), ("Киков", n("mod_kick")),
+        ("Предупреждений", n("warns")), ("CAPTCHA", n("captcha") + n("captcha_failed")),
+        ("Рекламы удалено", n("ad")),
+    ]
+    table = "".join(f"<tr><td>{t}</td><td>{v}</td></tr>" for t, v in rows)
+    table24 = "".join(f"<tr><td>{t}</td><td>{v}</td></tr>" for t, v in day)
+    return (
+        f"<h4>{ce.LOCK} Админ-меню</h4>"
+        f"<table bordered striped compact>{table}</table>"
+        f"<p><b>За 24 часа во всех группах</b></p>"
+        f"<table bordered striped compact>{table24}</table>"
+        f"<footer>{system}</footer>"
+    )

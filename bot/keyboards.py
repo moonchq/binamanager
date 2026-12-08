@@ -32,6 +32,7 @@ BTN_GROUPS = "Мои группы"
 BTN_STATUS = "Статус"
 BTN_CONNECT = "Подключить группу"
 BTN_HELP = "Помощь"
+BTN_ADMIN = "Админ-меню"
 BTN_CANCEL = "Отмена"
 BTN_PICK_CHANNEL = "Выбрать канал"
 BTN_PICK_GROUP = "Выбрать группу"
@@ -105,22 +106,23 @@ def _reply(rows: list[list[KeyboardButton]], placeholder: str) -> ReplyKeyboardM
     )
 
 
-def main_menu() -> ReplyKeyboardMarkup:
-    return _reply(
-        [
-            [_key(BTN_GROUPS, ce.GEAR), _key(BTN_STATUS, ce.GAUGE)],
-            [_key(
-                BTN_CONNECT, ce.PLUS,
-                request_chat=KeyboardButtonRequestChat(
-                    request_id=REQ_CONNECT_GROUP, chat_is_channel=False,
-                    user_administrator_rights=GROUP_RIGHTS, bot_administrator_rights=GROUP_RIGHTS,
-                    request_title=True,
-                ),
-            )],
-            [_key(BTN_HELP, ce.INFO)],
-        ],
-        "Выберите действие",
-    )
+def main_menu(owner: bool = False) -> ReplyKeyboardMarkup:
+    """owner — владелец бота: внизу ещё кнопка «Админ-меню»."""
+    rows = [
+        [_key(BTN_GROUPS, ce.GEAR), _key(BTN_STATUS, ce.GAUGE)],
+        [_key(
+            BTN_CONNECT, ce.PLUS,
+            request_chat=KeyboardButtonRequestChat(
+                request_id=REQ_CONNECT_GROUP, chat_is_channel=False,
+                user_administrator_rights=GROUP_RIGHTS, bot_administrator_rights=GROUP_RIGHTS,
+                request_title=True,
+            ),
+        )],
+        [_key(BTN_HELP, ce.INFO)],
+    ]
+    if owner:
+        rows.append([_key(BTN_ADMIN, ce.LOCK)])
+    return _reply(rows, "Выберите действие")
 
 
 def pick_resource() -> ReplyKeyboardMarkup:

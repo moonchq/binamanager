@@ -21,10 +21,10 @@ from .. import keyboards as kb
 from .. import texts
 from ..backup import caption, make_backup
 from ..context import AppContext
-from ..models import Group
 from ..rich import mention
 from ..services.cache import TTLCache
 from ..services.ranks import Rank
+from .common import group_invite
 
 log = logging.getLogger(__name__)
 router = Router(name="service")
@@ -118,19 +118,6 @@ class LinkFilter(Filter):
         return words in LINK_WORDS
 
 
-async def _invite_link(app: AppContext, message: Message, group: Group) -> str | None:
-    """Публичная группа — t.me/имя; закрытая — постоянная ссылка-приглашение бота
-    (создаётся один раз и запоминается)."""
-    if message.chat.username:
-        return f"https://t.me/{message.chat.username}"
-    if group.invite_link:
-        return group.invite_link
-    link = await app.gw.create_invite(group.chat_id, "Ссылка группы", None, None)
-    if link:
-        await app.repo.update_group(group.chat_id, invite_link=link)
-    return link
-
-
 @router.message(LinkFilter())
 async def group_link(message: Message, app: AppContext) -> None:
     chat_id, uid = message.chat.id, message.from_user.id
@@ -146,7 +133,7 @@ async def group_link(message: Message, app: AppContext) -> None:
             raise SkipHandler()  # не подписан — ссылку не даём, сообщением займётся защита
         _link_pauses.set(chat_id, True, LINK_PAUSE)
 
-    link = await _invite_link(app, message, group)
+    link = await group_invite(app, group, message.chat.username)
     title = message.chat.title or group.title
     reply = message.reply_to_message
     target = reply.from_user if (reply is not None and reply.sender_chat is None and reply.from_user is not None

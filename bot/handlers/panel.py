@@ -14,7 +14,7 @@ from .. import texts
 from ..context import AppContext
 from ..services.permissions import missing_group_rights
 from ..services.ranks import TITLES
-from .common import admin_groups, can_configure, connect_group, is_group_owner, render_status
+from .common import admin_groups, can_configure, connect_group, is_group_owner, menu, render_status
 from .private import PICKER_STATES, PanelInput, validate_captcha, validate_mute
 
 log = logging.getLogger(__name__)
@@ -57,7 +57,7 @@ async def _leave_input(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
         return
     await state.clear()
     if current in PICKER_STATES:
-        await app.tidy.anchor(cb.message.chat.id, texts.CANCELLED, kb.main_menu())
+        await app.tidy.anchor(cb.message.chat.id, texts.CANCELLED, menu(app, cb.from_user.id))
 
 
 # ---------- группа: кнопка «Подключить защиту» ----------

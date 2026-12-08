@@ -24,7 +24,7 @@ from ..services.captcha import Issue
 from ..services.permissions import missing_group_rights
 from ..services.resources import ResourceError, parse_identifier, resolve
 from ..services.moderation import parse as parse_command
-from .common import admin_groups, can_configure, connect_group, is_group_owner, render_status
+from .common import admin_groups, can_configure, connect_group, is_group_owner, menu, render_status
 
 log = logging.getLogger(__name__)
 router = Router(name="private")
@@ -63,7 +63,7 @@ async def _back_to_panel(message: Message, app: AppContext, state: FSMContext, g
     picker = await state.get_state() in PICKER_STATES
     await state.clear()
     if picker:
-        await app.tidy.anchor(message.chat.id, note, kb.main_menu())
+        await app.tidy.anchor(message.chat.id, note, menu(app, message.chat.id))
     else:
         await app.tidy.transient(message.chat.id, note)
     await send_panel(app, message.chat.id, gid)
@@ -108,14 +108,14 @@ async def start(message: Message, command: CommandObject, app: AppContext, state
 async def _welcome(app: AppContext, user_id: int) -> None:
     """Приветствие с главным меню — постоянное сообщение; прежние
     служебные строки больше не нужны."""
-    await app.gw.send_message(user_id, texts.welcome_generic(app.bot_username), kb.main_menu())
+    await app.gw.send_message(user_id, texts.welcome_generic(app.bot_username), menu(app, user_id))
     await app.tidy.reset(user_id)
 
 
 async def _start_captcha(app: AppContext, group_id: int, user_id: int) -> None:
     group = await app.repo.get_group(group_id)
     if group is None or await app.repo.get_flood_state(group_id, user_id) != "suspicious":
-        await app.tidy.anchor(user_id, texts.CAPTCHA_NOT_NEEDED, kb.main_menu())
+        await app.tidy.anchor(user_id, texts.CAPTCHA_NOT_NEEDED, menu(app, user_id))
         return
     result = await app.captcha.issue(group_id, user_id, group.title, force=True)
     if result is Issue.LIMIT:
@@ -130,7 +130,7 @@ async def cancel(message: Message, app: AppContext, state: FSMContext) -> None:
     await state.clear()
     if picker:
         # Вместо кнопок выбора — снова главное меню.
-        await app.tidy.anchor(message.chat.id, texts.CANCELLED, kb.main_menu())
+        await app.tidy.anchor(message.chat.id, texts.CANCELLED, menu(app, message.chat.id))
     else:
         await app.tidy.transient(message.chat.id, texts.CANCELLED)
 
@@ -194,7 +194,7 @@ async def my_groups(message: Message, app: AppContext, state: FSMContext) -> Non
         # Владелец бота — обычный участник: в части групп у него нет ранга для настроек.
         await app.gw.send_message(message.chat.id, texts.SELF_SETUP_HINT)
     if not groups:
-        await app.tidy.anchor(message.chat.id, texts.NO_GROUPS, kb.main_menu())
+        await app.tidy.anchor(message.chat.id, texts.NO_GROUPS, menu(app, message.chat.id))
         return
     if len(groups) == 1:
         await send_panel(app, message.chat.id, groups[0].chat_id)
@@ -208,7 +208,7 @@ async def status(message: Message, app: AppContext, state: FSMContext) -> None:
     await state.clear()
     groups = await admin_groups(app, message.from_user.id)
     if not groups:
-        await app.tidy.anchor(message.chat.id, texts.NO_GROUPS, kb.main_menu())
+        await app.tidy.anchor(message.chat.id, texts.NO_GROUPS, menu(app, message.chat.id))
         return
     for group in groups[:5]:
         await app.gw.send_message(message.chat.id, await render_status(app, group), kb.back(group.chat_id))
@@ -289,7 +289,7 @@ async def _target_group(message: Message, app: AppContext, state: FSMContext) ->
         picker = await state.get_state() in PICKER_STATES
         await state.clear()
         if picker:
-            await app.tidy.anchor(message.chat.id, texts.NOT_SETTINGS, kb.main_menu())
+            await app.tidy.anchor(message.chat.id, texts.NOT_SETTINGS, menu(app, message.chat.id))
         else:
             await app.tidy.transient(message.chat.id, texts.NOT_SETTINGS)
         return None
