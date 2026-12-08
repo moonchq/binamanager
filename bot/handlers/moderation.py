@@ -55,11 +55,13 @@ async def remove_bot_ad(app: AppContext, message: Message) -> bool:
         return False
     sender = message.from_user
     author = sender if sender is not None and sender.is_bot else message.via_bot
-    # Доверенные боты и боты-администраторы группы не проверяются. Если реклама
-    # отправлена человеком через inline-бота, а этот человек админ/доверенный — тоже.
-    for uid in {author.id, sender.id if sender else author.id}:
-        if await app.repo.is_trusted(group.chat_id, uid) or await app.perms.is_admin(group.chat_id, uid):
-            return False
+    # Администраторы-люди доверенные автоматически, боты — только если их явно
+    # добавили в доверенные (права администратора у бота не освобождают от проверки).
+    if await app.repo.is_trusted(group.chat_id, author.id):
+        return False
+    if sender is not None and not sender.is_bot and (
+            await app.repo.is_trusted(group.chat_id, sender.id) or await app.perms.is_admin(group.chat_id, sender.id)):
+        return False  # человек-админ или доверенный сам выбрал inline-результат
     # Ссылки на самого бота, inline-бота, эту группу и на нас — не чужие.
     own = {n.lower() for n in (author.username, sender.username if sender else None,
                                message.chat.username, app.bot_username) if n}

@@ -203,14 +203,21 @@ async def test_switch_off_in_panel(world):
     assert 419 not in _deleted(session)
 
 
-async def test_trusted_and_admin_bots_are_exempt(world):
+async def test_trusted_bots_exempt_admin_bots_not(world):
     session, app, feed, message = world
     await app.repo.add_trusted(GROUP, AD_BOT.id, ADMIN)
     await feed({"message": _msg("Казино, подпишись t.me/promo", mid=420)})
+    assert 420 not in _deleted(session)
+    # Бот-администратор не доверенный автоматически — проверяется.
     admin_bot = User(id=5550002, is_bot=True, first_name="Helper")
-    session.statuses[(GROUP, admin_bot.id)] = "creator"
+    session.statuses[(GROUP, admin_bot.id)] = "administrator"
     await feed({"message": _msg("Скидка и бонус! https://example.com", sender=admin_bot, mid=421)})
-    assert not ({420, 421} & _deleted(session))
+    assert 421 in _deleted(session)
+    # Человек-админ через inline-бота — доверенный.
+    human_admin = User(id=ADMIN, is_bot=False, first_name="Админ")
+    await feed({"message": _msg("Казино! Бонус каждому", sender=human_admin, via=User(
+        id=5550003, is_bot=True, first_name="Inline"), mid=423)})
+    assert 423 not in _deleted(session)
 
 
 async def test_ad_added_by_edit_is_deleted(world):
