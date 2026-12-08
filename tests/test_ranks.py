@@ -379,3 +379,79 @@ async def test_manual_ban_in_telegram_goes_to_banlist(world):
         old_chat_member=ChatMemberBanned(user=victim, until_date=0),
         new_chat_member=ChatMemberLeft(user=victim))})
     assert await app.repo.active_bans(GROUP) == []
+
+
+# ---------- мутлист, предлист, вернуть участника ----------
+def test_every_command_has_a_hint():
+    from bot import help_docs
+    from bot.services.moderation import ALIASES
+    assert set(ALIASES) <= set(help_docs.BY_ACTION)
+
+
+async def test_mutelist_and_warnlist(world):
+    session, app, feed, message = world
+    await app.repo.set_rank(GROUP, MOD, Rank.MODERATOR, ADMIN)
+    await feed(_group_msg(ADMIN, "мут 2ч флуд", 500, reply=_victim_message(user_id=USER)))
+    await feed(_group_msg(ADMIN, "пред оффтоп", 501, reply=_victim_message(user_id=TGADMIN)))
+    await feed(_group_msg(MOD, "мутлист", 502))
+    text = _answer(session)
+    assert "Мутлист: 1" in text and "флуд" in text and "ещё 2 часа" in text
+    await feed(_group_msg(MOD, "предлист", 503))
+    text = _answer(session)
+    assert "Предупреждения: 1" in text and "1/3" in text and "оффтоп" in text
+    # банлист — только кто может банить
+    await feed(_group_msg(MOD, "банлист", 504))
+    assert "Администратор" in _answer(session)
+    # размут убирает из мутлиста
+    await feed(_group_msg(ADMIN, "размут", 505, reply=_victim_message(user_id=USER)))
+    assert await app.repo.active_mutes(GROUP) == []
+
+
+async def test_manual_mute_in_telegram_goes_to_mutelist(world):
+    from aiogram.types import ChatMemberMember, ChatMemberRestricted, ChatMemberUpdated
+    session, app, feed, message = world
+    victim = User(id=USER, is_bot=False, first_name="Вася")
+    chat = Chat(id=GROUP, type="supergroup", title="Группа")
+    flags = {k: False for k in ("can_send_messages", "can_send_audios", "can_send_documents", "can_send_photos",
+                                "can_send_videos", "can_send_video_notes", "can_send_voice_notes", "can_send_polls",
+                                "can_send_other_messages", "can_add_web_page_previews", "can_change_info",
+                                "can_invite_users", "can_pin_messages", "can_manage_topics", "can_react_to_messages",
+                                "can_edit_tag")}
+    muted = ChatMemberRestricted(user=victim, is_member=True, until_date=0, **flags)
+    await feed({"chat_member": ChatMemberUpdated(chat=chat, from_user=victim, date=dt.datetime.now(),
+                                                 old_chat_member=ChatMemberMember(user=victim), new_chat_member=muted)})
+    assert [m.user_id for m in await app.repo.active_mutes(GROUP)] == [USER]
+    await feed({"chat_member": ChatMemberUpdated(chat=chat, from_user=victim, date=dt.datetime.now(),
+                                                 old_chat_member=muted, new_chat_member=ChatMemberMember(user=victim))})
+    assert await app.repo.active_mutes(GROUP) == []
+
+
+async def test_add_back_banned_user(world):
+    from aiogram.methods import CreateChatInviteLink, UnbanChatMember
+    session, app, feed, message = world
+    await app.repo.set_rank(GROUP, MOD, Rank.MODERATOR, ADMIN)
+    session.statuses[(GROUP, USER)] = "kicked"
+    # модератор не может вернуть забаненного
+    await feed(_group_msg(MOD, "добавить", 510, reply=_victim_message(user_id=USER)))
+    assert "администратор и выше" in _answer(session) and session.of(UnbanChatMember) == []
+    # администратор — разбан и ссылка; человек не открывал личку — ссылку видит только админ
+    await feed(_group_msg(ADMIN, "доб", 511, reply=_victim_message(user_id=USER)))
+    assert session.of(UnbanChatMember)[-1].user_id == USER
+    link = session.of(CreateChatInviteLink)[-1]
+    assert link.member_limit == 1
+    assert "t.me/+inv" in _ephemeral(session)[-1].text
+    assert "разбанен и может вернуться" in _replies(session)[-1]
+
+
+async def test_add_back_sends_dm_and_refuses_members(world):
+    from aiogram.methods import CreateChatInviteLink
+    session, app, feed, message = world
+    await app.repo.mark_started(USER)
+    await feed(_group_msg(ADMIN, "вернуть", 520, reply=_victim_message(user_id=USER)))
+    dm = [m for m in session.of(SendMessage) if m.chat_id == USER][-1]
+    assert "пригласили вернуться" in dm.text and dm.reply_markup.inline_keyboard[0][0].url.startswith("https://t.me/+")
+    assert "приглашение отправлено ему в личку" in _replies(session)[-1]
+    n = len(session.of(CreateChatInviteLink))
+    session.statuses[(GROUP, USER)] = "member"
+    await feed(_group_msg(ADMIN, "добавить", 521, reply=_victim_message(user_id=USER)))
+    assert "и так в группе" in _answer(session) and len(session.of(CreateChatInviteLink)) == n

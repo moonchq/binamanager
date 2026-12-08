@@ -88,6 +88,9 @@ class FakeGateway:
         self.restricted.append((chat_id, user_id, until))
         return True
 
+    async def create_invite(self, chat_id: int, name: str, expire: int, member_limit: int = 1) -> str | None:
+        return f"https://t.me/+invite{chat_id}"
+
     async def edit_message(self, chat_id: int, message_id: int, text: str, keyboard=None) -> bool:
         self.edited.append((chat_id, message_id, text, keyboard))
         return True

@@ -145,6 +145,7 @@ class GroupGuard:
             await self._rights_alert(group)
             return
         await self.repo.add_punishment(m.group_id, m.user_id, "mute", "продолжение флуда", duration)
+        await self.repo.add_mute(m.group_id, m.user_id, m.user_name, until, "антифлуд")
         log.info("Мут: %s в %s на %s мин", m.user_id, m.group_id, group.mute_minutes)
         if self.journal is not None:
             await self.journal.write(group.chat_id, texts.log_flood_mute(group.title, m.user_id, m.user_name,

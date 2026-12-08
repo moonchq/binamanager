@@ -74,8 +74,8 @@ async def on_my_chat_member(event: ChatMemberUpdated, app: AppContext) -> None:
 
 
 async def _track_ban(app: AppContext, event: ChatMemberUpdated) -> None:
-    """Банлист: баны вручную в Telegram и другими ботами тоже попадают в список,
-    разбан (в том числе вручную) — убирает."""
+    """Банлист и мутлист: наказания вручную в Telegram и другими ботами тоже
+    попадают в списки, снятие (в том числе вручную) — убирает."""
     new, old = event.new_chat_member, event.old_chat_member
     user = new.user
     if new.status == "kicked":
@@ -85,3 +85,15 @@ async def _track_ban(app: AppContext, event: ChatMemberUpdated) -> None:
         await app.repo.add_ban(event.chat.id, user.id, user.full_name, ts if ts > 0 else 0, "", by, overwrite=False)
     elif old.status == "kicked":
         await app.repo.remove_ban(event.chat.id, user.id)
+    # Мутлист: «ограничен без права писать» — мут, вручную в Telegram тоже.
+    if _muted(new):
+        until = getattr(new, "until_date", None)
+        ts = int(until.timestamp()) if until else 0
+        by = event.from_user.id if event.from_user else None
+        await app.repo.add_mute(event.chat.id, user.id, user.full_name, ts if ts > 0 else 0, "", by, overwrite=False)
+    elif _muted(old):
+        await app.repo.remove_mute(event.chat.id, user.id)
+
+
+def _muted(member) -> bool:
+    return member.status == "restricted" and getattr(member, "can_send_messages", True) is False

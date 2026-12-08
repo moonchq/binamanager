@@ -212,16 +212,15 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
             await _tell(app, message, texts.mod_rank_low(TITLES[REQUIRED[action]]))
         raise SkipHandler()  # не модератор — обычное сообщение
 
-    if action in ("banlist", "amnesty"):
+    if action in ("banlist", "mutelist", "warnlist", "amnesty"):
         if (cmd.reason or cmd.username or cmd.user_id) and not cmd.explicit:
             raise SkipHandler()  # «баны тут редкость» — обычная речь
         if rank < REQUIRED[action]:
             await _tell(app, message, texts.mod_rank_low(TITLES[REQUIRED[action]]))
-        elif action == "banlist":
-            bans = await app.repo.active_bans(chat_id)
-            await _tell(app, message, texts.banlist(bans, app.repo.now()), info=True)
-        else:
+        elif action == "amnesty":
             await _amnesty_ask(app, message)
+        else:
+            await _tell(app, message, await _list_text(app, chat_id, action), info=True)
         return
 
     if action == "del":
@@ -244,6 +243,9 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
         return
     if action in ("promote", "demote"):
         await _set_rank(app, message, cmd, rank, target)
+        return
+    if action == "add":
+        await _add_back(app, message, rank, target)
         return
 
     target_id, target_name = target
@@ -276,9 +278,12 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
         duration = format_duration(seconds)
         if ok:
             await app.repo.add_punishment(chat_id, target_id, "mod_mute", cmd.reason, seconds or None)
+            await app.repo.add_mute(chat_id, target_id, _known_name(target_name), now + seconds if seconds else 0,
+                                    cmd.reason, actor.id)
     elif action == "unmute":
         ok = await app.gw.unrestrict(chat_id, target_id)
         if ok:
+            await app.repo.remove_mute(chat_id, target_id)
             app.flood.reset(chat_id, target_id)
             await app.repo.set_flood_state(chat_id, target_id, "normal")
     elif action == "ban":
@@ -344,7 +349,7 @@ async def _warn(app: AppContext, message: Message, cmd: ModCommand, target: tupl
     limit, minutes = await _warn_settings(app, chat_id)
     punishment = texts.punishment_label(minutes)
     now = app.repo.now()
-    await app.repo.add_warn(chat_id, target_id, message.from_user.id, cmd.reason)
+    await app.repo.add_warn(chat_id, target_id, message.from_user.id, cmd.reason, _known_name(target_name))
     count = len(await app.repo.active_warns(chat_id, target_id, now - WARN_TTL))
     if count < limit:
         await app.gw.send_message(chat_id, texts.warn_done(who, count, limit, punishment, cmd.reason))
@@ -365,6 +370,9 @@ async def _warn(app: AppContext, message: Message, cmd: ModCommand, target: tupl
     if kind == "mod_ban":
         await app.repo.add_ban(chat_id, target_id, _known_name(target_name), 0, "лимит предупреждений",
                                message.from_user.id)
+    else:
+        await app.repo.add_mute(chat_id, target_id, _known_name(target_name), now + minutes * 60,
+                                "лимит предупреждений", message.from_user.id)
     await app.gw.send_message(chat_id, texts.warn_limit_hit(who, limit, minutes))
     await _journal(app, message, "warn_limit", target, f"{limit}/{limit} предупреждений → {punishment}",
                    f"Причина: {cmd.reason}" if cmd.reason else "")
@@ -470,6 +478,68 @@ async def _info(app: AppContext, message: Message, cmd: ModCommand, rank: Rank) 
     limit, _ = await _warn_settings(app, chat_id)
     warns = await app.repo.active_warns(chat_id, target[0], app.repo.now() - WARN_TTL)
     await _tell(app, message, texts.warns_list(mention(*target), warns, limit), info=True)
+
+
+# ---------- списки ----------
+async def _list_text(app: AppContext, chat_id: int, action: str) -> str:
+    now = app.repo.now()
+    if action == "banlist":
+        return texts.banlist(await app.repo.active_bans(chat_id), now)
+    if action == "mutelist":
+        return texts.mutelist(await app.repo.active_mutes(chat_id), now)
+    limit, _ = await _warn_settings(app, chat_id)
+    return texts.warnlist(await app.repo.warned_members(chat_id, now - WARN_TTL), limit)
+
+
+# ---------- вернуть участника ----------
+INVITE_TTL = 86400
+
+
+async def _add_back(app: AppContext, message: Message, rank: Rank, target: tuple[int, str]) -> None:
+    """Telegram не даёт боту добавить человека самому. Поэтому: разбанить (если
+    забанен), сделать одноразовую ссылку на сутки и отдать её человеку в личку —
+    или тому, кто вернул, чтобы переслал."""
+    chat_id = message.chat.id
+    target_id, target_name = target
+    actor = message.from_user
+    if target_id == app.gw.bot_id:
+        await _tell(app, message, texts.MOD_PROTECTED)
+        return
+    info = await app.perms.member(chat_id, target_id, fresh=True)
+    if info is not None and info.is_member:
+        await _tell(app, message, texts.ADD_ALREADY)
+        return
+    banned = info is not None and info.status == "kicked"
+    if banned and rank < Rank.ADMIN:
+        await _tell(app, message, texts.ADD_BANNED_RANK)
+        return
+    rights = await app.perms.bot_rights(chat_id)
+    if not (rights and rights.can_invite_users):
+        await _tell(app, message, texts.mod_bot_rights("«Пригласительные ссылки»"))
+        return
+    if banned:
+        if not (rights.can_restrict_members and await app.gw.unban(chat_id, target_id)):
+            await _tell(app, message, texts.MOD_FAILED)
+            return
+        await app.repo.remove_ban(chat_id, target_id)
+    link = await app.gw.create_invite(chat_id, f"Возврат {target_id}", app.repo.now() + INVITE_TTL)
+    if link is None:
+        await _tell(app, message, texts.MOD_FAILED)
+        return
+
+    who = mention(target_id, target_name)
+    title = message.chat.title or ""
+    delivered_by = None  # None — ссылка ушла самому человеку
+    if not (await app.repo.has_started(target_id)
+            and await app.gw.send_message(target_id, texts.add_invite_dm(title), kb.join_link(link))):
+        delivered_by = mention(actor.id, _name(actor))
+        note = texts.add_link_for_admin(who, link)
+        if not await app.gw.send_ephemeral(chat_id, actor.id, note):
+            if not (await app.repo.has_started(actor.id) and await app.gw.send_message(actor.id, note)):
+                await app.tidy.transient(chat_id, note, delay=INFO_DELAY)
+    await app.gw.send_message(chat_id, texts.add_done(who, banned, delivered_by))
+    await _journal(app, message, "add", target, "Был забанен — разбанен" if banned else "")
+    log.info("Возврат %s в %s от %s (разбан: %s)", target_id, chat_id, actor.id, banned)
 
 
 # ---------- банлист и амнистия ----------

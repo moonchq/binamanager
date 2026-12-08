@@ -52,7 +52,9 @@ REQUIRED: dict[str, Rank] = {
     "trust": Rank.ADMIN, "untrust": Rank.ADMIN,
     "promote": Rank.ADMIN, "demote": Rank.ADMIN,
     "staff": Rank.NONE, "rank": Rank.NONE, "report": Rank.NONE,
-    "banlist": Rank.MODERATOR, "amnesty": Rank.HEAD,
+    # Списки видят те, кто может так наказывать: банлист — кто банит, мутлист — кто мутит.
+    "banlist": Rank.ADMIN, "mutelist": Rank.MODERATOR, "warnlist": Rank.MODERATOR, "amnesty": Rank.HEAD,
+    "add": Rank.MODERATOR,  # забаненного вернуть — только тот, кто может разбанить (ADMIN)
     "settings": Rank.HEAD,
     "status": Rank.ADMIN,
 }

@@ -311,6 +311,10 @@ def report_actions(group_id: int, user_id: int, message_id: int) -> InlineKeyboa
     ])
 
 
+def join_link(url: str) -> InlineKeyboardMarkup:
+    return _kb([[_btn("Вернуться в группу", ce.PERSON_ADD, url=url, style="primary")]])
+
+
 def amnesty_confirm(user_id: int) -> InlineKeyboardMarkup:
     return _kb([[
         _btn("Разбанить всех", ce.BADGE, callback_data=f"am:{user_id}:y", style="danger"),

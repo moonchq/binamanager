@@ -157,22 +157,29 @@ class Warn(Base):
     group_id: Mapped[int] = mapped_column(BigInteger)
     user_id: Mapped[int] = mapped_column(BigInteger)
     issued_by: Mapped[int] = mapped_column(BigInteger)
+    name: Mapped[str | None] = mapped_column(String(128), nullable=True)  # имя наказанного — для «предлист»
     reason: Mapped[str] = mapped_column(String(255), default="")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[int] = mapped_column(BigInteger)
 
 
-class Ban(Base):
-    """Кто сейчас забанен. Telegram не отдаёт боту список забаненных, поэтому
-    бот ведёт его сам: свои баны и события chat_member (баны вручную и другими
-    ботами). Временные баны после срока просто не показываются."""
-
-    __tablename__ = "bans"
+class _Sanction:
+    """Кто сейчас забанен или замьючен. Telegram не отдаёт боту такие списки,
+    поэтому бот ведёт их сам: свои наказания и события chat_member (вручную в
+    Telegram и другими ботами). Истёкшие по сроку просто не показываются."""
 
     group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     name: Mapped[str | None] = mapped_column(String(128), nullable=True)
     until: Mapped[int] = mapped_column(BigInteger, default=0)  # 0 — навсегда
     reason: Mapped[str] = mapped_column(String(255), default="")
-    banned_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    banned_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # кто наказал
     created_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class Ban(_Sanction, Base):
+    __tablename__ = "bans"
+
+
+class Mute(_Sanction, Base):
+    __tablename__ = "mutes"

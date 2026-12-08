@@ -77,6 +77,7 @@ class Gateway(Protocol):
     async def unban(self, chat_id: int, user_id: int) -> bool: ...
     async def send_ephemeral(self, chat_id: int, user_id: int, text: str) -> bool: ...
     async def list_admins(self, chat_id: int) -> list[AdminInfo]: ...
+    async def create_invite(self, chat_id: int, name: str, expire: int, member_limit: int = 1) -> str | None: ...
 
 
 # Все права участника: так Telegram снимает ограничения (мут) полностью,
@@ -165,6 +166,17 @@ class AiogramGateway:
         except (TelegramBadRequest, TelegramForbiddenError) as e:
             log.debug("edit %s/%s: %s", chat_id, message_id, e.message)
             return False
+
+    async def create_invite(self, chat_id: int, name: str, expire: int, member_limit: int = 1) -> str | None:
+        """Одноразовая ссылка-приглашение (нужно право «Пригласительные ссылки»)."""
+        try:
+            link = await self.bot.create_chat_invite_link(
+                chat_id, name=name[:32], expire_date=expire, member_limit=member_limit
+            )
+            return link.invite_link
+        except (TelegramBadRequest, TelegramForbiddenError) as e:
+            log.warning("createChatInviteLink %s: %s", chat_id, e.message)
+            return None
 
     async def unrestrict(self, chat_id: int, user_id: int) -> bool:
         try:

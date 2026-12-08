@@ -17,6 +17,7 @@ from .models import (
     KeyValue,
     KnownUser,
     MemberState,
+    Mute,
     Punishment,
     Resource,
     StaffRank,
@@ -107,6 +108,7 @@ class Repository:
                 (StaffRank, StaffRank.group_id),
                 (Warn, Warn.group_id),
                 (Ban, Ban.group_id),
+                (Mute, Mute.group_id),
             ):
                 await s.execute(update(model).where(col == old_id).values({col.key: new_id}))
         self._invalidate_all()
@@ -426,10 +428,11 @@ class Repository:
             return list(rows.all())
 
     # ---------- предупреждения ----------
-    async def add_warn(self, group_id: int, user_id: int, issued_by: int, reason: str) -> None:
+    async def add_warn(self, group_id: int, user_id: int, issued_by: int, reason: str,
+                       name: str | None = None) -> None:
         async with self._sm() as s, s.begin():
             s.add(Warn(group_id=group_id, user_id=user_id, issued_by=issued_by, reason=reason[:255],
-                       created_at=self.now()))
+                       name=(name or "")[:128] or None, created_at=self.now()))
 
     async def active_warns(self, group_id: int, user_id: int, since: int) -> list[Warn]:
         async with self._sm() as s:
@@ -481,34 +484,67 @@ class Repository:
         self._flood.clear()
         self._sub_block_at.clear()
 
-    # ---------- банлист ----------
-    async def add_ban(
-        self, group_id: int, user_id: int, name: str | None, until: int, reason: str = "",
-        banned_by: int | None = None, overwrite: bool = True,
-    ) -> None:
+    # ---------- банлист и мутлист ----------
+    async def add_ban(self, group_id: int, user_id: int, name: str | None, until: int, reason: str = "",
+                      banned_by: int | None = None, overwrite: bool = True) -> None:
+        await self._add_sanction(Ban, group_id, user_id, name, until, reason, banned_by, overwrite)
+
+    async def remove_ban(self, group_id: int, user_id: int) -> None:
+        await self._remove_sanction(Ban, group_id, user_id)
+
+    async def active_bans(self, group_id: int) -> list[Ban]:
+        return await self._active_sanctions(Ban, group_id)
+
+    async def add_mute(self, group_id: int, user_id: int, name: str | None, until: int, reason: str = "",
+                       muted_by: int | None = None, overwrite: bool = True) -> None:
+        await self._add_sanction(Mute, group_id, user_id, name, until, reason, muted_by, overwrite)
+
+    async def remove_mute(self, group_id: int, user_id: int) -> None:
+        await self._remove_sanction(Mute, group_id, user_id)
+
+    async def active_mutes(self, group_id: int) -> list[Mute]:
+        return await self._active_sanctions(Mute, group_id)
+
+    async def _add_sanction(self, model, group_id: int, user_id: int, name: str | None, until: int,
+                            reason: str, by: int | None, overwrite: bool) -> None:
         """overwrite=False — событие chat_member: не затирать причину и автора,
-        если бот уже записал бан сам."""
+        если бот уже записал наказание сам."""
         async with self._sm() as s, s.begin():
-            row = await s.get(Ban, (group_id, user_id))
+            row = await s.get(model, (group_id, user_id))
             if row is None:
-                s.add(Ban(group_id=group_id, user_id=user_id, name=(name or "")[:128] or None, until=until,
-                          reason=reason[:255], banned_by=banned_by, created_at=self.now()))
+                s.add(model(group_id=group_id, user_id=user_id, name=(name or "")[:128] or None, until=until,
+                            reason=reason[:255], banned_by=by, created_at=self.now()))
                 return
             row.until = until
             if name:
                 row.name = name[:128]
             if overwrite:
-                row.reason, row.banned_by, row.created_at = reason[:255], banned_by, self.now()
+                row.reason, row.banned_by, row.created_at = reason[:255], by, self.now()
 
-    async def remove_ban(self, group_id: int, user_id: int) -> None:
+    async def _remove_sanction(self, model, group_id: int, user_id: int) -> None:
         async with self._sm() as s, s.begin():
-            await s.execute(delete(Ban).where(Ban.group_id == group_id, Ban.user_id == user_id))
+            await s.execute(delete(model).where(model.group_id == group_id, model.user_id == user_id))
 
-    async def active_bans(self, group_id: int) -> list[Ban]:
+    async def _active_sanctions(self, model, group_id: int) -> list:
         now = self.now()
         async with self._sm() as s:
             rows = await s.scalars(
-                select(Ban).where(Ban.group_id == group_id, or_(Ban.until == 0, Ban.until > now))
-                .order_by(Ban.created_at.desc())
+                select(model).where(model.group_id == group_id, or_(model.until == 0, model.until > now))
+                .order_by(model.created_at.desc())
             )
             return list(rows)
+
+    # ---------- предлист ----------
+    async def warned_members(self, group_id: int, since: int) -> list[tuple[int, str | None, int, str]]:
+        """(user_id, имя, сколько действующих варнов, последняя причина), больше варнов — выше."""
+        async with self._sm() as s:
+            rows = list(await s.scalars(
+                select(Warn).where(Warn.group_id == group_id, Warn.active.is_(True), Warn.created_at >= since)
+                .order_by(Warn.created_at.desc())
+            ))
+        out: dict[int, list] = {}
+        for w in rows:
+            item = out.setdefault(w.user_id, [w.user_id, w.name, 0, w.reason])
+            item[2] += 1
+            item[1] = item[1] or w.name
+        return sorted((tuple(v) for v in out.values()), key=lambda v: -v[2])

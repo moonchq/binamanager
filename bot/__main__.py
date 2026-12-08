@@ -27,35 +27,20 @@ from .telegram_gateway import AiogramGateway, RateLimitMiddleware
 log = logging.getLogger("bot")
 
 # В личке всё доступно кнопками; команды — для привычки.
+# В меню «/» — только основное. Остальные команды работают и с /, и словами
+# (мут, бан, банлист…) — подсказка: «мут?», полный список — /help.
 PRIVATE_COMMANDS = [
     BotCommand(command="start", description="Главное меню"),
     BotCommand(command="help", description="Справка и поиск: /help мут"),
-    BotCommand(command="ping", description="Жив ли бот и как быстро отвечает"),
+    BotCommand(command="setup", description="Мои группы и настройки"),
+    BotCommand(command="status", description="Состояние защиты"),
 ]
-POLL_CONCURRENCY = 200
-
-# В группе у каждой команды есть русские алиасы без слэша: мут, бан, кик…
 GROUP_COMMANDS = [
-    BotCommand(command="report", description="Пожаловаться модераторам (ответом)"),
-    BotCommand(command="mute", description="Мут: без срока — 1 час, 30 — 30 часов, 30м"),
-    BotCommand(command="unmute", description="Снять мут"),
-    BotCommand(command="ban", description="Бан: без срока — навсегда"),
-    BotCommand(command="unban", description="Снять бан"),
-    BotCommand(command="kick", description="Исключить, можно вернуться"),
-    BotCommand(command="banlist", description="Кто забанен"),
-    BotCommand(command="amnesty", description="Разбанить всех"),
-    BotCommand(command="warn", description="Предупреждение"),
-    BotCommand(command="unwarn", description="Снять предупреждение"),
-    BotCommand(command="del", description="Удалить сообщение (ответом)"),
-    BotCommand(command="staff", description="Состав модерации"),
-    BotCommand(command="rank", description="Мой ранг"),
-    BotCommand(command="promote", description="Назначить ранг"),
-    BotCommand(command="demote", description="Снять ранг"),
+    BotCommand(command="help", description="Справка; подсказка по команде: мут?"),
     BotCommand(command="setup", description="Подключить защиту"),
     BotCommand(command="status", description="Состояние защиты"),
-    BotCommand(command="ping", description="Жив ли бот и как быстро отвечает"),
-    BotCommand(command="help", description="Справка; подсказка по команде: /mute?"),
 ]
+POLL_CONCURRENCY = 200
 
 
 async def on_error(event: ErrorEvent) -> bool:

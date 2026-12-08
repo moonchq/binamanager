@@ -295,17 +295,63 @@ def _left(seconds: int) -> str:
     return ""
 
 
-def banlist(bans, now: int) -> str:
-    if not bans:
-        return f"{ce.BADGE} Банлист пуст."
+def _sanction_rows(items, now: int) -> list[str]:
     rows = []
-    for i, b in enumerate(bans[:BANLIST_SHOW], 1):
+    for i, b in enumerate(items[:BANLIST_SHOW], 1):
         term = "навсегда" if not b.until else f"ещё {_left(b.until - now)}"
         reason = f" — {esc(b.reason)}" if b.reason else ""
         rows.append(f"{i}. {mention(b.user_id, b.name or f'ID {b.user_id}')} · <code>{b.user_id}</code> · {term}{reason}")
-    more = f"\n…и ещё {len(bans) - BANLIST_SHOW}" if len(bans) > BANLIST_SHOW else ""
-    return (f"{ce.STOP} <b>Банлист: {len(bans)}</b>\n" + "\n".join(rows) + more +
-            "\n<i>Разбанить: <code>разбан ID</code>, всех сразу — <code>амнистия</code>.</i>")
+    if len(items) > BANLIST_SHOW:
+        rows.append(f"…и ещё {len(items) - BANLIST_SHOW}")
+    return rows
+
+
+def banlist(bans, now: int) -> str:
+    if not bans:
+        return f"{ce.BADGE} Банлист пуст."
+    return "\n".join([f"{ce.STOP} <b>Банлист: {len(bans)}</b>", *_sanction_rows(bans, now),
+                      "<i>Вернуть: <code>добавить ID</code> или <code>разбан ID</code>; всех — <code>амнистия</code>.</i>"])
+
+
+def mutelist(mutes, now: int) -> str:
+    if not mutes:
+        return f"{ce.BADGE} Мутлист пуст."
+    return "\n".join([f"{ce.MUTE} <b>Мутлист: {len(mutes)}</b>", *_sanction_rows(mutes, now),
+                      "<i>Снять: <code>размут ID</code>.</i>"])
+
+
+def warnlist(rows, limit: int) -> str:
+    if not rows:
+        return f"{ce.BADGE} Ни у кого нет действующих предупреждений."
+    out = [f"{ce.WARN} <b>Предупреждения: {len(rows)}</b>"]
+    for i, (uid, name, count, reason) in enumerate(rows[:BANLIST_SHOW], 1):
+        last = f" — {esc(reason)}" if reason else ""
+        out.append(f"{i}. {mention(uid, name or f'ID {uid}')} · <code>{uid}</code> · {count}/{limit}{last}")
+    if len(rows) > BANLIST_SHOW:
+        out.append(f"…и ещё {len(rows) - BANLIST_SHOW}")
+    out.append("<i>Каждое действует 30 дней. Снять последнее: <code>разварн ID</code>.</i>")
+    return "\n".join(out)
+
+
+# ---------- вернуть участника ----------
+ADD_ALREADY = "этот участник и так в группе."
+ADD_BANNED_RANK = "этот участник забанен — вернуть его может администратор и выше."
+
+
+def add_invite_dm(group_title: str) -> str:
+    return (f"{ce.PERSON_ADD} Вас пригласили вернуться в группу «{esc(group_title)}».\n"
+            "<i>Ссылка одноразовая и действует сутки.</i>")
+
+
+def add_done(who: str, unbanned: bool, delivered_by: str | None) -> str:
+    head = f"{ce.PERSON_ADD} {who} {'разбанен и ' if unbanned else ''}может вернуться в группу"
+    if delivered_by is None:
+        return head + " — приглашение отправлено ему в личку."
+    return head + f": одноразовую ссылку получил {delivered_by} — перешлите её."
+
+
+def add_link_for_admin(who: str, link: str) -> str:
+    return (f"{ce.PERSON_ADD} Ссылка для {who} — одноразовая, действует сутки. Перешлите её:\n{link}")
 
 
 def amnesty_ask(n: int, who: str) -> str:
@@ -342,8 +388,8 @@ def rank_info(name: str, title: str, can: str) -> str:
 
 RANK_CAN = {
     0: "Команды модерации недоступны. Можно пожаловаться: репорт ответом на сообщение.",
-    1: "Мут до 1 дня, размут, удаление, варны, банлист.",
-    2: "Мут, бан, кик, удаление, варны, доверенные; назначает модераторов.",
+    1: "Мут до 1 дня, размут, удаление, варны, мутлист, предлист, вернуть вышедшего.",
+    2: "Мут, бан, кик, удаление, варны, доверенные, банлист, вернуть забаненного; назначает модераторов.",
     3: "Все команды и настройки группы, амнистия; назначает администраторов и модераторов.",
     4: "Всё, что может владелец.",
     5: "Всё. Владелец группы не меняется.",
@@ -441,7 +487,7 @@ LOG_TAGS = {
     "mute": "#мут", "unmute": "#размут", "ban": "#бан", "unban": "#разбан", "kick": "#кик", "del": "#удаление",
     "warn": "#варн", "unwarn": "#разварн", "trust": "#доверие", "untrust": "#доверие",
     "promote": "#ранг", "demote": "#ранг", "report": "#жалоба", "resolve": "#жалоба", "ad": "#реклама",
-    "flood": "#антифлуд", "warn_limit": "#варн", "amnesty": "#амнистия",
+    "flood": "#антифлуд", "warn_limit": "#варн", "amnesty": "#амнистия", "add": "#возврат",
 }
 
 

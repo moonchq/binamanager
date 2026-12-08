@@ -12,6 +12,7 @@ from aiogram.methods import (
     AnswerCallbackQuery,
     AnswerInlineQuery,
     BanChatMember,
+    CreateChatInviteLink,
     UnbanChatMember,
     DeleteMessage,
     EditMessageText,
@@ -30,6 +31,8 @@ from aiogram.types import (
     CallbackQuery,
     ChatFullInfo,
     Chat,
+    ChatInviteLink,
+    ChatMemberBanned,
     ChatMemberAdministrator,
     ChatMemberLeft,
     ChatMemberMember,
@@ -84,6 +87,8 @@ class FakeSession(BaseSession):
                 return ChatMemberMember(user=user)
             if status == "administrator":
                 return _admin(user)
+            if status == "kicked":
+                return ChatMemberBanned(user=user, until_date=0)
             return ChatMemberLeft(user=user)
         if isinstance(method, GetChatAdministrators):
             out = []
@@ -95,6 +100,10 @@ class FakeSession(BaseSession):
             return out
         if isinstance(method, SendRichMessage) and self.reject_rich:
             raise TelegramBadRequest(method=method, message="Bad Request: can't parse rich message")
+        if isinstance(method, CreateChatInviteLink):
+            return ChatInviteLink(invite_link=f"https://t.me/+inv{len(self.calls)}", creator=User(
+                id=BOT_ID, is_bot=True, first_name="Bot"), creates_join_request=False, is_primary=False,
+                is_revoked=False, name=method.name, member_limit=method.member_limit)
         if isinstance(method, GetMe):
             return User(id=BOT_ID, is_bot=True, first_name="Bot", username="testbot")
         if isinstance(method, (SendRichMessage, SendMessage, SendDocument)):
