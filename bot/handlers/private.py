@@ -385,7 +385,7 @@ async def input_captcha(message: Message, app: AppContext, state: FSMContext) ->
         return
     group = await app.repo.get_group(gid)
     values = _two_ints(message.text)
-    problem = validate_captcha(group, *values) if values else "Пришлите два числа, например: 8 10"
+    problem = validate_captcha(group, *values) if values else "Пришлите два числа: сообщений и секунд."
     if problem:
         await app.tidy.transient(message.chat.id, texts.error(problem), delay=8)
         return
@@ -400,7 +400,7 @@ async def input_mute(message: Message, app: AppContext, state: FSMContext) -> No
         return
     group = await app.repo.get_group(gid)
     values = _two_ints(message.text)
-    problem = validate_mute(group, *values) if values else "Пришлите два числа, например: 14 30"
+    problem = validate_mute(group, *values) if values else "Пришлите два числа: сообщений и минут."
     if problem:
         await app.tidy.transient(message.chat.id, texts.error(problem), delay=8)
         return

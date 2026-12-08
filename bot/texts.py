@@ -103,7 +103,7 @@ ANONYMOUS_ADMIN = (
 NOT_ADMIN = f"{ce.STOP} Это действие доступно только администраторам группы."
 NOT_SETTINGS = (
     f"{ce.STOP} Настройки группы доступны владельцу, заместителю и главному администратору. "
-    "Ранг назначает владелец: <code>назначить главный</code> ответом на ваше сообщение в группе."
+    "Ранг выдаёт владелец группы."
 )
 NO_GROUPS = (
     "Пока нет групп, где вы администратор и бот подключён.\n"
@@ -198,13 +198,7 @@ def help_private(bot_username: str, guide_url: str | None = None) -> str:
 
 def help_group(bot_username: str, guide_url: str | None) -> str:
     text = (
-        f"{ce.INFO} <b>Команды</b> (ответом на сообщение или с @username):\n"
-        "<code>мут</code> · <code>мут 30м</code> · <code>размут</code> · <code>бан 7д</code> · <code>разбан</code> · "
-        "<code>кик</code> · <code>варн</code> · <code>удалить</code> · <code>доверие</code>\n"
-        "Списки: <code>банлист</code> · <code>мутлист</code> · <code>предлист</code> · <code>амнистия</code>\n"
-        "Всем: <code>репорт</code> (жалоба ответом), <code>ранги</code>, <code>кто я</code>, <code>варны</code>, "
-        "<code>пинг</code>\n"
-        "Подсказка по команде: <code>мут?</code>\n"
+        f"{ce.INFO} Подсказка по команде: <code>мут?</code>\n"
         f"Поиск по справке: <code>@{esc(bot_username)} мут</code>"
     )
     if guide_url:
@@ -311,15 +305,13 @@ def _sanction_rows(items, now: int) -> list[str]:
 def banlist(bans, now: int) -> str:
     if not bans:
         return f"{ce.BADGE} Банлист пуст."
-    return "\n".join([f"{ce.STOP} <b>Банлист: {len(bans)}</b>", *_sanction_rows(bans, now),
-                      "<i>Вернуть: <code>добавить ID</code> или <code>разбан ID</code>; всех — <code>амнистия</code>.</i>"])
+    return "\n".join([f"{ce.STOP} <b>Банлист: {len(bans)}</b>", *_sanction_rows(bans, now)])
 
 
 def mutelist(mutes, now: int) -> str:
     if not mutes:
         return f"{ce.BADGE} Мутлист пуст."
-    return "\n".join([f"{ce.MUTE} <b>Мутлист: {len(mutes)}</b>", *_sanction_rows(mutes, now),
-                      "<i>Снять: <code>размут ID</code>.</i>"])
+    return "\n".join([f"{ce.MUTE} <b>Мутлист: {len(mutes)}</b>", *_sanction_rows(mutes, now)])
 
 
 def warnlist(rows, limit: int) -> str:
@@ -331,7 +323,7 @@ def warnlist(rows, limit: int) -> str:
         out.append(f"{i}. {mention(uid, name or f'ID {uid}')} · <code>{uid}</code> · {count}/{limit}{last}")
     if len(rows) > BANLIST_SHOW:
         out.append(f"…и ещё {len(rows) - BANLIST_SHOW}")
-    out.append("<i>Каждое действует 30 дней. Снять последнее: <code>разварн ID</code>.</i>")
+    out.append("<i>Каждое действует 30 дней.</i>")
     return "\n".join(out)
 
 
@@ -399,8 +391,7 @@ RANK_CAN = {
 }
 
 MOD_NO_TARGET = (
-    "Кому? Ответьте этой командой на сообщение человека или укажите <code>@username</code> или ID. "
-    "Подсказка: добавьте «?» к команде."
+    "Кому? Ответьте этой командой на сообщение человека или укажите <code>@username</code> или ID."
 )
 MOD_UNKNOWN_USER = (
     "Не знаю такого @username: бот запоминает только тех, кто писал при нём. "
@@ -413,14 +404,13 @@ def mod_rank_low(need: str) -> str:
 
 
 MOD_TARGET_HIGHER = "Нельзя: ранг этого участника не ниже вашего."
-MOD_MODERATOR_LIMIT = "Модератор может мутить не дольше чем на 1 день. Например: <code>мут 12</code> или <code>мут 1д</code>."
+MOD_MODERATOR_LIMIT = "Модератор может мутить не дольше чем на 1 день."
 MOD_PROTECTED = "Эту команду нельзя применить к администратору Telegram или к самому боту."
 MOD_OWNER_FIXED = "Владельца группы нельзя назначить или понизить."
 MOD_NO_REPLY = "Ответьте этой командой на сообщение, которое нужно удалить."
 MOD_FAILED = "Telegram не выполнил действие. Проверьте права бота в группе."
 MOD_RANK_USAGE = (
-    "Какой ранг? Цифрой или словом: 1 — модератор, 2 — админ, 3 — ст. админ, 4 — заместитель. "
-    "Например: <code>повысить 2</code> ответом на сообщение."
+    "Какой ранг? Цифрой или словом: 1 — модератор, 2 — админ, 3 — ст. админ, 4 — заместитель."
 )
 MOD_RANK_TOP = "Выше заместителя повысить нельзя."
 MOD_NOT_LOWER = "Это не понижение: укажите ранг ниже нынешнего."
@@ -618,11 +608,7 @@ def ranks_view(group: Group, members, titles) -> str:
     return (
         f"<h4>{ce.PEOPLE} Ранги «{esc(group.title)}»</h4>"
         f"<table bordered striped compact><tr><th>Кто</th><th>Ранг</th></tr>{rows}</table>"
-        "<p>В группе ответом на сообщение человека: <code>повысить 1</code> — модератор, <code>2</code> — админ, "
-        "<code>3</code> — ст. админ, <code>4</code> — заместитель. <code>повысить</code> / <code>понизить</code> "
-        "без цифры — на одну ступень, <code>снять ранг</code> — совсем.</p>"
-        "<footer>Владелец — создатель группы. Заместитель может всё, что владелец; главный администратор — "
-        "все команды и эти настройки; администратор — бан, кик, мут; модератор — мут до 1 дня, удаление, варны.</footer>"
+        "<footer>Выдать ранг: в группе ответом на сообщение — <code>повысить 1–4</code>.</footer>"
     )
 
 
@@ -630,7 +616,7 @@ def ask_captcha(group: Group) -> str:
     return (
         f"<h4>{ce.PUZZLE} Порог CAPTCHA</h4>"
         f"<p>Сейчас: <b>{group.captcha_threshold}</b> сообщений за <b>{group.flood_window}</b> секунд.</p>"
-        "<p>Выберите вариант или пришлите два числа: <code>сообщений секунд</code>, например <code>8 10</code>.</p>"
+        "<p>Выберите вариант или пришлите два числа: <code>сообщений секунд</code>.</p>"
         f"<footer>3–50 сообщений, 3–120 секунд, меньше порога мута ({group.mute_threshold}).</footer>"
     )
 
@@ -639,7 +625,7 @@ def ask_mute(group: Group) -> str:
     return (
         f"<h4>{ce.MUTE} Мут</h4>"
         f"<p>Сейчас: от <b>{group.mute_threshold}</b> сообщений за окно → мут на <b>{group.mute_minutes}</b> мин.</p>"
-        "<p>Выберите длительность или пришлите два числа: <code>сообщений минут</code>, например <code>14 30</code>.</p>"
+        "<p>Выберите длительность или пришлите два числа: <code>сообщений минут</code>.</p>"
         f"<footer>Порог больше порога CAPTCHA ({group.captcha_threshold}), длительность 1–43200 мин.</footer>"
     )
 
@@ -698,7 +684,7 @@ BOT_DESCRIPTION = (
     "• Обязательная подписка на канал или группу\n"
     "• Антифлуд: CAPTCHA в личке, затем мут\n"
     "• Удаление рекламы от других ботов\n"
-    "• Мут, бан, кик и варны словами: «мут 30м», «бан 7д спам»\n"
+    "• Мут, бан, кик и варны обычными словами\n"
     "• Ранги модераторов, жалобы, журнал действий, банлист\n\n"
     "Добавьте меня в группу администратором — защита включится сама. "
     "Настройки — здесь, в личке: «Мои группы»."

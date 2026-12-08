@@ -108,6 +108,16 @@ async def test_group_help_is_public_and_stays(world):
     assert not app.tidy._timers  # справка и команда остаются
 
 
+async def test_group_help_is_short(world):
+    """В группе — только подсказка «мут?», поиск и ссылка на полную справку."""
+    session, app, feed, message = world
+    app.help_url = "https://telegra.ph/Spravka-test"
+    await feed(message(GROUP, USER, "/help"))
+    lines = session.of(SendMessage)[-1].text.splitlines()
+    assert len(lines) == 3
+    assert "мут?" in lines[0] and "Поиск" in lines[1] and "Полная справка" in lines[2]
+
+
 def test_telegraph_page_has_contents_with_anchors():
     content = build_content("testbot", SECTIONS)
     flat = str(content)
