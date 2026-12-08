@@ -311,6 +311,13 @@ def report_actions(group_id: int, user_id: int, message_id: int) -> InlineKeyboa
     ])
 
 
+def amnesty_confirm(user_id: int) -> InlineKeyboardMarkup:
+    return _kb([[
+        _btn("Разбанить всех", ce.BADGE, callback_data=f"am:{user_id}:y", style="danger"),
+        _btn("Отмена", ce.CROSS, callback_data=f"am:{user_id}:n"),
+    ]])
+
+
 def delete_resources(group_id: int, items: Sequence[Resource]) -> InlineKeyboardMarkup:
     rows = [[_btn(r.title[:60], ce.TRASH, callback_data=f"pd:{group_id}:{r.id}", style="danger")] for r in items]
     rows.append([_back(group_id)])

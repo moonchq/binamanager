@@ -6,10 +6,11 @@ from __future__ import annotations
 import time
 from typing import Callable
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from .models import (
+    Ban,
     BotUser,
     Captcha,
     Group,
@@ -451,3 +452,35 @@ class Repository:
         self._resources.clear()
         self._resource_index = None
         self._trusted.clear()
+
+    # ---------- банлист ----------
+    async def add_ban(
+        self, group_id: int, user_id: int, name: str | None, until: int, reason: str = "",
+        banned_by: int | None = None, overwrite: bool = True,
+    ) -> None:
+        """overwrite=False — событие chat_member: не затирать причину и автора,
+        если бот уже записал бан сам."""
+        async with self._sm() as s, s.begin():
+            row = await s.get(Ban, (group_id, user_id))
+            if row is None:
+                s.add(Ban(group_id=group_id, user_id=user_id, name=(name or "")[:128] or None, until=until,
+                          reason=reason[:255], banned_by=banned_by, created_at=self.now()))
+                return
+            row.until = until
+            if name:
+                row.name = name[:128]
+            if overwrite:
+                row.reason, row.banned_by, row.created_at = reason[:255], banned_by, self.now()
+
+    async def remove_ban(self, group_id: int, user_id: int) -> None:
+        async with self._sm() as s, s.begin():
+            await s.execute(delete(Ban).where(Ban.group_id == group_id, Ban.user_id == user_id))
+
+    async def active_bans(self, group_id: int) -> list[Ban]:
+        now = self.now()
+        async with self._sm() as s:
+            rows = await s.scalars(
+                select(Ban).where(Ban.group_id == group_id, or_(Ban.until == 0, Ban.until > now))
+                .order_by(Ban.created_at.desc())
+            )
+            return list(rows)

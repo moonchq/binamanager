@@ -28,6 +28,7 @@ async def on_chat_member(event: ChatMemberUpdated, app: AppContext) -> None:
     # Повышение/понижение администратора в управляемой группе.
     if await app.repo.get_group(chat_id) is not None:
         app.perms.invalidate(chat_id, user_id)
+        await _track_ban(app, event)
     # Подписка/отписка на обязательный ресурс — сбрасываем кэш проверки.
     if await app.repo.groups_for_resource(chat_id):
         app.subs.invalidate(chat_id, user_id)
@@ -68,3 +69,17 @@ async def on_my_chat_member(event: ChatMemberUpdated, app: AppContext) -> None:
     if need:
         # Сообщаем администраторам, каких прав не хватает.
         await app.gw.send_message(chat_id, texts.rights_alert(group.title, need))
+
+
+async def _track_ban(app: AppContext, event: ChatMemberUpdated) -> None:
+    """Банлист: баны вручную в Telegram и другими ботами тоже попадают в список,
+    разбан (в том числе вручную) — убирает."""
+    new, old = event.new_chat_member, event.old_chat_member
+    user = new.user
+    if new.status == "kicked":
+        until = getattr(new, "until_date", None)
+        ts = int(until.timestamp()) if until else 0
+        by = event.from_user.id if event.from_user else None
+        await app.repo.add_ban(event.chat.id, user.id, user.full_name, ts if ts > 0 else 0, "", by, overwrite=False)
+    elif old.status == "kicked":
+        await app.repo.remove_ban(event.chat.id, user.id)

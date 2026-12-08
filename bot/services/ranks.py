@@ -52,6 +52,7 @@ REQUIRED: dict[str, Rank] = {
     "trust": Rank.ADMIN, "untrust": Rank.ADMIN,
     "promote": Rank.ADMIN, "demote": Rank.ADMIN,
     "staff": Rank.NONE, "rank": Rank.NONE, "report": Rank.NONE,
+    "banlist": Rank.MODERATOR, "amnesty": Rank.HEAD,
     "settings": Rank.HEAD,
     "status": Rank.ADMIN,
 }

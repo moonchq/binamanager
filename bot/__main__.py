@@ -36,6 +36,8 @@ GROUP_COMMANDS = [
     BotCommand(command="ban", description="Бан: без срока — навсегда"),
     BotCommand(command="unban", description="Снять бан"),
     BotCommand(command="kick", description="Исключить, можно вернуться"),
+    BotCommand(command="banlist", description="Кто забанен"),
+    BotCommand(command="amnesty", description="Разбанить всех"),
     BotCommand(command="warn", description="Предупреждение"),
     BotCommand(command="unwarn", description="Снять предупреждение"),
     BotCommand(command="del", description="Удалить сообщение (ответом)"),

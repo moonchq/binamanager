@@ -180,7 +180,7 @@ def help_private(bot_username: str, guide_url: str | None = None) -> str:
         f"<tr><td>{ce.MEGAPHONE} Подписка</td><td>пишут только подписчики нужных каналов и групп</td></tr>"
         f"<tr><td>{ce.SHIELD} Антифлуд</td><td>проверка в личке, затем временный мут</td></tr>"
         f"<tr><td>{ce.TRASH} Реклама ботов</td><td>удаляет рекламу только в сообщениях ботов</td></tr>"
-        f"<tr><td>{ce.HAND} Модерация</td><td>мут, бан, кик, удаление, варны, доверие</td></tr>"
+        f"<tr><td>{ce.HAND} Модерация</td><td>мут, бан, кик, удаление, варны, доверие, банлист</td></tr>"
         f"<tr><td>{ce.PEOPLE} Ранги</td><td>владелец, заместитель, главный админ, админ, модератор</td></tr>"
         f"<tr><td>{ce.ALERT} Жалобы</td><td>участники жалуются — модераторы решают кнопкой в личке</td></tr>"
         f"<tr><td>{ce.LIST} Журнал</td><td>все действия — в отдельный канал</td></tr>"
@@ -284,6 +284,46 @@ def warns_list(name: str, warns, limit: int) -> str:
     return f"{ce.WARN} Предупреждения {name}: {len(warns)}/{limit}\n{rows}\n<i>Каждое действует 30 дней.</i>"
 
 
+BANLIST_SHOW = 30
+
+
+def _left(seconds: int) -> str:
+    """Сколько осталось, округлённо вверх: «2 дня», «5 часов», «10 минут»."""
+    for size in (86400, 3600, 60):
+        if seconds >= size or size == 60:
+            return fmt_duration(-(-max(seconds, 60) // size) * size)[3:]
+    return ""
+
+
+def banlist(bans, now: int) -> str:
+    if not bans:
+        return f"{ce.BADGE} Банлист пуст."
+    rows = []
+    for i, b in enumerate(bans[:BANLIST_SHOW], 1):
+        term = "навсегда" if not b.until else f"ещё {_left(b.until - now)}"
+        reason = f" — {esc(b.reason)}" if b.reason else ""
+        rows.append(f"{i}. {mention(b.user_id, b.name or f'ID {b.user_id}')} · <code>{b.user_id}</code> · {term}{reason}")
+    more = f"\n…и ещё {len(bans) - BANLIST_SHOW}" if len(bans) > BANLIST_SHOW else ""
+    return (f"{ce.STOP} <b>Банлист: {len(bans)}</b>\n" + "\n".join(rows) + more +
+            "\n<i>Разбанить: <code>разбан ID</code>, всех сразу — <code>амнистия</code>.</i>")
+
+
+def amnesty_ask(n: int, who: str) -> str:
+    return (f"{ce.WARN} Разбанить всех из банлиста ({n})? Они смогут вернуться в группу.\n"
+            f"<i>Подтвердить может только {who}.</i>")
+
+
+def amnesty_done(n: int, failed: int, who: str) -> str:
+    text = f"{ce.BADGE} Амнистия: разбанено {n}. Объявил {who}."
+    if failed:
+        text += f"\n<i>Не удалось разбанить: {failed}.</i>"
+    return text
+
+
+AMNESTY_EMPTY = "банлист пуст — разбанивать некого."
+AMNESTY_CANCELLED = "Амнистия отменена."
+
+
 def staff_list(members, titles) -> str:
     if not members:
         return f"{ce.PEOPLE} Состав модерации пуст."
@@ -302,9 +342,9 @@ def rank_info(name: str, title: str, can: str) -> str:
 
 RANK_CAN = {
     0: "Команды модерации недоступны. Можно пожаловаться: репорт ответом на сообщение.",
-    1: "Мут до 1 дня, размут, удаление, варны.",
+    1: "Мут до 1 дня, размут, удаление, варны, банлист.",
     2: "Мут, бан, кик, удаление, варны, доверенные; назначает модераторов.",
-    3: "Все команды и настройки группы; назначает администраторов и модераторов.",
+    3: "Все команды и настройки группы, амнистия; назначает администраторов и модераторов.",
     4: "Всё, что может владелец.",
     5: "Всё. Владелец группы не меняется.",
     6: "Всё во всех группах.",
@@ -401,7 +441,7 @@ LOG_TAGS = {
     "mute": "#мут", "unmute": "#размут", "ban": "#бан", "unban": "#разбан", "kick": "#кик", "del": "#удаление",
     "warn": "#варн", "unwarn": "#разварн", "trust": "#доверие", "untrust": "#доверие",
     "promote": "#ранг", "demote": "#ранг", "report": "#жалоба", "resolve": "#жалоба", "ad": "#реклама",
-    "flood": "#антифлуд", "warn_limit": "#варн",
+    "flood": "#антифлуд", "warn_limit": "#варн", "amnesty": "#амнистия",
 }
 
 

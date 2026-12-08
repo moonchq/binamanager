@@ -318,3 +318,64 @@ async def test_error_reply_is_public_and_addressed(world):
     await feed(_group_msg(USER, "назначить модератор", 467, reply=_victim_message(user_id=MOD)))
     text = _answer(session)
     assert "эта команда доступна" in text and str(USER) in text
+
+
+# ---------- банлист и амнистия ----------
+async def test_banlist_and_amnesty(world):
+    session, app, feed, message = world
+    from aiogram.methods import UnbanChatMember
+    await feed(_group_msg(ADMIN, "бан 2д спам", 480, reply=_victim_message(user_id=USER)))
+    await feed(_group_msg(ADMIN, "бан", 481, reply=_victim_message(user_id=MOD)))
+    bans = await app.repo.active_bans(GROUP)
+    assert {b.user_id for b in bans} == {USER, MOD}
+    await feed(_group_msg(ADMIN, "банлист", 482))
+    text = _answer(session)
+    assert "Банлист: 2" in text and "спам" in text and "навсегда" in text and "ещё 2 дня" in text
+    # «баны тут редкость» — обычная речь
+    n = len(_replies(session))
+    await feed(_group_msg(ADMIN, "баны тут редкость", 483))
+    assert len(_replies(session)) == n
+    # разбан убирает из списка
+    await feed(_group_msg(ADMIN, "разбан", 484, reply=_victim_message(user_id=MOD)))
+    assert [b.user_id for b in await app.repo.active_bans(GROUP)] == [USER]
+    # амнистия: подтверждение, чужое нажатие не работает
+    await feed(_group_msg(ADMIN, "амнистия", 485))
+    assert "Разбанить всех из банлиста (1)" in _answer(session)
+    def press(uid, data):
+        return {"callback_query": CallbackQuery(
+            id=f"c{uid}{data}", from_user=User(id=uid, is_bot=False, first_name="x"), chat_instance="ci", data=data,
+            message=Message(message_id=999, date=dt.datetime.now(), chat=Chat(id=GROUP, type="supergroup", title="Группа"),
+                            text="?"))}
+    await feed(press(USER, f"am:{ADMIN}:y"))
+    assert len(await app.repo.active_bans(GROUP)) == 1
+    unbans = len(session.of(UnbanChatMember))
+    await feed(press(ADMIN, f"am:{ADMIN}:y"))
+    assert await app.repo.active_bans(GROUP) == []
+    assert len(session.of(UnbanChatMember)) == unbans + 1
+    assert "Амнистия: разбанено 1" in _replies(session)[-1]
+
+
+async def test_amnesty_needs_head(world):
+    session, app, feed, message = world
+    await app.repo.set_rank(GROUP, MOD, Rank.ADMIN, ADMIN)
+    await feed(_group_msg(MOD, "амнистия", 490))
+    assert "Главный" in _answer(session) or "главный" in _answer(session).lower()
+
+
+async def test_manual_ban_in_telegram_goes_to_banlist(world):
+    from aiogram.types import ChatMemberBanned, ChatMemberMember, ChatMemberLeft, ChatMemberUpdated
+    session, app, feed, message = world
+    victim = User(id=USER, is_bot=False, first_name="Вася")
+    admin = User(id=ADMIN, is_bot=False, first_name="Админ")
+    chat = Chat(id=GROUP, type="supergroup", title="Группа")
+    await feed({"chat_member": ChatMemberUpdated(
+        chat=chat, from_user=admin, date=dt.datetime.now(),
+        old_chat_member=ChatMemberMember(user=victim),
+        new_chat_member=ChatMemberBanned(user=victim, until_date=0))})
+    bans = await app.repo.active_bans(GROUP)
+    assert [(b.user_id, b.until, b.name) for b in bans] == [(USER, 0, "Вася")]
+    await feed({"chat_member": ChatMemberUpdated(
+        chat=chat, from_user=admin, date=dt.datetime.now(),
+        old_chat_member=ChatMemberBanned(user=victim, until_date=0),
+        new_chat_member=ChatMemberLeft(user=victim))})
+    assert await app.repo.active_bans(GROUP) == []

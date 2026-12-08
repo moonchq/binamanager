@@ -37,13 +37,15 @@ ALIASES: dict[str, tuple[str, ...]] = {
     "staff": ("staff", "ранги", "админы", "модераторы", "состав"),
     "rank": ("rank", "ранг", "мой ранг", "кто я"),
     "report": ("report", "репорт", "жалоба", "пожаловаться"),
+    "banlist": ("banlist", "банлист", "бан-лист", "бан лист", "баны", "забаненные"),
+    "amnesty": ("amnesty", "амнистия", "разбанить всех", "разбан всех"),
 }
 _LOOKUP = {alias: action for action, names in ALIASES.items() for alias in names}
 
 # Команды, которым нужен адресат.
 NEEDS_TARGET = {"mute", "unmute", "ban", "unban", "kick", "warn", "unwarn", "trust", "untrust", "promote", "demote"}
 # Команды, которые работают без адресата и без префикса только как отдельное слово.
-STANDALONE = {"staff", "rank", "warns"}
+STANDALONE = {"staff", "rank", "warns", "banlist", "amnesty"}
 # «понизить» — на ступень (или до указанного ранга), «снять ранг» — совсем.
 STEP_DOWN = {"понизить"}
 # Какое право нужно самому боту в Telegram.

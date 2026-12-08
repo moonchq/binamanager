@@ -70,6 +70,7 @@ async def report_action(cb: CallbackQuery, app: AppContext) -> None:
         ok = await app.gw.ban(gid, uid, 0)
         if ok:
             await app.repo.add_punishment(gid, uid, "mod_ban", "по жалобе")
+            await app.repo.add_ban(gid, uid, report.target_name if report else None, 0, "по жалобе", presser.id)
             await app.gw.send_message(gid, texts.mod_done("ban", who, "навсегда", "по жалобе"))
     if not ok:
         await cb.answer(texts.MOD_FAILED, show_alert=True)

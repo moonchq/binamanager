@@ -11,7 +11,7 @@ import logging
 from aiogram import F, Router
 from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.filters import Filter
-from aiogram.types import Message, User
+from aiogram.types import CallbackQuery, Message, User
 
 from .. import help_docs, texts
 from .. import keyboards as kb
@@ -115,6 +115,11 @@ def _name(user: User) -> str:
     return user.full_name or (f"@{user.username}" if user.username else str(user.id))
 
 
+def _known_name(name: str) -> str | None:
+    """«ID 123» — имя неизвестно, в банлист не пишем."""
+    return None if name.startswith("ID ") else name
+
+
 def _real_reply(message: Message) -> Message | None:
     """В темах форума Telegram подставляет «ответ» на служебное сообщение
     о создании темы — это не ответ человеку."""
@@ -207,6 +212,18 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
             await _tell(app, message, texts.mod_rank_low(TITLES[REQUIRED[action]]))
         raise SkipHandler()  # не модератор — обычное сообщение
 
+    if action in ("banlist", "amnesty"):
+        if (cmd.reason or cmd.username or cmd.user_id) and not cmd.explicit:
+            raise SkipHandler()  # «баны тут редкость» — обычная речь
+        if rank < REQUIRED[action]:
+            await _tell(app, message, texts.mod_rank_low(TITLES[REQUIRED[action]]))
+        elif action == "banlist":
+            bans = await app.repo.active_bans(chat_id)
+            await _tell(app, message, texts.banlist(bans, app.repo.now()), info=True)
+        else:
+            await _amnesty_ask(app, message)
+        return
+
     if action == "del":
         await _delete(app, message, cmd)
         return
@@ -270,8 +287,12 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
         duration = format_duration(seconds)
         if ok:
             await app.repo.add_punishment(chat_id, target_id, "mod_ban", cmd.reason, seconds or None)
+            await app.repo.add_ban(chat_id, target_id, _known_name(target_name), now + seconds if seconds else 0,
+                                   cmd.reason, actor.id)
     elif action == "unban":
         ok = await app.gw.unban(chat_id, target_id)
+        if ok:
+            await app.repo.remove_ban(chat_id, target_id)
     elif action == "kick":
         ok = await app.gw.ban(chat_id, target_id) and await app.gw.unban(chat_id, target_id)
         if ok:
@@ -341,6 +362,9 @@ async def _warn(app: AppContext, message: Message, cmd: ModCommand, target: tupl
         return
     await app.repo.clear_warns(chat_id, target_id)
     await app.repo.add_punishment(chat_id, target_id, kind, "лимит предупреждений", minutes * 60 or None)
+    if kind == "mod_ban":
+        await app.repo.add_ban(chat_id, target_id, _known_name(target_name), 0, "лимит предупреждений",
+                               message.from_user.id)
     await app.gw.send_message(chat_id, texts.warn_limit_hit(who, limit, minutes))
     await _journal(app, message, "warn_limit", target, f"{limit}/{limit} предупреждений → {punishment}",
                    f"Причина: {cmd.reason}" if cmd.reason else "")
@@ -446,6 +470,67 @@ async def _info(app: AppContext, message: Message, cmd: ModCommand, rank: Rank) 
     limit, _ = await _warn_settings(app, chat_id)
     warns = await app.repo.active_warns(chat_id, target[0], app.repo.now() - WARN_TTL)
     await _tell(app, message, texts.warns_list(mention(*target), warns, limit), info=True)
+
+
+# ---------- банлист и амнистия ----------
+_amnesty_running: set[int] = set()
+
+
+async def _amnesty_ask(app: AppContext, message: Message) -> None:
+    chat_id = message.chat.id
+    bans = await app.repo.active_bans(chat_id)
+    if not bans:
+        await _tell(app, message, texts.AMNESTY_EMPTY)
+        return
+    actor = message.from_user
+    text = texts.amnesty_ask(len(bans), mention(actor.id, _name(actor)))
+    await app.tidy.transient(chat_id, text, kb.amnesty_confirm(actor.id), delay=INFO_DELAY)
+    app.tidy.later(chat_id, message.message_id, INFO_DELAY)
+
+
+@router.callback_query(F.data.startswith("am:"))
+async def amnesty_button(cb: CallbackQuery, app: AppContext) -> None:
+    """Кнопка подтверждения амнистии: нажать может только тот, кто её объявил."""
+    try:
+        _, uid_s, choice = cb.data.split(":")
+        uid = int(uid_s)
+    except ValueError:
+        await cb.answer()
+        return
+    if cb.message is None or cb.from_user.id != uid:
+        await cb.answer("Эта кнопка не для вас.", show_alert=True)
+        return
+    chat_id = cb.message.chat.id
+    if choice != "y":
+        await app.gw.delete_message(chat_id, cb.message.message_id)
+        await cb.answer(texts.AMNESTY_CANCELLED)
+        return
+    rank = await app.ranks.of(chat_id, uid, fresh=True)
+    if rank < REQUIRED["amnesty"]:
+        await cb.answer(texts.mod_rank_low(TITLES[REQUIRED["amnesty"]]), show_alert=True)
+        return
+    if chat_id in _amnesty_running:
+        await cb.answer("Уже разбаниваю…")
+        return
+    _amnesty_running.add(chat_id)
+    try:
+        await cb.answer("Разбаниваю…")
+        await app.gw.delete_message(chat_id, cb.message.message_id)
+        done = failed = 0
+        for ban in await app.repo.active_bans(chat_id):
+            if await app.gw.unban(chat_id, ban.user_id):
+                await app.repo.remove_ban(chat_id, ban.user_id)
+                done += 1
+            else:
+                failed += 1
+    finally:
+        _amnesty_running.discard(chat_id)
+    who = mention(uid, _name(cb.from_user))
+    await app.gw.send_message(chat_id, texts.amnesty_done(done, failed, who))
+    await app.journal.write(chat_id, texts.log_entry("amnesty", cb.message.chat.title or "", [
+        f"Кто: {who}", f"Разбанено: {done}", f"Не удалось: {failed}" if failed else "",
+    ]))
+    log.info("Амнистия в %s от %s: %s разбанено, %s ошибок", chat_id, uid, done, failed)
 
 
 # ---------- жалобы ----------
