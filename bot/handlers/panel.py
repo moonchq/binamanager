@@ -77,6 +77,28 @@ async def connect_from_group(cb: CallbackQuery, app: AppContext) -> None:
     log.info("Группа %s подключена кнопкой (%s)", gid, cb.from_user.id)
 
 
+# ---------- журнал: «Это не реклама» ----------
+@router.callback_query(F.data.startswith("na:"))
+async def not_an_ad(cb: CallbackQuery, app: AppContext) -> None:
+    try:
+        _, gid_s, bot_s = cb.data.split(":")
+        gid, bot_id = int(gid_s), int(bot_s)
+    except ValueError:
+        await cb.answer()
+        return
+    if not await app.ranks.allowed(gid, cb.from_user.id, "trust"):
+        await cb.answer(texts.NOT_AD_DENIED, show_alert=True)
+        return
+    await app.repo.add_trusted(gid, bot_id, cb.from_user.id)
+    await app.repo.forget_ad_marks(gid, bot_id)
+    if cb.message is not None:
+        body = cb.message.html_text if cb.message.text else ""
+        await app.gw.edit_message(cb.message.chat.id, cb.message.message_id,
+                                  body + texts.not_ad_done(cb.from_user.full_name), None)
+    await cb.answer(texts.NOT_AD_ANSWER)
+    log.info("Не реклама: бот %s доверенный в %s (%s)", bot_id, gid, cb.from_user.id)
+
+
 # ---------- личка: панель ----------
 @router.callback_query(F.data == "pg")
 async def list_groups(cb: CallbackQuery, app: AppContext, state: FSMContext) -> None:

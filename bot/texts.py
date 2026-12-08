@@ -88,6 +88,14 @@ def group_added(owner: str | None = None) -> str:
     )
 
 
+NOT_AD_DENIED = "Отметить «не реклама» может администратор группы."
+NOT_AD_ANSWER = "Готово: этот бот больше не проверяется в группе."
+
+
+def not_ad_done(who: str) -> str:
+    return f"\n{ce.BADGE} <i>Не реклама — бот добавлен в доверенные ({esc(who)}).</i>"
+
+
 CONNECT_OWNER_ONLY = "Подключить защиту может только владелец группы."
 CONNECT_ASKED_OWNER = (
     f"{ce.STOP} Подключить группу может только её владелец. "
@@ -557,7 +565,7 @@ def panel(group: Group, resources: Sequence[Resource]) -> str:
         f"<tr><td>{ce.SHIELD} Антифлуд</td><td>{_on(group.flood_enabled)}</td></tr>"
         f"<tr><td>{ce.PUZZLE} CAPTCHA</td><td>от {group.captcha_threshold} сообщ. за {group.flood_window} с</td></tr>"
         f"<tr><td>{ce.MUTE} Мут</td><td>от {group.mute_threshold} сообщ. → {group.mute_minutes} мин</td></tr>"
-        f"<tr><td>{ce.TRASH} Реклама ботов</td><td>{_on(group.ads_enabled)}</td></tr>"
+        f"<tr><td>{ce.TRASH} Реклама ботов · бета</td><td>{_on(group.ads_enabled)}</td></tr>"
         f"<tr><td>{ce.WARN} Варны</td><td>{group.warn_limit} → {punishment_label(group.warn_mute_minutes)}</td></tr>"
         f"<tr><td>{ce.LIST} Журнал</td><td>{_on(bool(group.log_chat_id))}</td></tr>"
         "</table>"
@@ -679,7 +687,7 @@ def status(
         f"<tr><td>Права бота</td><td>{rights}</td></tr>"
         f"<tr><td>Обязательная подписка</td><td>{_on(group.sub_enabled)}</td></tr>"
         f"<tr><td>Антифлуд</td><td>{_on(group.flood_enabled)}</td></tr>"
-        f"<tr><td>Чистка рекламы ботов</td><td>{_on(group.ads_enabled)}</td></tr>"
+        f"<tr><td>Чистка рекламы ботов · бета</td><td>{_on(group.ads_enabled)}</td></tr>"
         f"<tr><td>Порог CAPTCHA</td><td>{group.captcha_threshold} сообщ. / {group.flood_window} с</td></tr>"
         f"<tr><td>Мут</td><td>от {group.mute_threshold} сообщ. → {group.mute_minutes} мин</td></tr>"
         f"<tr><td>Доверенных</td><td>{trusted}</td></tr>"

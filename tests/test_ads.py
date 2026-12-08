@@ -1,13 +1,16 @@
-"""Чистка рекламы: удаляются только сообщения ботов с признаками рекламы."""
+"""Чистка рекламы ботов (бета): куда ведёт ссылка, просили ли бота, пометки,
+два рекламных слова, проверка ссылки на t.me, обучение и «Это не реклама»."""
 
 from __future__ import annotations
 
 import datetime as dt
 
-from aiogram.methods import DeleteMessage
+from aiogram.methods import AnswerCallbackQuery, DeleteMessage, EditMessageText, SendMessage
 from aiogram.types import Chat, InlineKeyboardButton, InlineKeyboardMarkup, Message, MessageEntity, User
 
-from bot.services.ads import detect
+from bot import texts
+from bot.services import ads
+from bot.services.tglinks import TgTarget, parse_page
 
 from . import test_e2e
 from .test_e2e import ADMIN, CHANNEL, GROUP, USER
@@ -15,107 +18,205 @@ from .test_e2e import ADMIN, CHANNEL, GROUP, USER
 world = test_e2e.world
 
 AD_BOT = User(id=5550001, is_bot=True, first_name="GameBot", username="game_bot")
-URL_KB = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Играть", url="https://t.me/x")]])
+GROUP2, GROUP3, LOG = -100333, -100444, -100555
+
+
+def _kb(text: str, url: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=text, url=url)]])
 
 
 def _msg(text: str = "", *, sender: User = AD_BOT, mid: int = 400, via: User | None = None, markup=None,
-         entities=None) -> Message:
+         entities=None, chat: int = GROUP, reply_to: Message | None = None) -> Message:
     return Message(
-        message_id=mid, date=dt.datetime.now(), chat=Chat(id=GROUP, type="supergroup", title="Группа"),
+        message_id=mid, date=dt.datetime.now(), chat=Chat(id=chat, type="supergroup", title="Группа"),
         from_user=sender, text=text, via_bot=via, reply_markup=markup, entities=entities,
+        reply_to_message=reply_to,
     )
 
 
-def _deleted(session) -> set[int]:
-    return {d.message_id for d in session.of(DeleteMessage) if d.chat_id == GROUP}
+def _human(text: str, uid: int = USER, chat: int = GROUP, mid: int = 300) -> Message:
+    return _msg(text, sender=User(id=uid, is_bot=False, first_name="Вася"), chat=chat, mid=mid)
 
 
-# ---------- распознавание ----------
-SUB_KB = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Подписаться", url="https://t.me/promo")]])
+def _deleted(session, chat: int = GROUP) -> set[int]:
+    return {d.message_id for d in session.of(DeleteMessage) if d.chat_id == chat}
 
 
-def test_detect_signals():
-    assert detect(_msg("Лучшие сигналы!", markup=SUB_KB)).reason == "кнопка-ссылка и рекламные слова"
-    assert detect(_msg("Заходи в наш канал t.me/somechannel")).reason == "ссылка и рекламные слова"
-    assert detect(_msg("скидка 50% https://example.com")).reason == "ссылка и рекламные слова"
-    assert detect(_msg("бонус тут", entities=[MessageEntity(type="text_link", offset=6, length=3, url="https://a.b")]))
-    assert detect(_msg("Подпишись на @best_channel")).reason == "упоминание и рекламные слова"
-    assert detect(_msg("Казино! Бонус и промокод каждый день")).reason == "рекламные слова"
+class FakeInspector:
+    def __init__(self, pages: dict[str, TgTarget]) -> None:
+        self.pages, self.asked = pages, []
+
+    async def inspect(self, key: str):
+        self.asked.append(key)
+        return self.pages.get(key)
 
 
-def test_detect_ignores_ordinary_bot_messages():
-    assert detect(_msg("Ход игрока @vasya: е2-е4")) is None
-    assert detect(_msg("Реакция на сообщение засчитана")) is None
-    assert detect(_msg("Добро пожаловать в группу!")) is None
-    # Обычные боты со ссылкой или кнопкой — не реклама.
-    assert detect(_msg("Нажми, чтобы играть!", markup=URL_KB)) is None
-    assert detect(_msg("https://youtu.be/dQw4w9WgXcQ")) is None
-    assert detect(_msg("Правила группы: https://telegra.ph/rules")) is None
-    assert detect(_msg("Промокод на скидку 50%!")) is None  # некуда звать — не реклама
+# ---------- разбор ----------
+def test_links_own_and_foreign():
+    own = {"game_bot", "mygroup"}
+    m = _msg("Играть: t.me/game_bot?start=1, чат @mygroup, канал t.me/news_ru/15, вход t.me/+AbCdEf123456, "
+             "сайт https://youtube.com/watch?v=1", markup=_kb("Друзья", "https://t.me/joinchat/XyZ987654"))
+    links = ads.extract_links(m, own)
+    assert links.telegram == ["news_ru", "+AbCdEf123456", "+XyZ987654"]
+    assert links.sites == ["youtube.com"]
+    hidden = _msg("тут", entities=[MessageEntity(type="text_link", offset=0, length=3, url="https://t.me/casino777")])
+    assert ads.extract_links(hidden, set()).telegram == ["casino777"]
+
+
+def test_markers_and_words():
+    assert ads.has_marker("Лучшие курсы\nРеклама. ООО Ромашка, erid: 2VtzqxABC")
+    assert ads.has_marker("#реклама Новый сервис")
+    assert ads.has_marker("Реклама\nКупите слона")
+    assert not ads.has_marker("Реклама удалена ботом")
+    assert ads.ad_words("Казино 777 — подпишись!")[:2] == ["казино", "подпишись"]
+    assert ads.ad_words("Реакция засчитана") == []
+
+
+def test_parse_tme_pages():
+    bot = parse_page("BotFather", '<meta property="og:title" content="BotFather">'
+                     '<meta property="og:description" content="Create bots">'
+                     '<a class="tgme_action_button_new shine" href="x">Start Bot</a>')
+    assert bot.kind == "bot" and bot.title == "BotFather"
+    chan = parse_page("casino", '<meta property="og:title" content="Казино &amp; слоты">'
+                      '<meta property="og:description" content="Бонус каждый день">'
+                      '<div class="tgme_page_extra">12 345 subscribers</div>')
+    assert (chan.kind, chan.title) == ("channel", "Казино & слоты")
+    grp = parse_page("chat", '<meta property="og:title" content="Чат"><div class="tgme_page_extra">388 members</div>')
+    assert grp.kind == "group"
+    none = parse_page("zz", '<meta property="og:title" content="Telegram: Contact @zz">'
+                      '<meta property="og:description" content="">')
+    assert none.kind == "unknown"
+
+
+# ---------- в группе ----------
+async def test_two_ad_words_delete_at_once(world):
+    session, app, feed, message = world
+    await feed({"message": _msg("Лучшее казино — подпишись и забирай", mid=401)})
+    assert 401 in _deleted(session)
+    assert await app.repo.count_punishments(GROUP, "ad") == 1
+
+
+async def test_marker_deletes(world):
+    session, app, feed, message = world
+    await feed({"message": _msg("Курсы Python\nРеклама. erid: 2VtzqxABC", mid=402)})
+    assert 402 in _deleted(session)
+
+
+async def test_ordinary_bots_stay(world):
+    session, app, feed, message = world
+    await feed({"message": _msg("Раунд окончен, победил Вася", mid=403)})
+    await feed({"message": _msg("Нажми, чтобы играть!", markup=_kb("Играть", "https://t.me/game_bot?start=g1"),
+                                mid=404)})
+    await feed({"message": _msg("https://youtu.be/dQw4w9WgXcQ", mid=405)})
+    assert not {403, 404, 405} & _deleted(session)
+
+
+async def test_unprompted_link_to_foreign_channel_is_ad(world):
+    session, app, feed, message = world
+    await feed({"message": _msg("Новинки тут", markup=_kb("Открыть", "https://t.me/other_channel"), mid=406)})
+    assert 406 in _deleted(session)
+
+
+async def test_reply_to_request_with_foreign_link_stays(world):
+    session, app, feed, message = world
+    ask = _human("/news@game_bot")
+    await feed({"message": ask})
+    await feed({"message": _msg("Источник: t.me/news_ru", mid=407)})  # ответ на команду
+    await feed({"message": _msg("Вот: t.me/news_ru/5", mid=408, reply_to=_human("покажи новости"))})
+    assert not {407, 408} & _deleted(session)
+
+
+async def test_link_page_with_ad_words_is_ad_even_on_request(world):
+    session, app, feed, message = world
+    app.ads.inspector = FakeInspector({"lucky_win": TgTarget("lucky_win", "channel", "Lucky", "Казино и ставки")})
+    await feed({"message": _msg("Держи", mid=409, reply_to=_human("скинь что-нибудь"),
+                                markup=_kb("Открыть", "https://t.me/lucky_win"))})
+    assert 409 in _deleted(session)
+    assert app.ads.inspector.asked == ["lucky_win"]
+
+
+async def test_learns_links_across_groups(world):
+    session, app, feed, message = world
+    for g in (GROUP2, GROUP3):
+        await app.repo.register_group(g, f"g{g}")
+    # В двух группах бот сам прислал ссылку — удалено, ссылка запомнилась.
+    await feed({"message": _msg("Заходите: t.me/spam_hub", mid=410)})
+    await feed({"message": _msg("Заходите: t.me/spam_hub", mid=411, chat=GROUP2)})
+    assert 410 in _deleted(session) and 411 in _deleted(session, GROUP2)
+    # В третьей — даже как ответ человеку и без рекламных слов: удаляется сразу.
+    await feed({"message": _msg("Вот: @spam_hub", mid=412, chat=GROUP3, reply_to=_human("?", chat=GROUP3))})
+    assert 412 in _deleted(session, GROUP3)
+
+
+async def test_not_an_ad_button(world):
+    session, app, feed, message = world
+    from .test_buttons import _cb
+
+    await app.repo.update_group(GROUP, log_chat_id=LOG)
+    await feed({"message": _msg("Заходите: t.me/my_friends_chat", mid=413)})
+    entry = [m for m in session.of(SendMessage) if m.chat_id == LOG][-1]
+    button = entry.reply_markup.inline_keyboard[0][0]
+    assert button.callback_data == f"na:{GROUP}:{AD_BOT.id}"
+
+    await feed(_cb(USER, button.callback_data, chat_id=LOG, chat_type="channel"))
+    assert texts.NOT_AD_DENIED in [a.text for a in session.of(AnswerCallbackQuery) if a.show_alert]
+    assert not await app.repo.is_trusted(GROUP, AD_BOT.id)
+
+    await feed(_cb(ADMIN, button.callback_data, chat_id=LOG, chat_type="channel"))
+    assert await app.repo.is_trusted(GROUP, AD_BOT.id)
+    await feed({"message": _msg("Заходите: t.me/my_friends_chat", mid=414)})
+    assert 414 not in _deleted(session)
+
+
+async def test_human_messages_are_never_checked(world):
+    session, app, feed, message = world
+    human = User(id=ADMIN, is_bot=False, first_name="Админ")
+    await feed({"message": _msg("Подпишись на казино t.me/promo", sender=human, mid=415)})
+    assert 415 not in _deleted(session)
 
 
 async def test_anonymous_admin_and_channel_posts_are_not_bot_messages(world):
     session, app, feed, message = world
     anon = User(id=1087968824, is_bot=True, first_name="Group", username="GroupAnonymousBot")
-    msg = Message(message_id=410, date=dt.datetime.now(), chat=Chat(id=GROUP, type="supergroup", title="Группа"),
+    msg = Message(message_id=416, date=dt.datetime.now(), chat=Chat(id=GROUP, type="supergroup", title="Группа"),
                   from_user=anon, sender_chat=Chat(id=GROUP, type="supergroup", title="Группа"),
                   text="Подпишитесь на наш канал t.me/news — скидки!")
     await feed({"message": msg})
-    assert 410 not in _deleted(session)
+    assert 416 not in _deleted(session)
 
 
-# ---------- в группе ----------
-async def test_bot_ad_is_deleted(world):
-    session, app, feed, message = world
-    await feed({"message": _msg("Лучший канал: t.me/promo", mid=401)})
-    await feed({"message": _msg("Обновление готово", markup=URL_KB, mid=409)})
-    assert 409 not in _deleted(session)
-    assert 401 in _deleted(session)
-    assert await app.repo.count_punishments(GROUP, "ad") == 1
-
-
-async def test_ordinary_bot_message_stays(world):
-    session, app, feed, message = world
-    await feed({"message": _msg("Раунд окончен, победил Вася", mid=402)})
-    assert 402 not in _deleted(session)
-
-
-async def test_human_messages_are_never_checked_for_ads(world):
-    session, app, feed, message = world
-    human = User(id=ADMIN, is_bot=False, first_name="Админ")
-    await feed({"message": _msg("Подпишись на канал t.me/promo, скидка!", sender=human, mid=403)})
-    assert 403 not in _deleted(session)
-
-
-async def test_message_via_inline_bot_is_checked(world):
+async def test_message_via_inline_bot(world):
     session, app, feed, message = world
     human = User(id=USER, is_bot=False, first_name="Вася")
     session.statuses[(CHANNEL, USER)] = "member"  # подписан: обычная проверка пропускает
-    await feed({"message": _msg("Заходи, бонус каждому", sender=human, via=AD_BOT, markup=URL_KB, mid=404)})
-    assert 404 in _deleted(session)
+    # Человек сам выбрал inline-результат со ссылкой — не реклама.
+    await feed({"message": _msg("Песня: t.me/music_channel/7", sender=human, via=AD_BOT, mid=417)})
+    # А два рекламных слова — реклама и через inline.
+    await feed({"message": _msg("Казино! Бонус каждому", sender=human, via=AD_BOT, mid=418)})
+    assert 417 not in _deleted(session) and 418 in _deleted(session)
 
 
 async def test_switch_off_in_panel(world):
     session, app, feed, message = world
     await app.repo.update_group(GROUP, ads_enabled=False)
-    await feed({"message": _msg("Подпишись t.me/promo", mid=405)})
-    assert 405 not in _deleted(session)
+    await feed({"message": _msg("Казино, подпишись t.me/promo", mid=419)})
+    assert 419 not in _deleted(session)
 
 
 async def test_trusted_and_admin_bots_are_exempt(world):
     session, app, feed, message = world
     await app.repo.add_trusted(GROUP, AD_BOT.id, ADMIN)
-    await feed({"message": _msg("Подпишись t.me/promo", mid=406)})
+    await feed({"message": _msg("Казино, подпишись t.me/promo", mid=420)})
     admin_bot = User(id=5550002, is_bot=True, first_name="Helper")
     session.statuses[(GROUP, admin_bot.id)] = "creator"
-    await feed({"message": _msg("Скидка! https://example.com", sender=admin_bot, mid=407)})
-    assert not ({406, 407} & _deleted(session))
+    await feed({"message": _msg("Скидка и бонус! https://example.com", sender=admin_bot, mid=421)})
+    assert not ({420, 421} & _deleted(session))
 
 
 async def test_ad_added_by_edit_is_deleted(world):
     session, app, feed, message = world
-    await feed({"edited_message": _msg("Купи со скидкой по промокоду t.me/shop", mid=408)})
-    assert 408 in _deleted(session)
+    await feed({"edited_message": _msg("Купи со скидкой по промокоду", mid=422)})
+    assert 422 in _deleted(session)
 
 
 async def test_panel_toggle(world):
@@ -126,3 +227,4 @@ async def test_panel_toggle(world):
     assert not (await app.repo.get_group(GROUP)).ads_enabled
     await feed(_cb(USER, f"pa:{GROUP}:tads"))  # не админ — без изменений
     assert not (await app.repo.get_group(GROUP)).ads_enabled
+    assert session.of(EditMessageText)

@@ -10,6 +10,7 @@ from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from .models import (
+    AdMark,
     Ban,
     BotUser,
     Captcha,
@@ -27,6 +28,8 @@ from .models import (
 from .services.moderation import WARN_DEFAULT
 
 Clock = Callable[[], float]
+LEARN_GROUPS = 2  # в стольких разных группах удалена — реклама везде
+LEARN_CACHE = 300
 
 GROUP_FIELDS = {
     "title",
@@ -59,6 +62,7 @@ class Repository:
         # здесь же (set_flood_state) — после первого чтения запросов к БД нет.
         self._flood: dict[tuple[int, int], str] = {}
         self._sub_block_at: dict[tuple[int, int], int] = {}
+        self._learned: tuple[int, frozenset[str]] | None = None  # (до какого времени, ссылки)
 
     def now(self) -> int:
         return int(self._clock())
@@ -110,6 +114,7 @@ class Repository:
             (Warn, Warn.group_id),
             (Ban, Ban.group_id),
             (Mute, Mute.group_id),
+            (AdMark, AdMark.group_id),
         )
 
     async def migrate_group(self, old_id: int, new_id: int) -> None:
@@ -495,7 +500,35 @@ class Repository:
         self._resources.pop(group_id, None)
         self._resource_index = None
 
+    # ---------- обучение чистки рекламы ----------
+    async def add_ad_marks(self, group_id: int, bot_id: int, targets) -> None:
+        targets = {t.lower()[:64] for t in targets}
+        if not targets:
+            return
+        async with self._sm() as s, s.begin():
+            for t in targets:
+                await s.merge(AdMark(target=t, group_id=group_id, bot_id=bot_id, created_at=self.now()))
+        self._learned = None
+
+    async def forget_ad_marks(self, group_id: int, bot_id: int) -> None:
+        """«Это не реклама»: ссылки этого бота в этой группе больше не считаются рекламой."""
+        async with self._sm() as s, s.begin():
+            await s.execute(delete(AdMark).where(AdMark.group_id == group_id, AdMark.bot_id == bot_id))
+        self._learned = None
+
+    async def learned_ad_targets(self) -> frozenset[str]:
+        """Ссылки, удалённые как реклама хотя бы в двух разных группах."""
+        if self._learned is None or self._learned[0] <= self.now():
+            async with self._sm() as s:
+                rows = await s.scalars(
+                    select(AdMark.target).group_by(AdMark.target)
+                    .having(func.count(func.distinct(AdMark.group_id)) >= LEARN_GROUPS)
+                )
+                self._learned = (self.now() + LEARN_CACHE, frozenset(rows.all()))
+        return self._learned[1]
+
     def _invalidate_all(self) -> None:
+        self._learned = None
         self._ranks.clear()
         self._groups.clear()
         self._resources.clear()

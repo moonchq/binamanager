@@ -16,7 +16,7 @@ from aiogram.types import CallbackQuery, Message, User
 from .. import help_docs, texts
 from .. import keyboards as kb
 from ..context import AppContext
-from ..rich import mention
+from ..rich import esc, mention
 from ..services import ads
 from ..services.moderation import (
     BAN_DEFAULT,
@@ -60,16 +60,20 @@ async def remove_bot_ad(app: AppContext, message: Message) -> bool:
     for uid in {author.id, sender.id if sender else author.id}:
         if await app.repo.is_trusted(group.chat_id, uid) or await app.perms.is_admin(group.chat_id, uid):
             return False
-    verdict = ads.detect(message)
+    # Ссылки на самого бота, inline-бота, эту группу и на нас — не чужие.
+    own = {n.lower() for n in (author.username, sender.username if sender else None,
+                               message.chat.username, app.bot_username) if n}
+    verdict = await app.ads.check(message, own)
     if verdict is None:
         return False
     if await app.gw.delete_message(message.chat.id, message.message_id):
-        await app.repo.add_punishment(group.chat_id, author.id, "ad", verdict.reason)
+        await app.repo.add_punishment(group.chat_id, author.id, "ad", verdict.reason[:255])
+        await app.repo.add_ad_marks(group.chat_id, author.id, verdict.targets)
         log.info("Реклама бота @%s удалена в %s: %s", author.username, group.chat_id, verdict.reason)
         bot_name = f"@{author.username}" if author.username else author.full_name
         await app.journal.write(group.chat_id, texts.log_entry("ad", group.title, [
-            f"Бот: {mention(author.id, bot_name)}", f"Признак: {verdict.reason}",
-        ]))
+            f"Бот: {mention(author.id, bot_name)}", f"Признак: {esc(verdict.reason)}",
+        ]), kb.not_ad(group.chat_id, author.id))
     return True
 
 

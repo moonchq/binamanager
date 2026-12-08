@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .repository import Repository
+from .services.adfilter import AdFilter
 from .services.antiflood import FloodTracker
 from .services.captcha import CaptchaService
 from .services.guard import GroupGuard
@@ -32,6 +33,7 @@ class AppContext:
     ranks: Ranks = field(default=None)  # type: ignore[assignment]
     journal: Journal = field(default=None)  # type: ignore[assignment]
     reports: Reports = field(default=None)  # type: ignore[assignment]
+    ads: AdFilter = field(default=None)  # type: ignore[assignment]
     help_url: str | None = None  # полная справка в Telegraph
     db_path: Path | None = None  # файл SQLite — для «бэкап»
     started: float = field(default_factory=time.monotonic)  # для «пинг»: сколько работаю
@@ -45,6 +47,8 @@ class AppContext:
             self.journal = Journal(self.repo, self.gw)
         if self.reports is None:
             self.reports = Reports()
+        if self.ads is None:
+            self.ads = AdFilter(self.repo)
         self.guard.journal = self.journal
 
     @property
@@ -58,10 +62,12 @@ def build_context(
     sub_ttl: int = 30,
     sub_negative_ttl: int = 3,
     owner_ids: frozenset[int] = frozenset(),
+    inspector=None,
 ) -> AppContext:
     perms = Permissions(gw, owner_ids=owner_ids)
     subs = SubscriptionService(repo, gw, positive_ttl=sub_ttl, negative_ttl=sub_negative_ttl)
     flood = FloodTracker()
     captcha = CaptchaService(repo, gw)
     guard = GroupGuard(repo, gw, subs, perms, flood, captcha)
-    return AppContext(repo=repo, gw=gw, perms=perms, subs=subs, flood=flood, captcha=captcha, guard=guard)
+    return AppContext(repo=repo, gw=gw, perms=perms, subs=subs, flood=flood, captcha=captcha, guard=guard,
+                      ads=AdFilter(repo, inspector))

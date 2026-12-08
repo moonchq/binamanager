@@ -237,7 +237,7 @@ def panel(group: Group) -> InlineKeyboardMarkup:
              _btn("Статус", ce.GAUGE, callback_data=f"pa:{g}:status")],
             [_btn("Подписка", sub[0], callback_data=f"pa:{g}:tsub", style=sub[1]),
              _btn("Антифлуд", flood[0], callback_data=f"pa:{g}:tflood", style=flood[1])],
-            [_btn("Реклама ботов", ads[0], callback_data=f"pa:{g}:tads", style=ads[1])],
+            [_btn("Реклама ботов · бета", ads[0], callback_data=f"pa:{g}:tads", style=ads[1])],
             [_btn("Порог CAPTCHA", ce.PUZZLE, callback_data=f"pa:{g}:cth"),
              _btn("Мут", ce.MUTE, callback_data=f"pa:{g}:mute")],
             [_btn("Варны", ce.WARN, callback_data=f"pa:{g}:warns"),
@@ -338,6 +338,10 @@ def drop_confirm(group_id: int) -> InlineKeyboardMarkup:
         _btn("Удалить", ce.TRASH, callback_data=f"pa:{group_id}:dropy", style="danger"),
         _btn("Отмена", ce.CROSS, callback_data=f"pn:{group_id}"),
     ]])
+
+
+def not_ad(group_id: int, bot_id: int) -> InlineKeyboardMarkup:
+    return _kb([[_btn("Это не реклама", ce.BADGE, callback_data=f"na:{group_id}:{bot_id}")]])
 
 
 def to_groups() -> InlineKeyboardMarkup:

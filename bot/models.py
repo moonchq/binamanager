@@ -165,6 +165,18 @@ class Warn(Base):
     until: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # когда перестаёт действовать
 
 
+class AdMark(Base):
+    """Чужая Telegram-ссылка («name» или «+invite»), удалённая как реклама в группе.
+    Встретилась в двух разных группах — дальше удаляется сразу (обучение)."""
+
+    __tablename__ = "ad_marks"
+
+    target: Mapped[str] = mapped_column(String(64), primary_key=True)  # в нижнем регистре
+    group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    bot_id: Mapped[int] = mapped_column(BigInteger)  # кто разместил
+    created_at: Mapped[int] = mapped_column(BigInteger)
+
+
 class _Sanction:
     """Кто сейчас забанен или замьючен. Telegram не отдаёт боту такие списки,
     поэтому бот ведёт их сам: свои наказания и события chat_member (вручную в

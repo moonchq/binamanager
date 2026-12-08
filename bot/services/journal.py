@@ -19,11 +19,11 @@ class Journal:
         self.repo = repo
         self.gw = gw
 
-    async def write(self, group_id: int, text: str) -> bool:
+    async def write(self, group_id: int, text: str, keyboard=None) -> bool:
         group = await self.repo.get_group(group_id)
         if group is None or not group.log_chat_id:
             return False
-        if await self.gw.send_message(group.log_chat_id, text) is None:
+        if await self.gw.send_message(group.log_chat_id, text, keyboard) is None:
             log.warning("Журнал группы %s: канал %s недоступен", group_id, group.log_chat_id)
             return False
         return True

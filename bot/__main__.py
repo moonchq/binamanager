@@ -23,6 +23,7 @@ from .handlers import captcha, group, inline, members, moderation, panel, privat
 from .help_docs import SECTIONS
 from .repository import Repository
 from .services.telegraph import publish_help
+from .services.tglinks import LinkInspector
 from .telegram_gateway import AiogramGateway, RateLimitMiddleware
 
 log = logging.getLogger("bot")
@@ -87,8 +88,19 @@ def build_dispatcher() -> Dispatcher:
         service.router, moderation.router, group.router, private.router, panel.router, reports.router, captcha.router,
         members.router, inline.router
     )
+    dp.message.outer_middleware(_note_requests)
     dp.errors.register(on_error)
     return dp
+
+
+async def _note_requests(handler, event, data):
+    """Человек позвал бота (команда, @…bot, ответ боту) — для чистки рекламы:
+    минуту ответы ботов считаются ответом на просьбу, а не самодеятельностью."""
+    app = data.get("app")
+    user = event.from_user
+    if app is not None and event.chat.type in ("group", "supergroup") and user is not None and not user.is_bot:
+        app.ads.note_human(event)
+    return await handler(event, data)
 
 
 # В Python 3.14.0–3.14.4 сборщик мусора инкрементный (в 3.14.5 его откатили). С ним
@@ -122,7 +134,7 @@ async def main() -> None:
     bot.session.middleware(RateLimitMiddleware(cfg.api_rps))
     me = await bot.get_me()
     gw = AiogramGateway(bot, me.id, me.username or "")
-    app = build_context(repo, gw, cfg.sub_cache_ttl, cfg.sub_negative_ttl, cfg.owner_ids)
+    app = build_context(repo, gw, cfg.sub_cache_ttl, cfg.sub_negative_ttl, cfg.owner_ids, LinkInspector())
     if cfg.owner_ids:
         log.info("Владельцы бота: %s", ", ".join(map(str, sorted(cfg.owner_ids))))
 
@@ -144,6 +156,8 @@ async def main() -> None:
         )
     finally:
         await app.tidy.close()
+        if app.ads.inspector is not None:
+            await app.ads.inspector.close()
         await bot.session.close()
         await optimize(engine)
         await engine.dispose()

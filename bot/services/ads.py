@@ -1,52 +1,103 @@
-"""Распознавание рекламы в сообщениях других ботов.
+"""Распознавание рекламы в сообщениях других ботов (бета).
 
 Проверяются только сообщения ботов: отправленные самим ботом или
 пользователем через inline-бота («via @bot»). Сообщения людей не трогаем — в том
 числе анонимных админов и постов от имени канала (Telegram подписывает их
 служебными ботами @GroupAnonymousBot и @Channel_Bot).
 
-Сообщение считается рекламой, если в нём (в тексте или на кнопках) есть рекламное
-слово И куда-то зовут: ссылка, кнопка-ссылка или @упоминание. Или сразу три
-рекламных слова. Одна ссылка или кнопка — не реклама: так выглядят игры,
-музыка, видео и другие обычные боты.
+Реклама — это бот, который ведёт людей на чужое. Что считается (по порядку):
+  1. ссылка, которую уже удаляли как рекламу в других группах (бот учится);
+  2. пометка рекламы: «#реклама», «erid: …», «На правах рекламы», строка «Реклама»;
+  3. два рекламных слова сразу («казино» + «подпишись»…; в тексте или на кнопках);
+  4. ссылка на чужой канал, группу или бота (t.me, @упоминание, приглашение, кнопка), если:
+     — там, куда ведёт ссылка, рекламное слово (название и описание смотрим на t.me), или
+     — бот написал сам, без запроса (не ответ человеку и никто не звал ботов последнюю минуту), или
+     — в сообщении есть рекламное слово;
+  5. ссылка на сайт + рекламное слово, если бот написал сам, без запроса.
+Ссылка на самого бота, эту группу или обычный сайт в ответ на просьбу — не реклама:
+игры, музыка, видео остаются.
 """
 
 from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from urllib.parse import urlparse
 
 from aiogram.types import InlineKeyboardMarkup, Message
 
-# Корни рекламных слов (после нормализации: нижний регистр, ё -> е).
+# Частые слова рекламы (корни после нормализации: нижний регистр, ё → е).
+# Ищутся с начала слова: «акци» не находится в «реакция».
 KEYWORDS: tuple[str, ...] = (
-    "реклам", "#ad", "#промо", "спонсор", "партнер", "промокод", "скидк", "акци", "распродаж",
-    "бесплатн", "заработ", "доход", "пассивн", "казино", "ставк", "букмекер", "бонус", "розыгрыш",
-    "подпишис", "подписывайс", "подписат", "переходи", "переходит", "успей",
-    "только сегодня", "лучший канал", "наш канал", "в нашем канале", "крипт", "airdrop", "usdt",
-    "инвест", "трейд", "giveaway", "promo", "sponsor", "sale", "discount", "earn", "free", "casino",
-    "subscribe", "join now",
+    # азарт
+    "казино", "casino", "ставк", "букмекер", "слот", "джекпот", "jackpot", "фриспин", "рулетк", "betting",
+    # деньги и крипта
+    "заработ", "доход", "пассивн", "инвест", "трейд", "крипт", "crypto", "usdt", "airdrop", "биткоин", "bitcoin",
+    "без вложений", "earn",
+    # промо
+    "реклам", "спонсор", "sponsor", "партнер", "промокод", "promo", "скидк", "discount", "акци", "распродаж",
+    "sale", "бесплатн", "free", "бонус", "bonus", "розыгрыш", "giveaway",
+    # призыв
+    "подпишис", "подписывайс", "подписат", "subscribe", "переходи", "перейди", "заходи", "вступай",
+    "присоединяйс", "join now", "успей", "только сегодня", "по ссылке",
+    "лучший канал", "наш канал", "в нашем канале", "наш бот", "новый канал",
+    # прочее
+    "знакомств", "интим", "эскорт", "onlyfans", "18+", "накрутк", "работа на дому", "удаленная работа",
 )
+_KEYWORDS_RE = [re.compile(r"(?<![\w#])" + re.escape(k) + r"\w*") for k in KEYWORDS]
 
-_LINK = re.compile(
-    r"(https?://|www\.|\bt\.me/|\btelegram\.(me|dog)/|\btg://|\bjoinchat/|(?<![\w@])\+[a-z0-9_-]{10,})",
+# Пометки рекламы: одной достаточно.
+_MARKER = re.compile(
+    r"(?<![\w])erid\s*[:=]?\s*[a-z0-9]{4,}|#(реклама|ad|ads|промо|promo|sponsored|партнерский)\b"
+    r"|на правах рекламы|^\s*(реклама|advertisement)\s*[.:·•|-]?\s*$",
+    re.I | re.M,
+)
+_TG_LINK = re.compile(
+    r"(?:https?://)?(?:www\.)?(?:t|telegram)\.(?:me|dog)/(\+[\w-]{6,}|joinchat/[\w-]{6,}|[a-z][a-z0-9_]{3,31})"
+    r"|tg://resolve\?domain=([a-z][a-z0-9_]{3,31})|tg://join\?invite=([\w-]{6,})",
     re.I,
 )
-# Корень ищем только с начала слова: «акци» не должно находиться в «реакция».
-_KEYWORDS_RE = [re.compile(r"(?<![\w#])" + re.escape(k)) for k in KEYWORDS]
-_MENTION = re.compile(r"(?<![\w@])@[a-z][a-z0-9_]{3,}", re.I)
-_INVISIBLE = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff\u00ad"), None)
+_WEB_LINK = re.compile(r"(?:https?://|www\.)[^\s<>\"')]+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,10}/[^\s<>\"')]*", re.I)
+_MENTION = re.compile(r"(?<![\w@/])@([a-z][a-z0-9_]{3,31})", re.I)
+_INVISIBLE = dict.fromkeys(map(ord, "​‌‍⁠﻿­"), None)
+_TG_HOSTS = {"t.me", "telegram.me", "telegram.dog", "www.t.me"}
+# Пути t.me, которые не имя чата.
+_TG_SERVICE = {"share", "addstickers", "addemoji", "proxy", "socks", "iv", "setlanguage", "addtheme", "login",
+               "confirmphone", "c", "boost", "giftcode", "invoice", "contact"}
 
 
 @dataclass(frozen=True)
 class AdVerdict:
     reason: str
+    targets: tuple[str, ...] = ()  # чужие Telegram-цели — запоминаются для обучения
+
+
+@dataclass
+class Links:
+    """Что есть в сообщении: чужие Telegram-цели («name» или «+invite») и сайты (домены)."""
+    telegram: list[str] = field(default_factory=list)
+    sites: list[str] = field(default_factory=list)
 
 
 def normalize(text: str) -> str:
     text = unicodedata.normalize("NFKC", text).translate(_INVISIBLE).lower()
     return text.replace("ё", "е")
+
+
+def ad_words(text: str) -> list[str]:
+    """Найденные рекламные слова целиком («подпишись», «казино»), без повторов."""
+    norm = normalize(text)
+    found: list[str] = []
+    for rx in _KEYWORDS_RE:
+        m = rx.search(norm)
+        if m and m.group(0) not in found:
+            found.append(m.group(0))
+    return found
+
+
+def has_marker(text: str) -> bool:
+    return bool(_MARKER.search(normalize(text)))
 
 
 def is_bot_message(message: Message, own_bot_id: int) -> bool:
@@ -66,20 +117,65 @@ def _buttons(markup: InlineKeyboardMarkup | None) -> list:
     return [b for row in markup.inline_keyboard for b in row]
 
 
-def detect(message: Message) -> AdVerdict | None:
-    buttons = _buttons(message.reply_markup)
+def _button_urls(message: Message) -> list[str]:
+    urls = []
+    for b in _buttons(message.reply_markup):
+        if b.url:
+            urls.append(b.url)
+        if b.login_url:
+            urls.append(b.login_url.url)
+        if b.web_app:
+            urls.append(b.web_app.url)
+    return urls
+
+
+def full_text(message: Message) -> str:
+    """Текст, подпись и надписи на кнопках — призыв часто только на кнопке."""
+    parts = [message.text or message.caption or ""]
+    parts += [b.text for b in _buttons(message.reply_markup)]
+    return "\n".join(p for p in parts if p)
+
+
+def _tg_key(match: re.Match) -> str | None:
+    name = match.group(1) or match.group(2)
+    if match.group(3):
+        return "+" + match.group(3)
+    if not name:
+        return None
+    if name.lower().startswith("joinchat/"):
+        return "+" + name.split("/", 1)[1]
+    if name.startswith("+"):
+        return name
+    return None if name.lower() in _TG_SERVICE else name.lower()
+
+
+def extract_links(message: Message, own: set[str]) -> Links:
+    """Чужие Telegram-цели и сайты. own — имена, которые чужими не считаются
+    (сам бот-отправитель, inline-бот, эта группа, наш бот), в нижнем регистре."""
     text = message.text or message.caption or ""
     entities = message.entities or message.caption_entities or []
-    # Призыв часто только на кнопке: «Подписаться», «Забрать бонус».
-    words = sum(1 for k in _KEYWORDS_RE if k.search(normalize(" ".join([text, *(b.text for b in buttons)]))))
-    if not words:
-        return None
-    if any(b.url or b.login_url or b.web_app for b in buttons):
-        return AdVerdict("кнопка-ссылка и рекламные слова")
-    if any(e.type in ("url", "text_link") for e in entities) or _LINK.search(text):
-        return AdVerdict("ссылка и рекламные слова")
-    if any(e.type == "mention" for e in entities) or _MENTION.search(text):
-        return AdVerdict("упоминание и рекламные слова")
-    if words >= 3:
-        return AdVerdict("рекламные слова")
-    return None
+    urls = _button_urls(message)
+    for e in entities:
+        if e.type == "text_link" and e.url:
+            urls.append(e.url)
+        elif e.type in ("url", "mention"):
+            urls.append(e.extract_from(text))
+    blob = "\n".join([text, *urls])
+
+    links = Links()
+
+    def add_tg(key: str | None) -> None:
+        if key and key.lstrip("+").lower() not in own and key not in links.telegram:
+            links.telegram.append(key)
+
+    for m in _TG_LINK.finditer(blob):
+        add_tg(_tg_key(m))
+    for m in _MENTION.finditer(blob):
+        add_tg(m.group(1).lower())
+    for m in _WEB_LINK.finditer(blob):
+        raw = m.group(0)
+        host = urlparse(raw if "://" in raw else "http://" + raw).hostname or ""
+        host = host.lower().removeprefix("www.")
+        if host and host not in _TG_HOSTS and host not in links.sites:
+            links.sites.append(host)
+    return links

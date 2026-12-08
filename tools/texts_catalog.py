@@ -26,7 +26,7 @@ from aiogram.methods import (  # noqa: E402
     AnswerCallbackQuery, DeleteMessage, EditMessageText, SendDocument, SendMessage, SendRichMessage,
 )
 from aiogram.types import (  # noqa: E402
-    CallbackQuery, Chat, ChatMemberLeft, ChatMemberMember, ChatMemberUpdated, InlineKeyboardMarkup, Message,
+    CallbackQuery, Chat, ChatMemberLeft, InlineKeyboardButton, ChatMemberMember, ChatMemberUpdated, InlineKeyboardMarkup, Message,
     ReplyKeyboardMarkup, Update, User,
 )
 
@@ -38,7 +38,7 @@ from bot.services.ranks import Rank  # noqa: E402
 from bot.telegram_gateway import AiogramGateway  # noqa: E402
 from tests.test_e2e import BOT_ID, CHANNEL, DP, FakeSession  # noqa: E402
 
-GROUP, GROUP2 = -100111, -100222
+GROUP, GROUP2, LOG_CHAT = -100111, -100222, -100999
 OWNER, ADMIN, MOD, USER, NEWBIE, OLYA, KOLYA, ADMIN2, FLOODER = (
     7000000001, 1, 21, 42, 77, 55, 66, 5, 88)
 NAMES = {OWNER: "Владелец", ADMIN: "Админ", MOD: "Петя", USER: "Вася", NEWBIE: "Новичок", OLYA: "Олег",
@@ -174,6 +174,22 @@ class Catalog:
             self.out.append(f"_{note}_\n")
         lines = self._collect(start)
         self.out.extend(lines or ["*Бот ничего не отвечает.*\n"])
+
+    async def bot_post(self, title: str, text: str, *, button: tuple[str, str] | None = None) -> None:
+        """Сообщение другого бота в группе."""
+        start = len(self.session.calls)
+        self.mid += 1
+        markup = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=button[0], url=button[1])]]) \
+            if button else None
+        await self._feed({"message": Message(
+            message_id=self.mid, date=dt.datetime.now(), chat=Chat(id=GROUP, type="supergroup", title="Моя группа"),
+            from_user=User(id=5550001, is_bot=True, first_name="GameBot", username="game_bot"),
+            text=text, reply_markup=markup)})
+        self.out.append(f"### {title}\n")
+        shown = text + (f" [кнопка «{button[0]}» → {button[1]}]" if button else "")
+        self.out.append(f"**Бот @game_bot пишет в группе:** `{shown}`\n")
+        lines = self._collect(start)
+        self.out.extend(lines or ["*Сообщение остаётся, бот ничего не пишет.*\n"])
 
     async def bot_added(self, title: str, chat: int, by: int) -> None:
         """Кто-то добавил бота в группу (событие my_chat_member)."""
@@ -349,6 +365,16 @@ async def run() -> str:
     await c.say("Пинг в личке", USER, "бот жив?", chat=USER)
     sqlite3.connect(app.db_path).close()
     await c.say("Резервная копия (только владелец)", OWNER, "бэкап", chat=OWNER)
+
+    c.section("Чистка рекламы ботов · бета", "Удаление молча; запись в журнале с кнопкой «Это не реклама».")
+    await repo.update_group(GROUP, log_chat_id=LOG_CHAT)
+    app.ads._asked._data.clear()  # последнюю минуту никто не звал ботов
+    await c.bot_post("Бот сам прислал ссылку на чужой канал", "Новинки тут",
+                     button=("Открыть", "https://t.me/other_channel"))
+    await c.bot_post("Два рекламных слова", "Лучшее казино — подпишись!")
+    await c.bot_post("Игровой бот с кнопкой на себя — остаётся", "Ход Васи",
+                     button=("Играть", "https://t.me/game_bot?start=1"))
+    await repo.update_group(GROUP, log_chat_id=None)
 
     c.section("Подключение и удаление группы",
               "Подключает и удаляет группу только её владелец.")

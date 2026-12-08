@@ -82,7 +82,7 @@ async def test_brief_help_with_full_guide_button(world):
 
 async def test_help_search_variants(world):
     session, app, feed, message = world
-    for query, title in (("помощь мут", "Мут"), ("/help бан", "Бан"), ("?реклама", "Чистка рекламы ботов")):
+    for query, title in (("помощь мут", "Мут"), ("/help бан", "Бан"), ("?реклама", "Чистка рекламы ботов (бета)")):
         await feed(message(USER, USER, query))
         assert f"<h4>{title}</h4>" in session.of(SendRichMessage)[-1].rich_message.html, query
 
