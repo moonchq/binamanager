@@ -21,6 +21,9 @@ class Permissions:
         self.gw = gw
         self._admins: TTLCache[bool] = TTLCache(clock=clock)
         self._members: TTLCache[MemberInfo] = TTLCache(clock=clock)
+        # Список админов группы: один запрос на группу вместо запроса на
+        # каждого нового участника, который что-то написал.
+        self._admin_lists: TTLCache[frozenset[int]] = TTLCache(max_size=10_000, clock=clock)
         self.owner_ids = frozenset(owner_ids)
 
     def is_owner(self, user_id: int) -> bool:
@@ -38,12 +41,25 @@ class Permissions:
             cached = self._admins.get(key)
             if cached is not None:
                 return cached
+            admins = await self._admin_list(chat_id)
+            if admins is not None:
+                return user_id in admins
         try:
             info = await self.gw.get_member(chat_id, user_id)
         except ChatUnavailable:
             return False
         self._admins.set(key, info.is_admin, ADMIN_TTL)
         return info.is_admin
+
+    async def _admin_list(self, chat_id: int) -> frozenset[int] | None:
+        admins = self._admin_lists.get(chat_id)
+        if admins is None:
+            found = await self.gw.list_admins(chat_id)
+            if not found:
+                return None  # ошибка запроса (в группе всегда есть хотя бы бот) — спросим по одному
+            admins = frozenset(a.user_id for a in found)
+            self._admin_lists.set(chat_id, admins, ADMIN_TTL)
+        return admins
 
     async def member(self, chat_id: int, user_id: int, fresh: bool = False) -> MemberInfo | None:
         """Статус участника в Telegram (кэш на ADMIN_TTL). None — чат недоступен."""
@@ -60,9 +76,12 @@ class Permissions:
         self._admins.set(key, info.is_admin, ADMIN_TTL)
         return info
 
-    def invalidate(self, chat_id: int, user_id: int) -> None:
+    def invalidate(self, chat_id: int, user_id: int, admin_changed: bool = True) -> None:
+        """admin_changed=False — обычный вход/выход участника: список админов не трогаем."""
         self._admins.pop((chat_id, user_id))
         self._members.pop((chat_id, user_id))
+        if admin_changed:
+            self._admin_lists.pop(chat_id)
 
     async def bot_rights(self, chat_id: int) -> MemberInfo | None:
         try:

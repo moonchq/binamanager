@@ -40,3 +40,7 @@ class FloodTracker:
         for key in [k for k, q in self._hits.items() if not q or q[-1] <= now - window]:
             self._hits.pop(key, None)
             self._last_album.pop(key, None)
+        if len(self._hits) >= self.MAX_KEYS * 0.9:  # все активны — забываем самых старых
+            for key in list(self._hits)[: self.MAX_KEYS // 10]:
+                self._hits.pop(key, None)
+                self._last_album.pop(key, None)

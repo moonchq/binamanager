@@ -2,3 +2,5 @@ aiogram>=3.34,<4
 SQLAlchemy[asyncio]>=2.0,<3
 aiosqlite>=0.20
 python-dotenv>=1.0
+# Быстрый цикл событий (необязателен; на Windows не ставится).
+uvloop>=0.21; sys_platform != "win32"

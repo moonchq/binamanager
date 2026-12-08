@@ -140,7 +140,3 @@ def to_legacy(text: str, keyboard=None) -> tuple[str, object]:
         existing = keyboard.inline_keyboard if isinstance(keyboard, InlineKeyboardMarkup) else []
         keyboard = InlineKeyboardMarkup(inline_keyboard=[[b] for b in buttons] + list(existing))
     return out, keyboard
-
-
-def to_legacy_html(text: str) -> str:
-    return to_legacy(text)[0]

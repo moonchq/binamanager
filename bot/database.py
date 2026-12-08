@@ -26,9 +26,12 @@ async def create_engine(url: str) -> AsyncEngine:
     @event.listens_for(engine.sync_engine, "connect")
     def _pragmas(dbapi_conn, _record):  # pragma: no cover - простая настройка
         cur = dbapi_conn.cursor()
-        cur.execute("PRAGMA journal_mode=WAL")
-        cur.execute("PRAGMA synchronous=NORMAL")
+        cur.execute("PRAGMA journal_mode=WAL")  # чтение не ждёт записи
+        cur.execute("PRAGMA synchronous=NORMAL")  # в WAL безопасно и намного быстрее FULL
         cur.execute("PRAGMA busy_timeout=5000")
+        cur.execute("PRAGMA temp_store=MEMORY")
+        cur.execute("PRAGMA cache_size=-16000")  # 16 МБ страниц в памяти
+        cur.execute("PRAGMA mmap_size=67108864")  # чтение базы через mmap, до 64 МБ
         cur.close()
 
     async with engine.begin() as conn:
@@ -48,6 +51,12 @@ def _add_missing_columns(conn) -> None:
             ddl = column.type.compile(dialect=conn.dialect)
             default = f" DEFAULT {column.server_default.arg}" if column.server_default is not None else ""
             conn.exec_driver_sql(f'ALTER TABLE "{table.name}" ADD COLUMN "{column.name}" {ddl}{default}')
+
+
+async def optimize(engine: AsyncEngine) -> None:
+    """При остановке: SQLite обновляет статистику индексов, если это нужно."""
+    async with engine.begin() as conn:
+        await conn.exec_driver_sql("PRAGMA optimize")
 
 
 def make_sessionmaker(engine: AsyncEngine) -> async_sessionmaker:

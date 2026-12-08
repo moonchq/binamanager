@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import time
 from typing import Callable, Generic, Hashable, TypeVar
 
@@ -35,14 +36,13 @@ class TTLCache(Generic[V]):
     def pop(self, key: Hashable) -> None:
         self._data.pop(key, None)
 
-    def pop_where(self, predicate: Callable[[Hashable], bool]) -> None:
-        for key in [k for k in self._data if predicate(k)]:
-            self._data.pop(key, None)
-
     def _evict(self) -> None:
+        """Чистим пачкой, а не по одной записи: иначе при переполнении каждая
+        вставка обходила бы весь кэш."""
         now = self._clock()
         for key in [k for k, (exp, _) in self._data.items() if exp <= now]:
             self._data.pop(key, None)
-        # Всё ещё переполнено — выкидываем самые старые записи (порядок вставки).
-        while len(self._data) >= self._max:
-            self._data.pop(next(iter(self._data)))
+        # Всё ещё почти полно — выкидываем самую старую десятую часть (порядок вставки).
+        if len(self._data) >= self._max * 0.9:
+            for key in list(itertools.islice(self._data, max(1, self._max // 10))):
+                self._data.pop(key, None)

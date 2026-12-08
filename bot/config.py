@@ -35,7 +35,7 @@ def load_config() -> Config:
         bot_token=token,
         database_url=os.getenv("DATABASE_URL", "sqlite+aiosqlite:///data/bot.db"),
         log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
-        sub_cache_ttl=int(os.getenv("SUB_CACHE_TTL", "30")),
+        sub_cache_ttl=int(os.getenv("SUB_CACHE_TTL", "120")),
         sub_negative_ttl=int(os.getenv("SUB_NEGATIVE_TTL", "3")),
         api_rps=float(os.getenv("API_RPS", "25")),
         owner_ids=_parse_ids(os.getenv("OWNER_IDS", "")),

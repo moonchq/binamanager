@@ -50,8 +50,13 @@ class Repository:
         self._resource_index: dict[int, set[int]] | None = None  # resource chat -> groups
         self._trusted: dict[tuple[int, int], bool] = {}
         self._started: set[int] = set()
+        self._not_started: set[int] = set()
         self._usernames: dict[str, int] = {}
         self._ranks: dict[tuple[int, int], int | None] = {}
+        # Состояние антифлуда: читается на каждом сообщении, а меняется только
+        # здесь же (set_flood_state) — после первого чтения запросов к БД нет.
+        self._flood: dict[tuple[int, int], str] = {}
+        self._sub_block_at: dict[tuple[int, int], int] = {}
 
     def now(self) -> int:
         return int(self._clock())
@@ -101,6 +106,7 @@ class Repository:
                 (Punishment, Punishment.group_id),
                 (StaffRank, StaffRank.group_id),
                 (Warn, Warn.group_id),
+                (Ban, Ban.group_id),
             ):
                 await s.execute(update(model).where(col == old_id).values({col.key: new_id}))
         self._invalidate_all()
@@ -202,34 +208,61 @@ class Repository:
                 return False
             s.add(BotUser(user_id=user_id, started_at=self.now()))
         self._started.add(user_id)
+        self._not_started.discard(user_id)
         return True
 
     async def has_started(self, user_id: int) -> bool:
         if user_id in self._started:
             return True
+        if user_id in self._not_started:
+            return False  # /start идёт через mark_started и снимет отметку
         async with self._sm() as s:
             found = (await s.get(BotUser, user_id)) is not None
         if found:
             self._started.add(user_id)
+        else:
+            if len(self._not_started) > 200_000:
+                self._not_started.clear()
+            self._not_started.add(user_id)
         return found
 
     async def forget_started(self, user_id: int) -> None:
         """Пользователь заблокировал бота — больше ему не пишем."""
         self._started.discard(user_id)
+        self._not_started.add(user_id)
         async with self._sm() as s, s.begin():
             await s.execute(delete(BotUser).where(BotUser.user_id == user_id))
 
     # ---------- состояние участника ----------
     async def get_flood_state(self, group_id: int, user_id: int) -> str:
-        async with self._sm() as s:
-            st = await s.get(MemberState, (group_id, user_id))
-        return st.flood_state if st else "normal"
+        key = (group_id, user_id)
+        state = self._flood.get(key)
+        if state is None:
+            async with self._sm() as s:
+                st = await s.get(MemberState, key)
+            state = st.flood_state if st else "normal"
+            if len(self._flood) > 100_000:
+                self._flood.clear()
+            self._flood[key] = state
+        return state
 
     async def set_flood_state(self, group_id: int, user_id: int, state: str) -> None:
+        key = (group_id, user_id)
+        if self._flood.get(key) == state:
+            return  # уже так — не пишем
         await self._upsert_member(group_id, user_id, flood_state=state)
+        self._flood[key] = state
 
     async def mark_sub_block(self, group_id: int, user_id: int) -> None:
-        await self._upsert_member(group_id, user_id, last_sub_block_at=self.now())
+        """Пишем не чаще раза в минуту: неподписанный, который шлёт сообщение за
+        сообщением, не должен вызывать запись в БД на каждое."""
+        key, now = (group_id, user_id), self.now()
+        if now - self._sub_block_at.get(key, 0) < 60:
+            return
+        if len(self._sub_block_at) > 100_000:
+            self._sub_block_at.clear()
+        self._sub_block_at[key] = now
+        await self._upsert_member(group_id, user_id, last_sub_block_at=now)
 
     async def blocked_groups_for_user(self, user_id: int, limit: int = 5) -> list[int]:
         async with self._sm() as s:
@@ -414,13 +447,6 @@ class Repository:
             await s.execute(update(Warn).where(Warn.id == warns[-1].id).values(active=False))
         return True
 
-    async def count_active_warns(self, group_id: int, since: int) -> int:
-        async with self._sm() as s:
-            return int(await s.scalar(
-                select(func.count()).select_from(Warn)
-                .where(Warn.group_id == group_id, Warn.active.is_(True), Warn.created_at >= since)
-            ) or 0)
-
     async def clear_warns(self, group_id: int, user_id: int) -> None:
         async with self._sm() as s, s.begin():
             await s.execute(
@@ -452,6 +478,8 @@ class Repository:
         self._resources.clear()
         self._resource_index = None
         self._trusted.clear()
+        self._flood.clear()
+        self._sub_block_at.clear()
 
     # ---------- банлист ----------
     async def add_ban(

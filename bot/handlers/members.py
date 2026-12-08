@@ -27,7 +27,9 @@ async def on_chat_member(event: ChatMemberUpdated, app: AppContext) -> None:
     user_id = event.new_chat_member.user.id
     # Повышение/понижение администратора в управляемой группе.
     if await app.repo.get_group(chat_id) is not None:
-        app.perms.invalidate(chat_id, user_id)
+        admin_statuses = ("administrator", "creator")
+        app.perms.invalidate(chat_id, user_id, admin_changed=event.old_chat_member.status in admin_statuses
+                             or event.new_chat_member.status in admin_statuses)
         await _track_ban(app, event)
     # Подписка/отписка на обязательный ресурс — сбрасываем кэш проверки.
     if await app.repo.groups_for_resource(chat_id):

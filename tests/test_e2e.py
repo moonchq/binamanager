@@ -41,7 +41,7 @@ from bot.__main__ import build_dispatcher
 from bot.context import build_context
 from bot.database import create_engine, make_sessionmaker
 from bot.repository import Repository
-from bot.rich import to_legacy_html
+from bot.rich import to_legacy
 from bot.telegram_gateway import AiogramGateway
 
 GROUP, CHANNEL, BOT_ID, ADMIN, USER = -100111, -100900, 999, 1, 42
@@ -247,7 +247,7 @@ async def test_non_admin_setup_is_treated_as_regular_message(world):
 
 
 def test_legacy_html_conversion():
-    out = to_legacy_html("<h3>Заголовок</h3><p>Текст</p><ul><li>a</li><li>b</li></ul><footer>f</footer>")
+    out, _ = to_legacy("<h3>Заголовок</h3><p>Текст</p><ul><li>a</li><li>b</li></ul><footer>f</footer>")
     assert out == "<b>Заголовок</b>\nТекст\n• a\n• b\n\n<i>f</i>"
 
 

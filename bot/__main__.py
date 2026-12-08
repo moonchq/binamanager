@@ -14,7 +14,7 @@ from aiogram.types import BotCommand, BotCommandScopeAllGroupChats, BotCommandSc
 
 from .config import load_config
 from .context import build_context
-from .database import create_engine, make_sessionmaker
+from .database import create_engine, make_sessionmaker, optimize
 from .handlers import captcha, group, inline, members, moderation, panel, private, reports
 from .help_docs import SECTIONS
 from .repository import Repository
@@ -29,6 +29,8 @@ PRIVATE_COMMANDS = [
     BotCommand(command="help", description="Справка и поиск: /help мут"),
 ]
 # В группе у каждой команды есть русские алиасы без слэша: мут, бан, кик…
+POLL_CONCURRENCY = 200
+
 GROUP_COMMANDS = [
     BotCommand(command="report", description="Пожаловаться модераторам (ответом)"),
     BotCommand(command="mute", description="Мут: без срока — 1 час, 30 — 30 часов, 30м"),
@@ -117,12 +119,27 @@ async def main() -> None:
     allowed = dp.resolve_used_update_types()  # включает chat_member — без него Telegram его не пришлёт
     log.info("Бот @%s запущен, updates: %s", me.username, ", ".join(allowed))
     try:
-        await dp.start_polling(bot, app=app, allowed_updates=allowed)
+        # Обновления обрабатываются параллельно, но не больше POLL_CONCURRENCY
+        # сразу: при налёте спамеров очередь не съест память сервера.
+        await dp.start_polling(
+            bot, app=app, allowed_updates=allowed, tasks_concurrency_limit=POLL_CONCURRENCY
+        )
     finally:
         await app.tidy.close()
         await bot.session.close()
+        await optimize(engine)
         await engine.dispose()
 
 
+def run() -> None:
+    """uvloop — более быстрый цикл событий (Linux/macOS); без него — обычный asyncio."""
+    try:
+        import uvloop
+    except ImportError:
+        asyncio.run(main())
+        return
+    uvloop.run(main())
+
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    run()
