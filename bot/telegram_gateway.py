@@ -57,6 +57,7 @@ class AdminInfo:
     is_bot: bool
     status: str
     is_anonymous: bool = False
+    username: str | None = None
 
 
 class ChatUnavailable(Exception):
@@ -246,7 +247,7 @@ class AiogramGateway:
             AdminInfo(
                 user_id=m.user.id, name=m.user.full_name or m.user.username or str(m.user.id),
                 is_bot=m.user.is_bot, status=str(m.status.value if hasattr(m.status, "value") else m.status),
-                is_anonymous=bool(getattr(m, "is_anonymous", False)),
+                is_anonymous=bool(getattr(m, "is_anonymous", False)), username=m.user.username,
             )
             for m in members
         ]

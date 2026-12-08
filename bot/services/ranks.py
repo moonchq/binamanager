@@ -101,6 +101,7 @@ class StaffMember:
     user_id: int
     name: str
     rank: Rank
+    username: str | None = None
 
 
 class Ranks:
@@ -130,14 +131,15 @@ class Ranks:
             if a.is_bot:
                 continue
             if a.status == "creator":
-                people[a.user_id] = StaffMember(a.user_id, a.name, Rank.OWNER)
+                people[a.user_id] = StaffMember(a.user_id, a.name, Rank.OWNER, a.username)
             elif a.user_id in stored:
                 row = stored[a.user_id]
                 if row.rank > 0:
-                    people[a.user_id] = StaffMember(a.user_id, a.name, Rank(min(row.rank, Rank.DEPUTY)))
+                    people[a.user_id] = StaffMember(a.user_id, a.name, Rank(min(row.rank, Rank.DEPUTY)), a.username)
             else:
-                people[a.user_id] = StaffMember(a.user_id, a.name, Rank.ADMIN)
+                people[a.user_id] = StaffMember(a.user_id, a.name, Rank.ADMIN, a.username)
         for uid, row in stored.items():
             if uid not in people and row.rank > 0:
-                people[uid] = StaffMember(uid, row.name or f"ID {uid}", Rank(min(row.rank, Rank.DEPUTY)))
+                people[uid] = StaffMember(uid, row.name or f"ID {uid}", Rank(min(row.rank, Rank.DEPUTY)),
+                                          await self.repo.username_of(uid))
         return sorted(people.values(), key=lambda m: -m.rank)

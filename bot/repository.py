@@ -402,6 +402,13 @@ class Repository:
                 row.user_id, row.updated_at = user_id, self.now()
         self._usernames[key] = user_id
 
+    async def username_of(self, user_id: int) -> str | None:
+        """Последний известный @username пользователя (без @) или None."""
+        async with self._sm() as s:
+            row = await s.scalar(select(KnownUser.username).where(KnownUser.user_id == user_id)
+                                 .order_by(KnownUser.updated_at.desc()).limit(1))
+        return row
+
     async def user_by_username(self, username: str) -> int | None:
         key = username.lstrip("@").lower()
         if key in self._usernames:

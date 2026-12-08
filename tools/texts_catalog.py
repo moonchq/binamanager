@@ -333,6 +333,7 @@ async def run() -> str:
     await c.say("Старший админ словами", ADMIN, "назначить ст админ", reply_to=OLYA)
     await c.say("Снять ранг совсем", ADMIN, "снять ранг", reply_to=OLYA)
     await c.say("Кто в модерации", USER, "ранги")
+    await c.say("Позвать модерацию", USER, "админы")
     await c.say("Свой ранг", MOD, "кто я")
     await c.say("Участник пытается назначить", USER, "повысить 1", reply_to=OLYA)
 
