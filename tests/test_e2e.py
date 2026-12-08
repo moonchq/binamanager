@@ -18,6 +18,8 @@ from aiogram.methods import (
     GetChat,
     GetChatAdministrators,
     GetChatMember,
+    GetMe,
+    SendDocument,
     RestrictChatMember,
     SendMessage,
     SendRichMessage,
@@ -93,7 +95,9 @@ class FakeSession(BaseSession):
             return out
         if isinstance(method, SendRichMessage) and self.reject_rich:
             raise TelegramBadRequest(method=method, message="Bad Request: can't parse rich message")
-        if isinstance(method, (SendRichMessage, SendMessage)):
+        if isinstance(method, GetMe):
+            return User(id=BOT_ID, is_bot=True, first_name="Bot", username="testbot")
+        if isinstance(method, (SendRichMessage, SendMessage, SendDocument)):
             self._mid += 1
             ctype = "private" if method.chat_id > 0 else "supergroup"
             return Message(message_id=self._mid, date=dt.datetime.now(), chat=Chat(id=method.chat_id, type=ctype))

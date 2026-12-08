@@ -4,7 +4,7 @@
 # Первый запуск — спросит токен и ваш Telegram ID, поставит бота как службу
 # systemd (автозапуск после перезагрузки, перезапуск при падении).
 # Повторный запуск — обновит код из GitHub и перезапустит бота; .env и база
-# data/bot.db не трогаются.
+# data/bot.db не трогаются. Ставит и ежедневную резервную копию базы (таймер systemd).
 #
 #   curl -fsSL https://raw.githubusercontent.com/moonchq/binamanager/main/deploy/install.sh | sudo bash
 set -euo pipefail
@@ -69,14 +69,42 @@ RestartSec=5
 [Install]
 WantedBy=multi-user.target
 EOF
+
+echo "==> Резервная копия раз в сутки"
+cat >/etc/systemd/system/$SERVICE-backup.service <<EOF
+[Unit]
+Description=Bina: резервная копия базы
+
+[Service]
+Type=oneshot
+User=$USER_NAME
+WorkingDirectory=$DIR
+ExecStart=$DIR/.venv/bin/python -m bot.backup
+EOF
+cat >/etc/systemd/system/$SERVICE-backup.timer <<EOF
+[Unit]
+Description=Bina: резервная копия базы раз в сутки
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+
 systemctl daemon-reload
 systemctl enable -q "$SERVICE"
+systemctl enable -q --now "$SERVICE-backup.timer"
 systemctl restart "$SERVICE"
 sleep 4
 
 if systemctl is-active -q "$SERVICE"; then
   echo
   echo "Готово: бот работает. Логи: journalctl -u $SERVICE -f"
+  echo "Резервная копия — каждый день около 04:00 в $DIR/data/backups и вам в личку."
+  echo "Сделать копию сейчас: systemctl start $SERVICE-backup"
 else
   echo
   echo "Бот не запустился. Последние строки лога:"

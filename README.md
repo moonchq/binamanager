@@ -177,6 +177,14 @@ Telegram показывает их, только если **у владельц�
 - `/setup` в личке показывает все подключённые группы;
 - сообщения владельца никогда не проверяются: подписка, антифлуд, CAPTCHA и мут его не касаются.
 
+**Пинг.** `пинг` (или `ping`, `/ping`, `!пинг`, `понг`, `пинк`, `бот?`, `бот жив`, `ты жив`, `живой?`) —
+бот отвечает, что он на месте, и за сколько миллисекунд. В группе — не чаще раза в 5 секунд,
+ответ и команда исчезают через 30 секунд. Владелец видит подробности: задержка до Telegram,
+время работы, скорость обработки обновлений, память, размер базы, число групп, когда была
+последняя резервная копия.
+
+**Резервная копия.** `бэкап` в личке с ботом (только владелец) — копия базы сразу файлом.
+
 Telegram-ограничения, которые бот обойти не может: если живой администратор группы сам
 заблокирует или замьютит владельца, удалит бота или заберёт у него права, бот этому не помешает.
 
@@ -222,6 +230,22 @@ curl -fsSL https://raw.githubusercontent.com/moonchq/binamanager/main/deploy/ins
 
 Логи — `journalctl -u bina -f`, перезапуск — `systemctl restart bina`.
 
+### Резервные копии
+Скрипт ставит таймер `bina-backup`: каждый день около 04:00 делается копия базы
+(`python -m bot.backup`, через backup API SQLite — целостная, даже пока бот работает).
+Копии лежат в `/opt/bina/data/backups` (последние 7, `BACKUP_KEEP` в `.env`) и приходят
+владельцам в личку файлом (выключить — `BACKUP_TO_TELEGRAM=0`). Сделать копию сейчас —
+`systemctl start bina-backup` или `бэкап` в личке с ботом.
+
+Восстановить:
+```bash
+systemctl stop bina
+gunzip -c /opt/bina/data/backups/bot-2026-12-08_04-00.db.gz > /opt/bina/data/bot.db
+rm -f /opt/bina/data/bot.db-wal /opt/bina/data/bot.db-shm
+chown bina:bina /opt/bina/data/bot.db && systemctl start bina
+```
+Копию из Telegram сначала загрузите на сервер (например, `scp файл root@IP:/opt/bina/data/backups/`).
+
 ## Тесты
 ```bash
 pip install -r requirements-dev.txt
@@ -241,6 +265,7 @@ pytest
 bot/
   __main__.py          запуск, роутеры, allowed_updates
   config.py            .env
+  backup.py            резервная копия базы (python -m bot.backup)
   models.py            таблицы SQLite
   repository.py        доступ к данным + кэш настроек
   rich.py              sendRichMessage и запасной HTML
@@ -251,8 +276,9 @@ bot/
   services/            подписка, права, антифлуд, CAPTCHA, обработка сообщения,
                        ads (реклама ботов), moderation (разбор команд и сроков), ranks (ранги),
                        reports (жалобы), journal (журнал), tidy (автоудаление),
-                       telegraph (полная справка)
+                       telegraph (полная справка), stats (счётчики для «пинг»)
   handlers/            moderation (команды, варны, ранги, жалобы, реклама), reports (кнопки жалоб),
-                       группа, личка, панель, CAPTCHA, chat_member, inline (поиск по справке)
+                       service («пинг», «бэкап»), группа, личка, панель, CAPTCHA, chat_member,
+                       inline (поиск по справке)
 tests/
 ```

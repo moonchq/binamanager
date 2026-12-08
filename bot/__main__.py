@@ -15,9 +15,11 @@ from aiogram.types import BotCommand, BotCommandScopeAllGroupChats, BotCommandSc
 from .config import load_config
 from .context import build_context
 from .database import create_engine, make_sessionmaker, optimize
-from .handlers import captcha, group, inline, members, moderation, panel, private, reports
+from .backup import db_path
+from .handlers import captcha, group, inline, members, moderation, panel, private, reports, service
 from .help_docs import SECTIONS
 from .repository import Repository
+from .services.stats import Stats, StatsMiddleware
 from .services.telegraph import publish_help
 from .telegram_gateway import AiogramGateway, RateLimitMiddleware
 
@@ -27,10 +29,11 @@ log = logging.getLogger("bot")
 PRIVATE_COMMANDS = [
     BotCommand(command="start", description="Главное меню"),
     BotCommand(command="help", description="Справка и поиск: /help мут"),
+    BotCommand(command="ping", description="Жив ли бот и как быстро отвечает"),
 ]
-# В группе у каждой команды есть русские алиасы без слэша: мут, бан, кик…
 POLL_CONCURRENCY = 200
 
+# В группе у каждой команды есть русские алиасы без слэша: мут, бан, кик…
 GROUP_COMMANDS = [
     BotCommand(command="report", description="Пожаловаться модераторам (ответом)"),
     BotCommand(command="mute", description="Мут: без срока — 1 час, 30 — 30 часов, 30м"),
@@ -49,6 +52,7 @@ GROUP_COMMANDS = [
     BotCommand(command="demote", description="Снять ранг"),
     BotCommand(command="setup", description="Подключить защиту"),
     BotCommand(command="status", description="Состояние защиты"),
+    BotCommand(command="ping", description="Жив ли бот и как быстро отвечает"),
     BotCommand(command="help", description="Справка; подсказка по команде: /mute?"),
 ]
 
@@ -81,11 +85,13 @@ async def _configure_bot(bot: Bot) -> None:
         log.warning("setMySettings: %s — включите Bot-to-Bot и inline в @BotFather", e.message)
 
 
-def build_dispatcher() -> Dispatcher:
+def build_dispatcher(stats: Stats | None = None) -> Dispatcher:
     dp = Dispatcher(storage=MemoryStorage())
-    # moderation раньше group: команды обрабатываются до общей проверки сообщений.
+    if stats is not None:
+        dp.update.outer_middleware(StatsMiddleware(stats))
+    # service («пинг») и moderation раньше group: команды до общей проверки сообщений.
     dp.include_routers(
-        moderation.router, group.router, private.router, panel.router, reports.router, captcha.router,
+        service.router, moderation.router, group.router, private.router, panel.router, reports.router, captcha.router,
         members.router, inline.router
     )
     dp.errors.register(on_error)
@@ -115,7 +121,8 @@ async def main() -> None:
     await _configure_bot(bot)
     app.help_url = await publish_help(repo, me.username or "", SECTIONS)
 
-    dp = build_dispatcher()
+    app.db_path = db_path(cfg.database_url)
+    dp = build_dispatcher(app.stats)
     allowed = dp.resolve_used_update_types()  # включает chat_member — без него Telegram его не пришлёт
     log.info("Бот @%s запущен, updates: %s", me.username, ", ".join(allowed))
     try:

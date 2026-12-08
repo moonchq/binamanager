@@ -624,3 +624,36 @@ def status(
         "</table>"
         f"<h4>Обязательные ресурсы</h4><ul>{res_rows}</ul>"
     )
+
+
+# ---------- пинг и резервные копии ----------
+def _uptime(seconds: float) -> str:
+    m = int(seconds // 60)
+    d, h, m = m // 1440, m // 60 % 24, m % 60
+    if d:
+        return f"{d} д {h} ч"
+    return f"{h} ч {m} мин" if h else f"{m} мин"
+
+
+def ping_short(latency: float) -> str:
+    return f"{ce.BADGE} Понг! На месте, отвечаю за {latency:.0f} мс."
+
+
+def ping_full(*, latency: float, uptime: float, updates: int, avg_ms: float, max_ms: float, sample: int,
+              memory: float | None, db_mb: float | None, groups: int, loop: str, backup_at, versions: str) -> str:
+    lines = [
+        f"{ce.BADGE} <b>Понг!</b> До Telegram — {latency:.0f} мс",
+        f"{ce.TIMER} Работает: {_uptime(uptime)} · обновлений: {updates}",
+        f"{ce.GAUGE} Обработка: в среднем {avg_ms:.1f} мс, максимум {max_ms:.0f} мс (последние {sample})",
+    ]
+    if memory is not None:
+        lines.append(f"{ce.GEAR} Память: {memory:.0f} МБ · цикл событий: {loop}")
+    if db_mb is not None:
+        lines.append(f"{ce.LIST} База: {db_mb:.1f} МБ · групп: {groups}")
+    lines.append(f"{ce.SHIELD_CHECK} Резервная копия: "
+                 + (backup_at.strftime("%d.%m %H:%M") if backup_at else "ещё не делалась — напишите «бэкап»"))
+    lines.append(f"<i>{versions}</i>")
+    return "\n".join(lines)
+
+
+BACKUP_NO_DB = "База не в файле (DATABASE_URL) — копировать нечего."
