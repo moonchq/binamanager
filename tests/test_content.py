@@ -1,0 +1,233 @@
+"""Антимат, анти-18+ и расшифровка голосовых."""
+
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+
+from aiogram.methods import AnswerCallbackQuery, DeleteMessage, SendMessage
+from aiogram.types import CallbackQuery, Chat, Message, User, Voice
+
+from bot.handlers import group as group_handlers
+from bot.services.content import mask_mat, mat_word, nsfw_reason
+from bot.services.guard import Verdict
+from bot.services.ranks import Rank
+
+from . import test_e2e
+from .conftest import ADMIN, CHANNEL, GROUP, USER
+
+world = test_e2e.world  # общая фикстура
+
+
+# ---------- распознавание ----------
+def test_mat_found_and_masked_words():
+    for text in ("пиздец", "заебал", "ну бля", "нахуй", "х у й", "xуй", "х*й", "ёб твою", "fuck it"):
+        assert mat_word(text), text
+
+
+def test_ordinary_words_are_not_mat():
+    for text in ("небо", "хлеб", "ребёнок", "команда", "застрахуй машину", "оскорбление", "рубля",
+                 "бляха ремня", "хулиган", "употреблять", "учебник", "сабля", "я и ты"):
+        assert mat_word(text) is None, text
+
+
+def test_mask_mat_keeps_ordinary_words():
+    assert mask_mat("ну бля, застрахуй") == "ну б**, застрахуй"
+
+
+def test_nsfw_text_and_sites():
+    assert nsfw_reason("заходи на pornhub.com") == "pornhub"
+    assert nsfw_reason("смотри порно тут")
+    assert nsfw_reason("слив фото") and nsfw_reason("18+ видео")
+    assert nsfw_reason("сексуальное воспитание") is None
+    assert nsfw_reason("обычный текст") is None
+
+
+# ---------- защита в группе ----------
+async def _subscribed(env, user_id=USER):
+    env.gw.set_status(CHANNEL, user_id, "member")
+
+
+async def test_filters_off_by_default(env):
+    await _subscribed(env)
+    assert await env.send(text="ну бля") is Verdict.OK
+    assert await env.send(text="порно тут") is Verdict.OK
+
+
+async def test_mat_deleted_with_notice_and_journal(env):
+    await _subscribed(env)
+    await env.app.repo.update_group(GROUP, mat_enabled=True)
+    assert await env.send(text="привет") is Verdict.OK
+    assert await env.send(text="ну пиздец") is Verdict.BLOCKED_MAT
+    assert env.gw.deleted == [(GROUP, 2)]
+    notices = env.gw.sent_to(GROUP)
+    assert len(notices) == 1 and "нельзя материться" in notices[0][1]
+    # Второй мат сразу — удаляется, но без второго уведомления.
+    assert await env.send(text="бля") is Verdict.BLOCKED_MAT
+    assert len(env.gw.sent_to(GROUP)) == 1
+    assert await env.app.repo.count_punishments(GROUP, "mat") == 2
+
+
+async def test_nsfw_text_and_sticker_set(env):
+    await _subscribed(env)
+    await env.app.repo.update_group(GROUP, nsfw_enabled=True)
+    assert await env.send(text="заходи на xvideos") is Verdict.BLOCKED_NSFW
+    env.gw.sticker_titles["cute_cats"] = "Котики"
+    env.gw.sticker_titles["anime_h"] = "Hentai pack"
+    assert await env.send(sticker_set="cute_cats") is Verdict.OK
+    assert await env.send(sticker_set="anime_h") is Verdict.BLOCKED_NSFW
+    assert "18+" in env.gw.sent_to(GROUP)[0][1]
+
+
+async def test_staff_and_trusted_not_filtered(env):
+    await env.app.repo.update_group(GROUP, mat_enabled=True, nsfw_enabled=True)
+    await _subscribed(env, ADMIN)
+    assert await env.send(user_id=ADMIN, text="бля") is Verdict.OK
+    await env.app.repo.set_rank(GROUP, USER, Rank.MODERATOR, ADMIN, name="Мод")
+    await _subscribed(env)
+    assert await env.send(text="бля") is Verdict.OK
+    await env.app.repo.add_trusted(GROUP, 555, ADMIN)
+    assert await env.send(user_id=555, text="порно") is Verdict.EXEMPT
+    assert env.gw.deleted == []
+
+
+async def test_unsubscribed_gets_subscription_notice_not_mat(env):
+    await env.app.repo.update_group(GROUP, mat_enabled=True)
+    assert await env.send(text="бля") is Verdict.BLOCKED_SUB
+
+
+# ---------- панель ----------
+def _cb(data: str, cid: str) -> dict:
+    return {"callback_query": CallbackQuery(
+        id=cid, from_user=User(id=ADMIN, is_bot=False, first_name="Админ"), chat_instance="x", data=data,
+        message=Message(message_id=1, date=dt.datetime.now(), chat=Chat(id=ADMIN, type="private")),
+    )}
+
+
+async def test_panel_toggles(world):
+    session, app, feed, message = world
+    await feed(_cb(f"pa:{GROUP}:tmat", "c1"))
+    await feed(_cb(f"pa:{GROUP}:tnsfw", "c2"))
+    group = await app.repo.get_group(GROUP)
+    assert group.mat_enabled and group.nsfw_enabled
+    # Без ключа распознавания расшифровку включить нельзя — объясняем почему.
+    await feed(_cb(f"pa:{GROUP}:tvoice", "c3"))
+    assert session.of(AnswerCallbackQuery)[-1].show_alert
+    assert not (await app.repo.get_group(GROUP)).voice_text_enabled
+
+
+# ---------- голосовые ----------
+class FakeSpeech:
+    def __init__(self, text: str | None) -> None:
+        self.text = text
+        self.calls = 0
+
+    def fits(self, duration):
+        return 0 < duration <= 300
+
+    def busy(self):
+        return False
+
+    async def transcribe(self, audio: bytes, filename: str):
+        self.calls += 1
+        return self.text
+
+
+def _voice(user_id: int, mid: int, duration: int = 5) -> dict:
+    return {"message": Message(
+        message_id=mid, date=dt.datetime.now(), chat=Chat(id=GROUP, type="supergroup", title="Группа"),
+        from_user=User(id=user_id, is_bot=False, first_name="Вася"),
+        voice=Voice(file_id="f1", file_unique_id="u1", duration=duration),
+    )}
+
+
+async def _run_voice(world, text, duration=5, enabled=True, mat=False):
+    session, app, feed, message = world
+    session.statuses[(CHANNEL, USER)] = "member"
+    app.speech = FakeSpeech(text)
+
+    async def download(file, destination=None, **kw):
+        destination.write(b"OggS")
+    app.gw.bot.download = download
+    await app.repo.update_group(GROUP, voice_text_enabled=enabled, mat_enabled=mat)
+    await feed(_voice(USER, 900, duration))
+    await asyncio.gather(*list(group_handlers._voice_tasks))
+    replies = [m for m in session.of(SendMessage) if m.reply_parameters is not None]
+    return app, replies
+
+
+async def test_voice_is_transcribed_as_reply(world):
+    app, replies = await _run_voice(world, "привет всем")
+    assert len(replies) == 1
+    assert replies[0].reply_parameters.message_id == 900
+    assert "привет всем" in replies[0].text and "<blockquote expandable>" in replies[0].text
+
+
+async def test_voice_mat_is_masked_when_filter_on(world):
+    app, replies = await _run_voice(world, "ну бля", mat=True)
+    assert "б**" in replies[0].text and "бля" not in replies[0].text
+
+
+async def test_voice_off_or_too_long_is_skipped(world):
+    app, replies = await _run_voice(world, "текст", enabled=False)
+    assert replies == [] and app.speech.calls == 0
+
+
+async def test_voice_too_long_is_skipped(world):
+    app, replies = await _run_voice(world, "текст", duration=1000)
+    assert replies == [] and app.speech.calls == 0
+
+
+async def test_deleted_voice_is_not_transcribed(world):
+    session, app, feed, message = world
+    app.speech = FakeSpeech("текст")
+    await app.repo.update_group(GROUP, voice_text_enabled=True)
+    await feed(_voice(USER, 901))  # не подписан — удаляется
+    await asyncio.gather(*list(group_handlers._voice_tasks))
+    assert session.of(DeleteMessage) and app.speech.calls == 0
+
+
+async def test_speech_client_sends_form_and_reads_text():
+    """Настоящий HTTP-запрос к локальному серверу вместо Groq."""
+    from aiohttp import web
+
+    from bot.services.speech import SpeechToText
+    got = {}
+
+    async def handle(request):
+        form = await request.post()
+        got["auth"] = request.headers.get("Authorization")
+        got["model"] = form["model"]
+        got["file"] = form["file"].file.read()
+        if got["file"] == b"bad":
+            return web.Response(status=500)
+        return web.json_response({"text": " привет "})
+
+    srv = web.Application()
+    srv.router.add_post("/v1/audio/transcriptions", handle)
+    runner = web.AppRunner(srv)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    stt = SpeechToText("key123", f"http://127.0.0.1:{port}/v1", "whisper-x")
+    try:
+        assert await stt.transcribe(b"OggS", "voice.ogg") == "привет"
+        assert got == {"auth": "Bearer key123", "model": "whisper-x", "file": b"OggS"}
+        assert await stt.transcribe(b"bad", "voice.ogg") is None  # ошибка сервиса — просто нет текста
+    finally:
+        await stt.close()
+        await runner.cleanup()
+    assert stt.fits(10) and not stt.fits(301) and not stt.fits(None)
+
+
+async def test_edited_message_with_mat_is_deleted(world):
+    session, app, feed, message = world
+    session.statuses[(CHANNEL, USER)] = "member"
+    await app.repo.update_group(GROUP, mat_enabled=True)
+    msg = message(GROUP, USER, "привет")["message"]
+    await feed({"message": msg})
+    assert session.of(DeleteMessage) == []
+    edited = msg.model_copy(update={"text": "привет, бля", "edit_date": 1})
+    await feed({"edited_message": edited})
+    assert [d.message_id for d in session.of(DeleteMessage)] == [msg.message_id]

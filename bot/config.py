@@ -24,6 +24,11 @@ class Config:
     api_rps: float
     # Владельцы бота: полный доступ ко всем группам и функциям, никаких проверок.
     owner_ids: frozenset[int]
+    # Расшифровка голосовых: OpenAI-совместимый API распознавания речи. Пустой ключ — выключено.
+    stt_api_key: str = ""
+    stt_base_url: str = "https://api.groq.com/openai/v1"
+    stt_model: str = "whisper-large-v3-turbo"
+    stt_max_seconds: int = 300
 
 
 def load_config() -> Config:
@@ -39,6 +44,10 @@ def load_config() -> Config:
         sub_negative_ttl=int(os.getenv("SUB_NEGATIVE_TTL", "3")),
         api_rps=float(os.getenv("API_RPS", "25")),
         owner_ids=_parse_ids(os.getenv("OWNER_IDS", "")),
+        stt_api_key=os.getenv("STT_API_KEY", "").strip(),
+        stt_base_url=os.getenv("STT_BASE_URL", "").strip() or "https://api.groq.com/openai/v1",
+        stt_model=os.getenv("STT_MODEL", "").strip() or "whisper-large-v3-turbo",
+        stt_max_seconds=int(os.getenv("STT_MAX_SECONDS", "300")),
     )
 
 

@@ -231,6 +231,9 @@ def panel(group: Group) -> InlineKeyboardMarkup:
     sub = (ce.BADGE, "success") if group.sub_enabled else (ce.STOP, "danger")
     flood = (ce.BADGE, "success") if group.flood_enabled else (ce.STOP, "danger")
     ads = (ce.BADGE, "success") if group.ads_enabled else (ce.STOP, "danger")
+    mat = (ce.BADGE, "success") if group.mat_enabled else (ce.STOP, "danger")
+    nsfw = (ce.BADGE, "success") if group.nsfw_enabled else (ce.STOP, "danger")
+    voice = (ce.BADGE, "success") if group.voice_text_enabled else (ce.STOP, "danger")
     # Главный экран: включить/выключить защиту одним нажатием, остальное — по разделам.
     return _kb(
         [
@@ -239,6 +242,9 @@ def panel(group: Group) -> InlineKeyboardMarkup:
             [_btn("Антиреклама", ads[0], callback_data=f"pa:{g}:tads", style=ads[1]),
              _btn("Журнал", ce.LIST, callback_data=f"pa:{g}:log",
                   style="success" if group.log_chat_id else None)],
+            [_btn("Антимат", mat[0], callback_data=f"pa:{g}:tmat", style=mat[1]),
+             _btn("Анти-18+", nsfw[0], callback_data=f"pa:{g}:tnsfw", style=nsfw[1])],
+            [_btn("Голосовые → текст", voice[0], callback_data=f"pa:{g}:tvoice", style=voice[1])],
             [_btn("Каналы и группы", ce.MEGAPHONE, callback_data=f"pa:{g}:list"),
              _btn("Доверенные", ce.PERSON, callback_data=f"pa:{g}:trust")],
             [_btn("Ранги", ce.PEOPLE, callback_data=f"pa:{g}:ranks"),

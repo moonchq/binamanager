@@ -395,6 +395,16 @@ async def run() -> str:
                      button=("Играть", "https://t.me/game_bot?start=1"))
     await repo.update_group(GROUP, log_chat_id=None)
 
+    c.section("Антимат и анти-18+", "Включаются в панели. Сообщение удаляется, короткое уведомление и запись в журнале.")
+    await repo.update_group(GROUP, mat_enabled=True, nsfw_enabled=True, log_chat_id=LOG_CHAT)
+    app.flood.reset(GROUP, USER)  # Вася флудил в разделе про антифлуд
+    await repo.set_flood_state(GROUP, USER, "normal")
+    await c.say("Участник матерится", USER, "да ну нахуй")
+    await c.say("Мат с маскировкой (уведомление уже было — молча)", USER, "х у й")
+    await c.say("Ссылка на 18+ сайт", OLYA, "го на pornhub")
+    await c.say("Обычные слова не трогаются", OLYA, "застрахуй машину, а то небо хмурое")
+    await repo.update_group(GROUP, mat_enabled=False, nsfw_enabled=False, log_chat_id=None)
+
     c.section("Владелец бота сам себе",
               "В группах владелец бота — обычный участник, но может снять с себя наказания и поменять себе ранг.")
     await c.say("Админ мутит владельца бота", ADMIN, "мут 1ч флуд", reply_to=OWNER)

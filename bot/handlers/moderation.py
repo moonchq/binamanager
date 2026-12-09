@@ -18,6 +18,8 @@ from .. import keyboards as kb
 from ..context import AppContext
 from ..rich import esc, mention
 from ..services import ads
+from ..services.content import message_text
+from ..services.guard import Incoming
 from ..services.moderation import (
     BAN_DEFAULT,
     BOT_RIGHT,
@@ -80,9 +82,18 @@ async def remove_bot_ad(app: AppContext, message: Message) -> bool:
 
 
 @router.edited_message()
-async def edited_bot_message(message: Message, app: AppContext) -> None:
-    """Бот может дописать рекламу в уже отправленное сообщение."""
-    await remove_bot_ad(app, message)
+async def edited_message(message: Message, app: AppContext) -> None:
+    """Бот может дописать рекламу в уже отправленное сообщение, человек — мат или 18+."""
+    if await remove_bot_ad(app, message):
+        return
+    user = message.from_user
+    if message.sender_chat is not None or user is None or user.is_bot:
+        return
+    await app.guard.check_edit(Incoming(
+        group_id=message.chat.id, group_title=message.chat.title or "", user_id=user.id,
+        user_name=user.full_name or user.username or "пользователь", message_id=message.message_id,
+        text=message_text(message),
+    ))
 
 
 # ---------- общее ----------

@@ -148,6 +148,17 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
         await _show_panel(cb, app, gid)
         await cb.answer("Антиреклама " + ("выключена" if group.ads_enabled else "включена"))
         return
+    if action in ("tmat", "tnsfw", "tvoice"):
+        field, name = {"tmat": ("mat_enabled", "Антимат"), "tnsfw": ("nsfw_enabled", "Анти-18+"),
+                       "tvoice": ("voice_text_enabled", "Расшифровка голосовых")}[action]
+        on = not getattr(group, field)
+        if action == "tvoice" and on and app.speech is None:
+            await cb.answer(texts.VOICE_NO_KEY, show_alert=True)
+            return
+        await app.repo.update_group(gid, **{field: on})
+        await _show_panel(cb, app, gid)
+        await cb.answer(f"{name}: " + ("включено" if on else "выключено"))
+        return
     if action == "logoff":
         await app.repo.update_group(gid, log_chat_id=None)
         await _leave_input(cb, app, state)

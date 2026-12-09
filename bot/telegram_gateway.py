@@ -84,6 +84,7 @@ class Gateway(Protocol):
                             member_limit: int | None = 1) -> str | None: ...
     async def leave_chat(self, chat_id: int) -> bool: ...
     async def migrated_to(self, chat_id: int) -> int | None: ...
+    async def sticker_set_title(self, name: str) -> str | None: ...
 
 
 # Все права участника: так Telegram снимает ограничения (мут) полностью,
@@ -251,6 +252,14 @@ class AiogramGateway:
             )
             for m in members
         ]
+
+    async def sticker_set_title(self, name: str) -> str | None:
+        """Название набора стикеров (для анти-18+). None — набор не найден."""
+        try:
+            return (await self.bot.get_sticker_set(name)).title
+        except (TelegramBadRequest, TelegramForbiddenError) as e:
+            log.info("getStickerSet %s: %s", name, e.message)
+            return None
 
 
 class RateLimitMiddleware(BaseRequestMiddleware):
