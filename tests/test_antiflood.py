@@ -107,8 +107,10 @@ async def test_mute_settings_are_applied(env):
 
 
 async def test_admins_not_subject_to_antiflood(env):
+    env.gw.set_status(CHANNEL, ADMIN, "member")
     verdicts = await _flood(env, 30, step=0.1, user_id=ADMIN)
-    assert set(verdicts) == {Verdict.EXEMPT}
+    assert set(verdicts) == {Verdict.OK}
+    assert env.gw.restricted == []
 
 
 async def test_flood_disabled(env):

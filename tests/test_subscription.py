@@ -58,9 +58,19 @@ async def test_4b_unsubscribe_without_event_detected_after_cache_ttl(env):
     assert await env.send() is Verdict.BLOCKED_SUB
 
 
-async def test_5_admins_are_exempt(env):
-    assert await env.send(user_id=ADMIN) is Verdict.EXEMPT
-    assert env.gw.deleted == []
+async def test_5_admins_must_subscribe_too(env):
+    # Админ не подписан — его сообщение удаляется, как у всех.
+    assert await env.send(user_id=ADMIN) is Verdict.BLOCKED_SUB
+    assert env.gw.deleted == [(GROUP, 1)]
+    env.gw.set_status(CHANNEL, ADMIN, "member")
+    env.clock.advance(5)
+    assert await env.send(user_id=ADMIN) is Verdict.OK
+
+
+async def test_5b_ranked_staff_must_subscribe_too(env):
+    from bot.services.ranks import Rank
+    await env.app.repo.set_rank(GROUP, USER, Rank.MODERATOR, ADMIN, name="Мод")
+    assert await env.send() is Verdict.BLOCKED_SUB
 
 
 async def test_trusted_users_are_exempt(env):

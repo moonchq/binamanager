@@ -151,7 +151,8 @@ async def world(tmp_path):
     app = build_context(repo, AiogramGateway(bot, BOT_ID, "testbot"))
     dp = DP
     DP.fsm.storage = MemoryStorage()  # состояние ввода не переходит между тестами
-    session.statuses.update({(GROUP, BOT_ID): "creator", (GROUP, ADMIN): "creator", (CHANNEL, BOT_ID): "creator"})
+    session.statuses.update({(GROUP, BOT_ID): "creator", (GROUP, ADMIN): "creator", (CHANNEL, BOT_ID): "creator",
+                             (CHANNEL, ADMIN): "member"})  # владелец группы подписан на свой канал
     await repo.register_group(GROUP, "Группа")
     await repo.add_resource(GROUP, CHANNEL, "channel", "Канал", "https://t.me/chan", ADMIN)
     counter = {"u": 0, "m": 0}

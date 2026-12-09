@@ -19,7 +19,7 @@ from bot import texts
 from bot.services.moderation import parse
 from bot.services.ranks import Rank, can_act_on, can_assign, parse_rank
 
-from .test_e2e import ADMIN, BOT_ID, GROUP, USER
+from .test_e2e import ADMIN, BOT_ID, CHANNEL, GROUP, USER
 from . import test_e2e
 from .test_moderation import _ephemeral, _group_msg, _replies, _victim_message
 
@@ -128,9 +128,13 @@ async def test_moderator_without_telegram_rights(world):
     assert len(session.of(RestrictChatMember)) == n and "1 день" in _answer(session)
     await feed(_group_msg(MOD, "бан", 413, reply=_victim_message()))
     assert session.of(BanChatMember) == [] and "Администратор" in _answer(session)
-    # модератор не проходит проверку подписки
+    # подписку проверяют и у модератора: не подписан — сообщение удаляется, подписался — проходит
     await feed(_group_msg(MOD, "привет", 414))
-    assert (GROUP, 414) not in {(d.chat_id, d.message_id) for d in session.of(DeleteMessage)}
+    assert (GROUP, 414) in {(d.chat_id, d.message_id) for d in session.of(DeleteMessage)}
+    session.statuses[(CHANNEL, MOD)] = "member"
+    app.subs.invalidate(CHANNEL, MOD)
+    await feed(_group_msg(MOD, "привет ещё раз", 415))
+    assert (GROUP, 415) not in {(d.chat_id, d.message_id) for d in session.of(DeleteMessage)}
 
 
 async def test_rank_hierarchy(world):

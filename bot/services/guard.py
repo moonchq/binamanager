@@ -1,4 +1,7 @@
-"""Обработка сообщения в управляемой группе: исключения → антифлуд → подписка."""
+"""Обработка сообщения в управляемой группе: доверенные → антифлуд → подписка.
+
+Администраторы и состав бота свободны от антифлуда, но подписку проверяют у всех,
+кроме доверенных (их добавляют вручную)."""
 
 from __future__ import annotations
 
@@ -74,10 +77,11 @@ class GroupGuard:
         group = await self.repo.get_group(m.group_id)
         if group is None:
             return Verdict.UNMANAGED
-        if await self._exempt(m.group_id, m.user_id):
+        if await self.repo.is_trusted(m.group_id, m.user_id):
             return Verdict.EXEMPT
+        staff = await self._staff(m.group_id, m.user_id)
 
-        if group.flood_enabled:
+        if group.flood_enabled and not staff:
             verdict = await self._antiflood(group, m)
             if verdict is not None:
                 return verdict
@@ -94,10 +98,8 @@ class GroupGuard:
             self._cooldowns.pop(("sub", m.group_id, m.user_id))
         return Verdict.OK
 
-    async def _exempt(self, group_id: int, user_id: int) -> bool:
-        """Доверенные, администраторы Telegram и состав модерации бота."""
-        if await self.repo.is_trusted(group_id, user_id):
-            return True
+    async def _staff(self, group_id: int, user_id: int) -> bool:
+        """Администраторы Telegram и состав модерации бота: без антифлуда, но с подпиской."""
         if (await self.repo.get_rank(group_id, user_id) or 0) > 0:
             return True
         return await self.perms.is_admin(group_id, user_id)
