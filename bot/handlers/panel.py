@@ -129,9 +129,34 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
     group = await app.repo.get_group(gid)
     chat_id = cb.message.chat.id
 
+    if action == "home":
+        await _show_panel(cb, app, gid)
+        await cb.answer()
+        return
+    if action == "mod":
+        await _edit(cb, app, texts.moderation_view(group), kb.panel_moderation(group))
+        await cb.answer()
+        return
+    if action == "spam":
+        await _edit(cb, app, texts.spam_view(group), kb.panel_spam(group))
+        await cb.answer()
+        return
+    if action == "people":
+        await _edit(cb, app, texts.people_view(group), kb.panel_people(group))
+        await cb.answer()
+        return
+    if action == "settings":
+        await _edit(cb, app, texts.settings_view(group), kb.panel_settings(group))
+        await cb.answer()
+        return
+    if action == "stats":
+        await _edit(cb, app, await render_status(app, group), kb.panel_back(gid, "home", "Назад"))
+        await cb.answer()
+        return
     if action == "tsub":
         await app.repo.update_group(gid, sub_enabled=not group.sub_enabled)
-        await _show_panel(cb, app, gid)
+        fresh = await app.repo.get_group(gid)
+        await _edit(cb, app, texts.settings_view(fresh), kb.panel_settings(fresh))
         await cb.answer("Подписка " + ("выключена" if group.sub_enabled else "включена"))
         return
     if action == "tflood":
@@ -145,8 +170,9 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
         return
     if action == "tads":
         await app.repo.update_group(gid, ads_enabled=not group.ads_enabled)
-        await _show_panel(cb, app, gid)
-        await cb.answer("Антиреклама " + ("выключена" if group.ads_enabled else "включена"))
+        fresh = await app.repo.get_group(gid)
+        await _edit(cb, app, texts.spam_view(fresh), kb.panel_spam(fresh))
+        await cb.answer("Реклама " + ("выключена" if group.ads_enabled else "включена"))
         return
     if action == "logoff":
         await app.repo.update_group(gid, log_chat_id=None)
@@ -197,7 +223,7 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
     elif action == "warns":
         await _edit(cb, app, texts.warns_view(group), kb.warn_presets(group))
     elif action == "ranks":
-        await _edit(cb, app, texts.ranks_view(group, await app.ranks.staff(gid), TITLES), kb.back(gid))
+        await _edit(cb, app, texts.ranks_view(group, await app.ranks.staff(gid), TITLES), kb.panel_back(gid, "people"))
     elif action == "log":
         await state.set_state(PanelInput.journal)
         await state.update_data(group_id=gid)

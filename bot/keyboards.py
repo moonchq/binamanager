@@ -107,7 +107,8 @@ def _reply(rows: list[list[KeyboardButton]], placeholder: str) -> ReplyKeyboardM
 
 
 def main_menu(owner: bool = False) -> ReplyKeyboardMarkup:
-    """owner — владелец бота: внизу ещё кнопка «Админ-меню»."""
+    """Главное меню в личке. Кнопки «Админ-меню» здесь больше нет:
+    глобальная админка владельца открывается командой /admin."""
     rows = [
         [_key(BTN_GROUPS, ce.GEAR), _key(BTN_STATUS, ce.GAUGE)],
         [_key(
@@ -120,8 +121,6 @@ def main_menu(owner: bool = False) -> ReplyKeyboardMarkup:
         )],
         [_key(BTN_HELP, ce.INFO)],
     ]
-    if owner:
-        rows.append([_key(BTN_ADMIN, ce.LOCK)])
     return _reply(rows, "Выберите действие")
 
 
@@ -227,26 +226,61 @@ def captcha(captcha_id: str, options: Sequence[str]) -> InlineKeyboardMarkup:
 
 
 def panel(group: Group) -> InlineKeyboardMarkup:
+    """Главный экран группы: только разделы, без длинного списка настроек."""
     g = group.chat_id
-    sub = (ce.BADGE, "success") if group.sub_enabled else (ce.STOP, "danger")
-    flood = (ce.BADGE, "success") if group.flood_enabled else (ce.STOP, "danger")
-    ads = (ce.BADGE, "success") if group.ads_enabled else (ce.STOP, "danger")
-    # Главный экран: включить/выключить защиту одним нажатием, остальное — по разделам.
     return _kb(
         [
-            [_btn("Подписка", sub[0], callback_data=f"pa:{g}:tsub", style=sub[1]),
-             _btn("Антифлуд", flood[0], callback_data=f"pa:{g}:flood", style=flood[1])],
-            [_btn("Антиреклама", ads[0], callback_data=f"pa:{g}:tads", style=ads[1]),
-             _btn("Журнал", ce.LIST, callback_data=f"pa:{g}:log",
-                  style="success" if group.log_chat_id else None)],
-            [_btn("Каналы и группы", ce.MEGAPHONE, callback_data=f"pa:{g}:list"),
-             _btn("Доверенные", ce.PERSON, callback_data=f"pa:{g}:trust")],
-            [_btn("Ранги", ce.PEOPLE, callback_data=f"pa:{g}:ranks"),
-             _btn("Статус", ce.GAUGE, callback_data=f"pa:{g}:status")],
-            [_btn("Удалить группу", ce.TRASH, callback_data=f"pa:{g}:drop", style="danger")],
+            [_btn("Обзор", ce.GAUGE, callback_data=f"pa:{g}:home"),
+             _btn("Модерация", ce.HAND, callback_data=f"pa:{g}:mod")],
+            [_btn("Антиспам", ce.SHIELD, callback_data=f"pa:{g}:spam"),
+             _btn("Участники", ce.PEOPLE, callback_data=f"pa:{g}:people")],
+            [_btn("Статистика", ce.LIST, callback_data=f"pa:{g}:stats"),
+             _btn("Настройки", ce.GEAR, callback_data=f"pa:{g}:settings")],
             [_btn("Мои группы", ce.BACK, callback_data="pg")],
         ]
     )
+
+
+def panel_moderation(group: Group) -> InlineKeyboardMarkup:
+    g = group.chat_id
+    return _kb([
+        [_btn("Предупреждения", ce.WARN, callback_data=f"pa:{g}:warns")],
+        [_btn("Мут", ce.MUTE, callback_data=f"pa:{g}:mute")],
+        [_back_home(g)],
+    ])
+
+
+def panel_spam(group: Group) -> InlineKeyboardMarkup:
+    g = group.chat_id
+    flood = (ce.BADGE, "success") if group.flood_enabled else (ce.STOP, "danger")
+    ads = (ce.BADGE, "success") if group.ads_enabled else (ce.STOP, "danger")
+    return _kb([
+        [_btn("Флуд", flood[0], callback_data=f"pa:{g}:flood", style=flood[1]),
+         _btn("Реклама", ads[0], callback_data=f"pa:{g}:tads", style=ads[1])],
+        [_back_home(g)],
+    ])
+
+
+def panel_people(group: Group) -> InlineKeyboardMarkup:
+    g = group.chat_id
+    return _kb([
+        [_btn("Ранги", ce.PEOPLE, callback_data=f"pa:{g}:ranks"),
+         _btn("Доверенные", ce.PERSON, callback_data=f"pa:{g}:trust")],
+        [_back_home(g)],
+    ])
+
+
+def panel_settings(group: Group) -> InlineKeyboardMarkup:
+    g = group.chat_id
+    sub = (ce.BADGE, "success") if group.sub_enabled else (ce.STOP, "danger")
+    journal = (ce.LIST, "success") if group.log_chat_id else (ce.LIST, None)
+    return _kb([
+        [_btn("Подписка", sub[0], callback_data=f"pa:{g}:tsub", style=sub[1])],
+        [_btn("Каналы и группы", ce.MEGAPHONE, callback_data=f"pa:{g}:list")],
+        [_btn("Журнал", journal[0], callback_data=f"pa:{g}:log", style=journal[1])],
+        [_btn("Удалить группу", ce.TRASH, callback_data=f"pa:{g}:drop", style="danger")],
+        [_back_home(g)],
+    ])
 
 
 def resources_menu(group_id: int, count: int) -> InlineKeyboardMarkup:
@@ -254,7 +288,7 @@ def resources_menu(group_id: int, count: int) -> InlineKeyboardMarkup:
     row = [_btn("Добавить", ce.PLUS, callback_data=f"pa:{g}:add", style="primary")]
     if count:
         row.append(_btn("Удалить", ce.MINUS, callback_data=f"pa:{g}:del"))
-    return _kb([row, [_back(g)]])
+    return _kb([row, [_back_to(g, "settings")]])
 
 
 def flood_menu(group: Group) -> InlineKeyboardMarkup:
@@ -268,7 +302,7 @@ def flood_menu(group: Group) -> InlineKeyboardMarkup:
                   style="primary" if group.captcha_threshold == n and group.flood_window == 10 else None)
              for name, icon, n in (("Мягко", ce.SHIELD, 12), ("Обычно", ce.SHIELD_CHECK, 8),
                                    ("Строго", ce.SHIELD_ALERT, 5))],
-            [_back(g)],
+            [_back_to(g, "spam")],
         ]
     )
 
@@ -280,7 +314,7 @@ def captcha_presets(group_id: int) -> InlineKeyboardMarkup:
             [_btn("Мягко · 12 за 10 с", ce.SHIELD, callback_data=f"pv:{g}:c:12:10", style="success")],
             [_btn("Обычно · 8 за 10 с", ce.SHIELD_CHECK, callback_data=f"pv:{g}:c:8:10", style="primary")],
             [_btn("Строго · 5 за 10 с", ce.SHIELD_ALERT, callback_data=f"pv:{g}:c:5:10", style="danger")],
-            [_back(g)],
+            [_back_to(g, "spam")],
         ]
     )
 
@@ -293,7 +327,7 @@ def mute_presets(group: Group) -> InlineKeyboardMarkup:
          _btn("30 мин", ce.TIMER, callback_data=f"pv:{g}:m:{n}:30")],
         [_btn("1 час", ce.CLOCK, callback_data=f"pv:{g}:m:{n}:60"),
          _btn("1 день", ce.CLOCK, callback_data=f"pv:{g}:m:{n}:1440")],
-        [_back(g)],
+        [_back_to(g, "mod")],
     ]
     return _kb(rows)
 
@@ -311,7 +345,7 @@ def warn_presets(group: Group) -> InlineKeyboardMarkup:
         rows.append([_btn(label, ce.BADGE if current else (ce.STOP if minutes == 0 else ce.WARN),
                           callback_data=f"pv:{g}:w:{limit}:{minutes}",
                           style="success" if current else ("danger" if minutes == 0 else None))])
-    rows.append([_back(g)])
+    rows.append([_back_to(g, "mod")])
     return _kb(rows)
 
 
@@ -320,7 +354,7 @@ def journal(group: Group) -> InlineKeyboardMarkup:
     rows = []
     if group.log_chat_id:
         rows.append([_btn("Выключить журнал", ce.STOP, callback_data=f"pa:{g}:logoff", style="danger")])
-    rows.append([_back(g)])
+    rows.append([_back_to(g, "settings")])
     return _kb(rows)
 
 
@@ -351,12 +385,46 @@ def amnesty_confirm(user_id: int) -> InlineKeyboardMarkup:
 
 def delete_resources(group_id: int, items: Sequence[Resource]) -> InlineKeyboardMarkup:
     rows = [[_btn(r.title[:60], ce.TRASH, callback_data=f"pd:{group_id}:{r.id}", style="danger")] for r in items]
-    rows.append([_back(group_id)])
+    rows.append([_back_to(group_id, "settings")])
     return _kb(rows)
 
 
 def _back(group_id: int) -> Btn:
     return _btn("Назад", ce.BACK, callback_data=f"pn:{group_id}")
+
+
+def _back_home(group_id: int) -> Btn:
+    return _btn("Назад", ce.BACK, callback_data=f"pa:{group_id}:home")
+
+
+def _back_to(group_id: int, target: str) -> Btn:
+    return _btn("Назад", ce.BACK, callback_data=f"pa:{group_id}:{target}")
+
+
+def panel_back(group_id: int, target: str, label: str = "Назад") -> InlineKeyboardMarkup:
+    return _kb([[_btn(label, ce.BACK, callback_data=f"pa:{group_id}:{target}")]])
+
+
+def me_menu(is_owner: bool = False) -> InlineKeyboardMarkup:
+    """Личный кабинет: профиль, группы, помощь; владельцу — его инструменты."""
+    rows = [
+        [_btn("Профиль", ce.PERSON, callback_data="me:profile"),
+         _btn("Мои группы", ce.SHIELD, callback_data="pg")],
+        [_btn("Помощь", ce.INFO, callback_data="me:help")],
+    ]
+    if is_owner:
+        rows.append([_btn("Самообслуживание", ce.PERSON, callback_data="me"),
+                     _btn("Владелец бота", ce.LOCK, callback_data="ad:menu")])
+    return _kb(rows)
+
+
+def open_group_panel(bot_username: str, group_id: int) -> InlineKeyboardMarkup:
+    url = f"https://t.me/{bot_username}?start=a_{group_id}"
+    return _kb([[_btn("Открыть панель", ce.GEAR, url=url, style="primary")]])
+
+
+def me_back() -> InlineKeyboardMarkup:
+    return _kb([[_btn("Назад", ce.BACK, callback_data="me:home")]])
 
 
 def drop_confirm(group_id: int) -> InlineKeyboardMarkup:

@@ -609,15 +609,16 @@ CAPTCHA_FOREIGN = "Эта проверка выдана не вам."
 
 
 def panel(group: Group, resources: Sequence[Resource]) -> str:
+    spam_on = group.flood_enabled or group.ads_enabled
     return (
         f"<h3>{ce.GEAR} {esc(group.title)}</h3>"
         "<table bordered compact>"
+        f"<tr><td>{ce.SHIELD} Защита</td><td>{_on(spam_on)}</td></tr>"
         f"<tr><td>{ce.MEGAPHONE} Подписка</td><td>{_on(group.sub_enabled)} · {_count(len(resources))}</td></tr>"
-        f"<tr><td>{ce.SHIELD} Антифлуд</td><td>{_on(group.flood_enabled)} · {_strength(group)}</td></tr>"
-        f"<tr><td>{ce.TRASH} Антиреклама</td><td>{_on(group.ads_enabled)}</td></tr>"
+        f"<tr><td>{ce.WARN} Антиспам</td><td>флуд {_on(group.flood_enabled)} · реклама {_on(group.ads_enabled)}</td></tr>"
         f"<tr><td>{ce.LIST} Журнал</td><td>{_on(bool(group.log_chat_id))}</td></tr>"
         "</table>"
-        "<footer>Нажмите на защиту, чтобы включить или выключить.</footer>"
+        "<footer>Выберите раздел — настройки откроются здесь же.</footer>"
     )
 
 
@@ -660,6 +661,103 @@ def resources_view(group: Group, resources: Sequence[Resource]) -> str:
 
 def choose_group() -> str:
     return f"<h4>{ce.SHIELD} Ваши группы</h4><p>Выберите группу для настройки.</p>"
+
+
+# ---------- /a: панель группы ----------
+A_NOT_CONNECTED = (
+    f"{ce.STOP} Группа не подключена. Добавьте бота администратором — "
+    "защита включится сама."
+)
+
+
+def A_OPEN_PANEL(title: str) -> str:
+    return (
+        f"<h4>{ce.GEAR} {esc(title)}</h4>"
+        "<p>Настройки откроются в личке — их увидите только вы.</p>"
+    )
+
+
+def moderation_view(group: Group) -> str:
+    return (
+        f"<h4>{ce.HAND} Модерация</h4>"
+        "<table bordered compact>"
+        f"<tr><td>{ce.WARN} Предупреждения</td><td>{group.warn_limit} → "
+        f"{punishment_label(group.warn_mute_minutes)}</td></tr>"
+        f"<tr><td>{ce.MUTE} Мут</td><td>от {group.mute_threshold} сообщ. · "
+        f"{group.mute_minutes} мин</td></tr>"
+        "</table>"
+        "<footer>Команды: мут, бан, кик, варн, снять — ответом на сообщение.</footer>"
+    )
+
+
+def spam_view(group: Group) -> str:
+    return (
+        f"<h4>{ce.SHIELD} Антиспам</h4>"
+        "<table bordered compact>"
+        f"<tr><td>{ce.SHIELD} Флуд</td><td>{_on(group.flood_enabled)} · {_strength(group)}</td></tr>"
+        f"<tr><td>{ce.TRASH} Реклама</td><td>{_on(group.ads_enabled)}</td></tr>"
+        "</table>"
+        "<footer>Флуд — CAPTCHA в личке, затем мут. Реклама удаляется автоматически.</footer>"
+    )
+
+
+def people_view(group: Group) -> str:
+    return (
+        f"<h4>{ce.PEOPLE} Участники</h4>"
+        "<p>Ранги задают, кто может модерировать. Доверенные не проходят проверки "
+        "подписки, антифлуда и рекламы.</p>"
+        "<footer>Администраторы Telegram получают доступ автоматически.</footer>"
+    )
+
+
+def settings_view(group: Group) -> str:
+    return (
+        f"<h4>{ce.GEAR} Настройки</h4>"
+        "<table bordered compact>"
+        f"<tr><td>{ce.MEGAPHONE} Подписка</td><td>{_on(group.sub_enabled)}</td></tr>"
+        f"<tr><td>{ce.LIST} Журнал</td><td>{_on(bool(group.log_chat_id))}</td></tr>"
+        "</table>"
+        "<footer>Удаление группы необратимо: бот выйдет из чата.</footer>"
+    )
+
+
+# ---------- /me: личный кабинет ----------
+def me_home(*, name: str, username: str | None, user_id: int, groups: int, owner: bool) -> str:
+    who = f"@{username}" if username else "—"
+    role = "владелец бота" if owner else "участник"
+    return (
+        f"<h3>{ce.PERSON} {esc(name)}</h3>"
+        "<table bordered compact>"
+        f"<tr><td>ID</td><td><code>{user_id}</code></td></tr>"
+        f"<tr><td>Username</td><td>{esc(who)}</td></tr>"
+        f"<tr><td>Групп с доступом</td><td>{groups}</td></tr>"
+        f"<tr><td>Роль</td><td>{role}</td></tr>"
+        "</table>"
+        "<footer>Профиль, группы и помощь — кнопками ниже.</footer>"
+    )
+
+
+def me_profile(name: str, username: str | None, user_id: int, groups: int) -> str:
+    who = f"@{username}" if username else "—"
+    return (
+        f"<h4>{ce.PERSON} Профиль</h4>"
+        "<table bordered compact>"
+        f"<tr><td>Имя</td><td>{esc(name)}</td></tr>"
+        f"<tr><td>ID</td><td><code>{user_id}</code></td></tr>"
+        f"<tr><td>Username</td><td>{esc(who)}</td></tr>"
+        f"<tr><td>Групп с доступом</td><td>{groups}</td></tr>"
+        "</table>"
+    )
+
+
+def me_help(bot_username: str) -> str:
+    return (
+        f"<h4>{ce.INFO} Помощь</h4>"
+        "<p><code>/a</code> — настройки группы, <code>/me</code> — профиль, "
+        "<code>/help</code> — справка.</p>"
+        f"<footer>В группе: мут, бан, варн — ответом на сообщение. "
+        f"Полная справка: @{esc(bot_username)} /help.</footer>"
+    )
 
 
 DELETE_PROMPT = f"<h4>{ce.TRASH} Какой ресурс удалить?</h4>"
@@ -851,10 +949,11 @@ def self_rank_done(rank: str) -> str:
 
 # ---------- права («доступ») ----------
 RANK_SHORT = {1: "модератор", 2: "администратор", 3: "главный админ", 4: "заместитель", 5: "владелец"}
-PERMS_HELP = ("Изменить: <code>доступ бан 5</code> — бан только у владельца. "
-              "Вернуть как было: <code>доступ бан сброс</code>, всё сразу — <code>доступ сброс</code>.\n"
-              "<i>1 — модератор, 2 — администратор, 3 — главный админ, 4 — заместитель, 5 — владелец.</i>")
-PERMS_UNKNOWN = "Не знаю такой функции. Список всех — <code>доступ</code>."
+PERMS_HELP = ("Изменить: <code>пк бан 5</code> — бан только у владельца. "
+              "Вернуть как было: <code>пк бан сброс</code>, всё сразу — <code>пк сброс</code>.\n"
+              "<i>1 — модератор, 2 — администратор, 3 — главный админ, 4 — заместитель, 5 — владелец. "
+              "Работает и <code>доступ</code>.</i>")
+PERMS_UNKNOWN = "Не знаю такой функции. Список всех — <code>пк</code>."
 PERMS_ABOVE_OWN = "Нельзя поставить ранг выше своего."
 
 
@@ -922,7 +1021,7 @@ def admin_menu(stats: dict[str, int], uptime: float, memory_mb: float | None, db
     table = "".join(f"<tr><td>{t}</td><td>{v}</td></tr>" for t, v in rows)
     table24 = "".join(f"<tr><td>{t}</td><td>{v}</td></tr>" for t, v in day)
     return (
-        f"<h4>{ce.LOCK} Админ-меню</h4>"
+        f"<h4>{ce.LOCK} Владелец бота</h4>"
         f"<table bordered striped compact>{table}</table>"
         f"<p><b>За 24 часа во всех группах</b></p>"
         f"<table bordered striped compact>{table24}</table>"

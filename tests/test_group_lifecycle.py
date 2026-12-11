@@ -103,6 +103,9 @@ async def test_panel_has_delete_button(world):
     await feed(_cb(ADMIN, f"pn:{GROUP}"))
     edit = session.of(EditMessageText)[-1]
     data = [b.callback_data for row in edit.reply_markup.inline_keyboard for b in row]
+    assert f"pa:{GROUP}:settings" in data
+    await feed(_cb(ADMIN, f"pa:{GROUP}:settings"))
+    data = [b.callback_data for row in session.of(EditMessageText)[-1].reply_markup.inline_keyboard for b in row]
     assert f"pa:{GROUP}:drop" in data
 
 

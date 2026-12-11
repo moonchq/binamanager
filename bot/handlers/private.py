@@ -86,6 +86,13 @@ async def start(message: Message, command: CommandObject, app: AppContext, state
     if payload == "help":
         await help_cmd(message, app, state)
         return
+    if (gid := _group_id_from(payload, "a_")) is not None:
+        # /a в группе ведёт сюда: панель только для тех, кто может настраивать.
+        if await can_configure(app, gid, user_id):
+            await send_panel(app, user_id, gid)
+        else:
+            await app.tidy.anchor(user_id, texts.NOT_SETTINGS, menu(app, user_id))
+        return
 
     # Приветствие всегда приходит с главным меню под полем ввода.
     group_ids = [gid] if (gid := _group_id_from(payload, "sub_")) is not None else []

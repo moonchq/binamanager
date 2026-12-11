@@ -82,7 +82,7 @@ async def test_brief_help_with_full_guide_button(world):
 
 async def test_help_search_variants(world):
     session, app, feed, message = world
-    for query, title in (("помощь мут", "Мут"), ("/help бан", "Бан"), ("?реклама", "Антиреклама (бета)")):
+    for query, title in (("помощь мут", "Мут"), ("/help бан", "Бан"), ("?реклама", "Реклама (бета)")):
         await feed(message(USER, USER, query))
         assert f"<h4>{title}</h4>" in session.of(SendRichMessage)[-1].rich_message.html, query
 
@@ -121,7 +121,7 @@ async def test_group_help_is_short(world):
 def test_telegraph_page_has_contents_with_anchors():
     content = build_content("testbot", SECTIONS)
     flat = str(content)
-    assert f"#{anchor('Антиреклама')}" in flat and "Содержание" in flat
+    assert f"#{anchor('Реклама')}" in flat and "Содержание" in flat
     assert to_nodes("a <b>b</b> <code>c</code>") == ["a ", {"tag": "b", "children": ["b"]}, " ",
                                                     {"tag": "code", "children": ["c"]}]
 
@@ -143,8 +143,7 @@ async def test_old_database_gets_new_column(tmp_path):
 
 
 async def test_simple_panel(world):
-    """Главный экран панели: защита включается одним нажатием, без мута и варнов;
-    антифлуд и каналы — в своих разделах."""
+    """Главный экран — разделы; тонкие настройки открываются внутри."""
     session, app, feed, message = world
     from aiogram.methods import EditMessageText
 
@@ -152,9 +151,12 @@ async def test_simple_panel(world):
 
     group = await app.repo.get_group(GROUP)
     actions = [b.callback_data.split(":")[-1] for row in kb.panel(group).inline_keyboard for b in row]
-    assert "mute" not in actions and "warns" not in actions and "cth" not in actions
-    assert {"tsub", "flood", "tads", "list"} <= set(actions)
+    assert {"home", "mod", "spam", "people", "stats", "settings"} <= set(actions)
+    assert not {"mute", "warns", "cth", "tsub", "flood", "tads", "list"} & set(actions)
 
+    await feed(_cb(ADMIN, f"pa:{GROUP}:spam"))
+    shown = session.of(EditMessageText)[-1]
+    assert "Антиспам" in (shown.text or shown.rich_message.html)
     await feed(_cb(ADMIN, f"pa:{GROUP}:flood"))
     edit = session.of(EditMessageText)[-1]
     shown = edit.text or edit.rich_message.html
@@ -163,6 +165,10 @@ async def test_simple_panel(world):
     assert (await app.repo.get_group(GROUP)).captcha_threshold == 5
     await feed(_cb(ADMIN, f"pa:{GROUP}:tflood"))
     assert not (await app.repo.get_group(GROUP)).flood_enabled
+
+    await feed(_cb(ADMIN, f"pa:{GROUP}:settings"))
+    datas = [b.callback_data for row in session.of(EditMessageText)[-1].reply_markup.inline_keyboard for b in row]
+    assert f"pa:{GROUP}:drop" in datas and f"pa:{GROUP}:tsub" in datas
 
     await feed(_cb(ADMIN, f"pa:{GROUP}:list"))
     datas = [b.callback_data for row in session.of(EditMessageText)[-1].reply_markup.inline_keyboard for b in row]

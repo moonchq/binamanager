@@ -12,15 +12,16 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import ErrorEvent
-from aiogram.types import BotCommand, BotCommandScopeAllGroupChats, BotCommandScopeAllPrivateChats
+from aiogram.types import BotCommandScopeAllGroupChats, BotCommandScopeAllPrivateChats
 
+from .commands import GROUP_BOT_COMMANDS, PRIVATE_BOT_COMMANDS
 from .config import load_config
 from .context import build_context
 from .database import create_engine, make_sessionmaker, optimize
 from . import texts
 from .backup import db_path
-from .handlers import (captcha, group, inline, members, mention_all, moderation, panel, perms, private, reports,
-                       selfcare, service)
+from .handlers import (admin_menu, captcha, group, inline, members, mention_all, moderation, panel, perms, private,
+                       reports, selfcare, service)
 from .help_docs import SECTIONS
 from .repository import Repository
 from .services.telegraph import publish_help
@@ -29,20 +30,8 @@ from .telegram_gateway import AiogramGateway, RateLimitMiddleware
 
 log = logging.getLogger("bot")
 
-# В личке всё доступно кнопками; команды — для привычки.
-# В меню «/» — только основное. Остальные команды работают и с /, и словами
-# (мут, бан, банлист…) — подсказка: «мут?», полный список — /help.
-PRIVATE_COMMANDS = [
-    BotCommand(command="start", description="Главное меню"),
-    BotCommand(command="help", description="Справка и поиск: /help мут"),
-    BotCommand(command="setup", description="Мои группы и настройки"),
-    BotCommand(command="status", description="Состояние защиты"),
-]
-GROUP_COMMANDS = [
-    BotCommand(command="help", description="Справка; подсказка по команде: мут?"),
-    BotCommand(command="setup", description="Подключить защиту"),
-    BotCommand(command="status", description="Состояние защиты"),
-]
+# Меню «/» — из единого реестра commands.py. Остальные команды работают
+# и с «/», и словами: подсказка «мут?», полный список — /help.
 POLL_CONCURRENCY = 200
 
 
@@ -86,8 +75,8 @@ def build_dispatcher() -> Dispatcher:
     dp = Dispatcher(storage=MemoryStorage())
     # service («пинг») и moderation раньше group: команды до общей проверки сообщений.
     dp.include_routers(
-        service.router, selfcare.router, perms.router, mention_all.router, moderation.router, group.router,
-        private.router, panel.router, reports.router, captcha.router, members.router, inline.router
+        service.router, selfcare.router, perms.router, mention_all.router, moderation.router, admin_menu.router,
+        group.router, private.router, panel.router, reports.router, captcha.router, members.router, inline.router
     )
     dp.message.outer_middleware(_note_requests)
     dp.errors.register(on_error)
@@ -139,8 +128,8 @@ async def main() -> None:
     if cfg.owner_ids:
         log.info("Владельцы бота: %s", ", ".join(map(str, sorted(cfg.owner_ids))))
 
-    await bot.set_my_commands(PRIVATE_COMMANDS, scope=BotCommandScopeAllPrivateChats())
-    await bot.set_my_commands(GROUP_COMMANDS, scope=BotCommandScopeAllGroupChats())
+    await bot.set_my_commands(PRIVATE_BOT_COMMANDS, scope=BotCommandScopeAllPrivateChats())
+    await bot.set_my_commands(GROUP_BOT_COMMANDS, scope=BotCommandScopeAllGroupChats())
     await _configure_bot(bot)
     app.help_url = await publish_help(repo, me.username or "", SECTIONS)
 

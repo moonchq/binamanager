@@ -78,7 +78,8 @@ class Gateway(Protocol):
     async def unrestrict(self, chat_id: int, user_id: int) -> bool: ...
     async def ban(self, chat_id: int, user_id: int, until: int = 0) -> bool: ...
     async def unban(self, chat_id: int, user_id: int) -> bool: ...
-    async def send_ephemeral(self, chat_id: int, user_id: int, text: str) -> bool: ...
+    async def send_ephemeral(self, chat_id: int, user_id: int, text: str,
+                             keyboard: InlineKeyboardMarkup | None = None) -> bool: ...
     async def list_admins(self, chat_id: int) -> list[AdminInfo]: ...
     async def create_invite(self, chat_id: int, name: str, expire: int | None,
                             member_limit: int | None = 1) -> str | None: ...
@@ -224,11 +225,13 @@ class AiogramGateway:
             log.warning("unbanChatMember %s/%s: %s", chat_id, user_id, e.message)
             return False
 
-    async def send_ephemeral(self, chat_id: int, user_id: int, text: str) -> bool:
+    async def send_ephemeral(self, chat_id: int, user_id: int, text: str,
+                             keyboard: InlineKeyboardMarkup | None = None) -> bool:
         """Сообщение в группе, которое видит только user_id; исчезает само."""
         try:
             await self.bot.send_message(
                 chat_id, text, parse_mode="HTML", disable_web_page_preview=True,
+                reply_markup=keyboard,
                 ephemeral_message_parameters=EphemeralMessageParameters(receiver_user_id=user_id),
             )
             return True

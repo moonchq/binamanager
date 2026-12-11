@@ -64,8 +64,15 @@ async def test_self_service_in_dm(world):
     assert [m.user_id for m in await app.repo.active_mutes(GROUP)] == [OWNER]
 
     await feed(_private(OWNER, text="/me"))
-    card = [m for m in session.of(SendRichMessage) if m.chat_id == OWNER][-1]
-    assert "Мут: <b>да</b>" in card.rich_message.html and "1/3" in card.rich_message.html
+    cabinet = [m for m in session.of(SendRichMessage) if m.chat_id == OWNER][-1]
+    assert "Групп с доступом" in cabinet.rich_message.html
+    datas = [b.callback_data for row in cabinet.reply_markup.inline_keyboard for b in row]
+    assert "me" in datas  # самообслуживание владельца
+
+    await feed(_cb(OWNER, "me"))
+    await feed(_cb(OWNER, f"me:{GROUP}"))
+    card = [m for m in session.of(EditMessageText)][-1]
+    assert "Мут: <b>да</b>" in (card.text or card.rich_message.html) and "1/3" in (card.text or card.rich_message.html)
     datas = [b.callback_data for row in card.reply_markup.inline_keyboard for b in row]
     assert f"me:{GROUP}:um" in datas and f"me:{GROUP}:uw" in datas and f"me:{GROUP}:ub" not in datas
 
@@ -120,7 +127,7 @@ async def test_admin_menu_with_stats(world):
     await feed(_private(OWNER, text="/admin"))
     menu = [m for m in session.of(SendRichMessage) if m.chat_id == OWNER][-1]
     html = menu.rich_message.html
-    assert "Админ-меню" in html and "<tr><td>Групп подключено</td><td>1</td></tr>" in html
+    assert "Владелец бота" in html and "<tr><td>Групп подключено</td><td>1</td></tr>" in html
     assert "<tr><td>Рекламы удалено</td><td>1</td></tr>" in html
     datas = [b.callback_data for row in menu.reply_markup.inline_keyboard for b in row]
     assert datas == ["ad:menu", "me", "ad:backup"]
@@ -132,10 +139,14 @@ async def test_admin_menu_with_stats(world):
 async def test_owner_menu_button_and_group_link_in_me(world):
     session, app, feed, message = world
     from bot import keyboards as kb
-    assert kb.BTN_ADMIN in str(kb.main_menu(True)) and kb.BTN_ADMIN not in str(kb.main_menu(False))
+    assert kb.BTN_ADMIN not in str(kb.main_menu(True)) and kb.BTN_ADMIN not in str(kb.main_menu(False))
     app.perms.owner_ids = frozenset({OWNER})
     await feed(_private(OWNER, text="/me"))
-    card = [m for m in session.of(SendRichMessage) if m.chat_id == OWNER][-1]
+    cabinet = [m for m in session.of(SendRichMessage) if m.chat_id == OWNER][-1]
+    assert "владелец бота" in cabinet.rich_message.html
+    await feed(_cb(OWNER, "me"))
+    await feed(_cb(OWNER, f"me:{GROUP}"))
+    card = [m for m in session.of(EditMessageText)][-1]
     urls = [b.url for row in card.reply_markup.inline_keyboard for b in row if b.url]
     link = (await app.repo.get_group(GROUP)).invite_link
-    assert link and urls == [link]
+    assert link and link in urls

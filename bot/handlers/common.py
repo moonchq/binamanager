@@ -11,7 +11,7 @@ from ..services.ranks import REQUIRED, Rank
 
 
 def menu(app: AppContext, user_id: int):
-    """Главное меню под полем ввода; у владельца бота — ещё «Админ-меню»."""
+    """Главное меню под полем ввода. Владельческие инструменты — /admin."""
     return keyboards.main_menu(app.perms.is_owner(user_id))
 
 

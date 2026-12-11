@@ -109,7 +109,7 @@ class FakeGateway:
         self.unbanned.append((chat_id, user_id))
         return True
 
-    async def send_ephemeral(self, chat_id: int, user_id: int, text: str) -> bool:
+    async def send_ephemeral(self, chat_id: int, user_id: int, text: str, keyboard=None) -> bool:
         self.ephemeral.append((chat_id, user_id, text))
         return True
 

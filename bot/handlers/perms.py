@@ -32,7 +32,7 @@ from .moderation import _journal, _tell
 log = logging.getLogger(__name__)
 router = Router(name="perms")
 
-WORDS = frozenset({"доступ", "perms"})  # не «пд»: так часто пишут в играх
+WORDS = frozenset({"пк", "права", "доступ", "perms", "rights"})  # коротко — «пк», старые алиасы работают
 RESET = frozenset({"сброс", "сбросить", "reset", "default", "по умолчанию"})
 
 

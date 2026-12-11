@@ -7,7 +7,7 @@
 Каждое такое действие записывается в журнал группы, владелец группы может
 вернуть всё обратно.
 
-Админ-меню — /admin, «админка» или кнопка «Админ-меню» внизу экрана (видна только владельцу)."""
+Владелец бота — /admin (скрытая команда; в меню кнопки нет)."""
 
 from __future__ import annotations
 
@@ -27,12 +27,12 @@ from ..backup import caption, make_backup
 from ..context import AppContext
 from ..rich import mention
 from ..services.ranks import TITLES, Rank
-from .common import group_invite
+from .common import admin_groups, group_invite
 
 log = logging.getLogger(__name__)
 router = Router(name="selfcare")
 
-ME_WORDS = frozenset({"я", "/я", "me"})
+ME_WORDS = frozenset({"я", "/я", "me", "профиль", "profile"})
 RANKS = {"r1": Rank.MODERATOR, "r2": Rank.ADMIN, "r3": Rank.HEAD, "r4": Rank.DEPUTY, "r0": Rank.NONE}
 INVITE_TTL = 86400
 
@@ -50,7 +50,6 @@ def _groups_kb(groups) -> InlineKeyboardMarkup:
         if g.invite_link:
             row.append(kb._btn("Открыть", ce.PEOPLE, url=g.invite_link))
         rows.append(row)
-    rows.append([kb._btn("Админ-меню", ce.GEAR, callback_data="ad:menu")])
     return kb._kb(rows)
 
 
@@ -109,27 +108,57 @@ async def _show_card(app: AppContext, chat_id: int, message_id: int | None, gid:
         await app.gw.edit_message(chat_id, message_id, text, markup)
 
 
-@router.message(OwnerDM(), Command("me"))
-@router.message(OwnerDM(), F.text.func(lambda t: t.strip().lower() in ME_WORDS))
-async def me(message: Message, app: AppContext) -> None:
-    groups = await app.repo.list_groups()
-    if not groups:
-        await app.gw.send_message(message.chat.id, texts.SELF_NO_GROUPS)
-    elif len(groups) == 1:
-        await _show_card(app, message.chat.id, None, groups[0].chat_id, message.from_user.id)
+def _me_text(app: AppContext, user, groups: int) -> str:
+    return texts.me_home(
+        name=user.full_name,
+        username=user.username,
+        user_id=user.id,
+        groups=groups,
+        owner=app.perms.is_owner(user.id),
+    )
+
+
+async def _show_me(app: AppContext, chat_id: int, message_id: int | None, user, profile: bool = False) -> None:
+    groups = await admin_groups(app, user.id)
+    text = (
+        texts.me_profile(user.full_name, user.username, user.id, len(groups))
+        if profile else _me_text(app, user, len(groups))
+    )
+    markup = kb.me_back() if profile else kb.me_menu(app.perms.is_owner(user.id))
+    if message_id is None:
+        await app.gw.send_message(chat_id, text, markup)
     else:
-        await app.gw.send_message(message.chat.id, texts.self_groups(groups), _groups_kb(groups))
+        await app.gw.edit_message(chat_id, message_id, text, markup)
+
+
+@router.message(F.chat.type == "private", Command("me", "profile"))
+@router.message(F.chat.type == "private", F.text.func(
+    lambda t: isinstance(t, str) and t.strip().lower() in ME_WORDS))
+async def me(message: Message, app: AppContext) -> None:
+    await _show_me(app, message.chat.id, None, message.from_user)
 
 
 @router.callback_query(F.data == "me")
 @router.callback_query(F.data.startswith("me:"))
 async def me_button(cb: CallbackQuery, app: AppContext) -> None:
     uid = cb.from_user.id
-    if not app.perms.is_owner(uid) or cb.message is None or cb.message.chat.type != "private":
+    if cb.message is None or cb.message.chat.type != "private":
         await cb.answer(texts.SELF_ONLY_OWNER, show_alert=True)
         return
     chat_id, mid = cb.message.chat.id, cb.message.message_id
     parts = cb.data.split(":")
+    if len(parts) >= 2 and parts[1] in ("home", "profile", "help"):
+        if parts[1] == "home":
+            await _show_me(app, chat_id, mid, cb.from_user)
+        elif parts[1] == "profile":
+            await _show_me(app, chat_id, mid, cb.from_user, profile=True)
+        else:
+            await app.gw.edit_message(chat_id, mid, texts.me_help(app.bot_username), kb.me_back())
+        await cb.answer()
+        return
+    if not app.perms.is_owner(uid):
+        await cb.answer(texts.SELF_ONLY_OWNER, show_alert=True)
+        return
     if len(parts) == 1:
         groups = await app.repo.list_groups()
         await app.gw.edit_message(chat_id, mid, texts.self_groups(groups), _groups_kb(groups))
@@ -198,7 +227,7 @@ async def _apply(app: AppContext, gid: int, cb: CallbackQuery, act: str) -> tupl
 
 
 # ---------- админ-меню ----------
-ADMIN_WORDS = frozenset({"админка", "админ меню"})
+ADMIN_WORDS = frozenset({"админ меню", "админка бота"})
 
 
 def _admin_kb() -> InlineKeyboardMarkup:
@@ -227,7 +256,7 @@ async def _admin_text(app: AppContext) -> str:
 
 @router.message(OwnerDM(), Command("admin"))
 @router.message(OwnerDM(), F.text.func(kb.menu_text(kb.BTN_ADMIN)))
-@router.message(OwnerDM(), F.text.func(lambda t: t.strip().lower() in ADMIN_WORDS))
+@router.message(OwnerDM(), F.text.func(lambda t: isinstance(t, str) and t.strip().lower() in ADMIN_WORDS))
 async def admin_menu(message: Message, app: AppContext) -> None:
     await app.gw.send_message(message.chat.id, await _admin_text(app), _admin_kb())
 
