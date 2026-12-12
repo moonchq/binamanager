@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
+import io
 import logging
 
 from aiogram import F, Router
 from aiogram.enums import ContentType as CT
 from aiogram.filters import Command, Filter
-from aiogram.types import Message
+from aiogram.types import Message, ReplyParameters
 
 from .. import keyboards, texts
 from ..context import AppContext
-from ..services.guard import Incoming
+from ..services.content import mask_mat, message_text
+from ..services.guard import Incoming, Verdict
 from ..services.permissions import missing_group_rights
 from .common import ask_owner_to_connect, can_configure, connect_group, is_group_owner, render_status
 from .moderation import remove_bot_ad
@@ -48,6 +51,10 @@ class Allowed(Filter):
         if message.from_user is None or message.sender_chat is not None:
             return False
         return await app.ranks.allowed(message.chat.id, message.from_user.id, self.action)
+
+
+VOICE_TYPES = {CT.VOICE, CT.VIDEO_NOTE}
+_voice_tasks: set[asyncio.Task] = set()  # ссылки на фоновые расшифровки, чтобы их не собрал GC
 
 
 def _user_name(message: Message) -> str:
@@ -113,7 +120,7 @@ async def group_message(message: Message, app: AppContext) -> None:
     await app.repo.note_member(message.chat.id, message.from_user.id, _user_name(message))
     if message.content_type not in CHECKED:
         return
-    await app.guard.handle(
+    verdict = await app.guard.handle(
         Incoming(
             group_id=message.chat.id,
             group_title=message.chat.title or "",
@@ -121,5 +128,36 @@ async def group_message(message: Message, app: AppContext) -> None:
             user_name=_user_name(message),
             message_id=message.message_id,
             media_group_id=message.media_group_id,
+            text=message_text(message),
+            sticker_set=message.sticker.set_name if message.sticker else None,
         )
     )
+    if message.content_type in VOICE_TYPES and verdict in (Verdict.OK, Verdict.EXEMPT) and app.speech is not None:
+        group = await app.repo.get_group(message.chat.id)
+        if group is not None and group.voice_text_enabled:
+            task = asyncio.create_task(_transcribe(app, message, group.mat_enabled))
+            _voice_tasks.add(task)
+            task.add_done_callback(_voice_tasks.discard)
+
+
+async def _transcribe(app: AppContext, message: Message, hide_mat: bool) -> None:
+    """Скачать голосовое (или кружок), отдать в сервис распознавания, ответить текстом.
+    Работает в фоне: обработка остальных сообщений не ждёт."""
+    media = message.voice or message.video_note
+    if media is None or not app.speech.fits(media.duration) or app.speech.busy():
+        return
+    try:
+        buf = io.BytesIO()
+        await message.bot.download(media, destination=buf)
+        name = "voice.ogg" if message.voice else "circle.mp4"
+        text = await app.speech.transcribe(buf.getvalue(), name)
+        if not text:
+            return
+        if hide_mat:
+            text = mask_mat(text)
+        await message.bot.send_message(
+            message.chat.id, texts.voice_text(text[:3500]), parse_mode="HTML",
+            reply_parameters=ReplyParameters(message_id=message.message_id, allow_sending_without_reply=False),
+        )
+    except Exception as e:  # сеть, удалённое сообщение — расшифровка просто не появится
+        log.info("Расшифровка в %s не отправлена: %s", message.chat.id, type(e).__name__)

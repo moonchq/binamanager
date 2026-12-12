@@ -28,6 +28,11 @@ class Group(Base):
     mute_minutes: Mapped[int] = mapped_column(Integer, default=30)
     # Удалять рекламу из сообщений других ботов.
     ads_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    # Антимат и анти-18+ (текст, подписи, пересылки, наборы стикеров). По умолчанию выключены.
+    mat_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    nsfw_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Расшифровка голосовых и кружков текстом (нужен STT_API_KEY).
+    voice_text_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     # Предупреждения: сколько до наказания и какое наказание (минуты мута, 0 — бан).
     warn_limit: Mapped[int] = mapped_column(Integer, default=3, server_default="3")
     warn_mute_minutes: Mapped[int] = mapped_column(Integer, default=1440, server_default="1440")

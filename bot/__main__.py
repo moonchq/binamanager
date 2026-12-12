@@ -24,6 +24,7 @@ from .handlers import (admin_menu, captcha, group, inline, luna, members, mentio
                        private, reports, selfcare, service)
 from .help_docs import SECTIONS
 from .repository import Repository
+from .services.speech import SpeechToText
 from .services.telegraph import publish_help
 from .services.tglinks import LinkInspector
 from .telegram_gateway import AiogramGateway, RateLimitMiddleware
@@ -133,6 +134,9 @@ async def main() -> None:
     await bot.set_my_commands(GROUP_BOT_COMMANDS, scope=BotCommandScopeAllGroupChats())
     await _configure_bot(bot)
     app.help_url = await publish_help(repo, me.username or "", SECTIONS)
+    if cfg.stt_api_key:
+        app.speech = SpeechToText(cfg.stt_api_key, cfg.stt_base_url, cfg.stt_model, cfg.stt_max_seconds)
+        log.info("Расшифровка голосовых: %s", cfg.stt_model)
 
     app.db_path = db_path(cfg.database_url)
     dp = build_dispatcher()
@@ -147,6 +151,8 @@ async def main() -> None:
         )
     finally:
         await app.tidy.close()
+        if app.speech is not None:
+            await app.speech.close()
         if app.ads.inspector is not None:
             await app.ads.inspector.close()
         await bot.session.close()

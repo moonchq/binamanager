@@ -54,6 +54,20 @@ def sub_notice(user_id: int, name: str, missing: Sequence[Resource], rules_url: 
     )
 
 
+VOICE_NO_KEY = ("Расшифровка голосовых не настроена на сервере: владелец бота должен указать "
+                "ключ распознавания STT_API_KEY в .env (бесплатный — console.groq.com/keys).")
+CONTENT_RULE = {"mat": "здесь нельзя материться", "nsfw": "контент 18+ здесь запрещён"}
+
+
+def content_notice(kind: str, user_id: int, name: str) -> str:
+    return f"{ce.STOP} {mention(user_id, name)}, сообщение удалено: {CONTENT_RULE[kind]}."
+
+
+def voice_text(text: str) -> str:
+    """Расшифровка голосового: свёрнутая цитата, раскрывается нажатием."""
+    return f"{ce.MIC} <blockquote expandable>{esc(text)}</blockquote>"
+
+
 def captcha_need_start(user_id: int, name: str) -> str:
     return (
         f"{ce.HAND} {mention(user_id, name)}, слишком много сообщений подряд — "
@@ -570,7 +584,7 @@ LOG_TAGS = {
     "warn": "#варн", "unwarn": "#разварн", "trust": "#доверие", "untrust": "#доверие",
     "promote": "#ранг", "demote": "#ранг", "report": "#жалоба", "resolve": "#жалоба", "ad": "#реклама",
     "flood": "#антифлуд", "warn_limit": "#варн", "amnesty": "#амнистия", "add": "#возврат", "perms": "#права",
-    "all": "#все",
+    "all": "#все", "mat": "#мат", "nsfw": "#18плюс",
 }
 
 
@@ -583,6 +597,14 @@ def log_flood_mute(group_title: str, user_id: int, name: str, minutes: int) -> s
     return log_entry("flood", group_title, [
         f"Кому: {mention(user_id, name)} (ID <code>{user_id}</code>)",
         f"Мут {fmt_duration(minutes * 60)} за продолжение флуда",
+    ])
+
+
+def log_content(kind: str, group_title: str, user_id: int, name: str, reason: str) -> str:
+    what = "мат" if kind == "mat" else "18+"
+    return log_entry(kind, group_title, [
+        f"Кто: {mention(user_id, name)} (ID <code>{user_id}</code>)",
+        f"Сообщение удалено: {what} — «{esc(reason[:80])}»",
     ])
 
 
@@ -610,13 +632,16 @@ CAPTCHA_FOREIGN = "Эта проверка выдана не вам."
 
 
 def panel(group: Group, resources: Sequence[Resource]) -> str:
-    spam_on = group.flood_enabled or group.ads_enabled
+    spam_on = (group.flood_enabled or group.ads_enabled or group.mat_enabled
+               or group.nsfw_enabled or group.voice_text_enabled)
     return (
         f"<h3>{ce.GEAR} {esc(group.title)}</h3>"
         "<table bordered compact>"
         f"<tr><td>{ce.SHIELD} Защита</td><td>{_on(spam_on)}</td></tr>"
         f"<tr><td>{ce.MEGAPHONE} Подписка</td><td>{_on(group.sub_enabled)} · {_count(len(resources))}</td></tr>"
         f"<tr><td>{ce.WARN} Антиспам</td><td>флуд {_on(group.flood_enabled)} · реклама {_on(group.ads_enabled)}</td></tr>"
+        f"<tr><td>{ce.STOP} Контент</td><td>мат {_on(group.mat_enabled)} · 18+ {_on(group.nsfw_enabled)}"
+        f" · голос {_on(group.voice_text_enabled)}</td></tr>"
         f"<tr><td>{ce.LIST} Журнал</td><td>{_on(bool(group.log_chat_id))}</td></tr>"
         "</table>"
         "<footer>Выберите раздел — настройки откроются здесь же.</footer>"
@@ -697,8 +722,12 @@ def spam_view(group: Group) -> str:
         "<table bordered compact>"
         f"<tr><td>{ce.SHIELD} Флуд</td><td>{_on(group.flood_enabled)} · {_strength(group)}</td></tr>"
         f"<tr><td>{ce.TRASH} Реклама</td><td>{_on(group.ads_enabled)}</td></tr>"
+        f"<tr><td>{ce.STOP} Антимат</td><td>{_on(group.mat_enabled)}</td></tr>"
+        f"<tr><td>{ce.LOCK} Анти-18+</td><td>{_on(group.nsfw_enabled)}</td></tr>"
+        f"<tr><td>{ce.MIC} Голосовые → текст</td><td>{_on(group.voice_text_enabled)}</td></tr>"
         "</table>"
-        "<footer>Флуд — CAPTCHA в личке, затем мут. Реклама удаляется автоматически.</footer>"
+        "<footer>Флуд — CAPTCHA в личке, затем мут. Реклама, мат и 18+ удаляются автоматически. "
+        "Голосовые расшифровываются, если задан ключ распознавания.</footer>"
     )
 
 
@@ -911,6 +940,9 @@ def status(
         f"<tr><td>Обязательная подписка</td><td>{_on(group.sub_enabled)}</td></tr>"
         f"<tr><td>Антифлуд</td><td>{_on(group.flood_enabled)}</td></tr>"
         f"<tr><td>Антиреклама · бета</td><td>{_on(group.ads_enabled)}</td></tr>"
+        f"<tr><td>Антимат</td><td>{_on(group.mat_enabled)}</td></tr>"
+        f"<tr><td>Анти-18+</td><td>{_on(group.nsfw_enabled)}</td></tr>"
+        f"<tr><td>Голосовые → текст</td><td>{_on(group.voice_text_enabled)}</td></tr>"
         f"<tr><td>Порог CAPTCHA</td><td>{group.captcha_threshold} сообщ. / {group.flood_window} с</td></tr>"
         f"<tr><td>Мут</td><td>от {group.mute_threshold} сообщ. → {group.mute_minutes} мин</td></tr>"
         f"<tr><td>Доверенных</td><td>{trusted}</td></tr>"

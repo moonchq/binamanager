@@ -54,6 +54,7 @@ class FakeGateway:
     ephemeral: list[tuple[int, int, str]] = field(default_factory=list)
     edited: list = field(default_factory=list)
     member_calls: int = 0
+    sticker_titles: dict[str, str] = field(default_factory=dict)
     _next_id: int = 1000
 
     def set_status(self, chat_id: int, user_id: int, status: str) -> None:
@@ -120,6 +121,9 @@ class FakeGateway:
     async def migrated_to(self, chat_id: int) -> int | None:
         return None
 
+    async def sticker_set_title(self, name: str) -> str | None:
+        return self.sticker_titles.get(name)
+
     async def list_admins(self, chat_id: int) -> list[AdminInfo]:
         return [
             AdminInfo(user_id=u, name=f"user{u}", is_bot=u == self.bot_id, status=st)
@@ -139,7 +143,8 @@ class Env:
     db_url: str
     _msg_id: int = 0
 
-    def incoming(self, user_id: int = USER, group_id: int = GROUP, media_group_id: str | None = None) -> Incoming:
+    def incoming(self, user_id: int = USER, group_id: int = GROUP, media_group_id: str | None = None,
+                 text: str = "", sticker_set: str | None = None) -> Incoming:
         self._msg_id += 1
         return Incoming(
             group_id=group_id,
@@ -148,6 +153,8 @@ class Env:
             user_name="Иван",
             message_id=self._msg_id,
             media_group_id=media_group_id,
+            text=text,
+            sticker_set=sticker_set,
         )
 
     async def send(self, user_id: int = USER, group_id: int = GROUP, **kw):

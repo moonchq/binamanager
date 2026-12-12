@@ -15,6 +15,7 @@ from .services.journal import Journal
 from .services.permissions import Permissions
 from .services.ranks import Ranks
 from .services.reports import Reports
+from .services.speech import SpeechToText
 from .services.subscription import SubscriptionService
 from .services.tidy import Tidy
 from .telegram_gateway import Gateway
@@ -36,6 +37,7 @@ class AppContext:
     ads: AdFilter = field(default=None)  # type: ignore[assignment]
     help_url: str | None = None  # полная справка в Telegraph
     db_path: Path | None = None  # файл SQLite — для «бэкап»
+    speech: SpeechToText | None = None  # расшифровка голосовых; None — нет ключа STT_API_KEY
     started: float = field(default_factory=time.monotonic)  # для «пинг»: сколько работаю
 
     def __post_init__(self) -> None:

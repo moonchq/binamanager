@@ -254,9 +254,15 @@ def panel_spam(group: Group) -> InlineKeyboardMarkup:
     g = group.chat_id
     flood = (ce.BADGE, "success") if group.flood_enabled else (ce.STOP, "danger")
     ads = (ce.BADGE, "success") if group.ads_enabled else (ce.STOP, "danger")
+    mat = (ce.BADGE, "success") if group.mat_enabled else (ce.STOP, "danger")
+    nsfw = (ce.BADGE, "success") if group.nsfw_enabled else (ce.STOP, "danger")
+    voice = (ce.BADGE, "success") if group.voice_text_enabled else (ce.STOP, "danger")
     return _kb([
         [_btn("Флуд", flood[0], callback_data=f"pa:{g}:flood", style=flood[1]),
          _btn("Реклама", ads[0], callback_data=f"pa:{g}:tads", style=ads[1])],
+        [_btn("Антимат", mat[0], callback_data=f"pa:{g}:tmat", style=mat[1]),
+         _btn("Анти-18+", nsfw[0], callback_data=f"pa:{g}:tnsfw", style=nsfw[1])],
+        [_btn("Голосовые → текст", voice[0], callback_data=f"pa:{g}:tvoice", style=voice[1])],
         [_back_home(g)],
     ])
 

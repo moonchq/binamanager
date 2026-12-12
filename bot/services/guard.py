@@ -1,4 +1,4 @@
-"""Обработка сообщения в управляемой группе: доверенные → антифлуд → подписка.
+"""Обработка сообщения в управляемой группе: доверенные → антифлуд → подписка → мат и 18+.
 
 Администраторы и состав бота свободны от антифлуда, но подписку проверяют у всех,
 кроме доверенных (их добавляют вручную)."""
@@ -18,6 +18,7 @@ from ..telegram_gateway import Gateway
 from .antiflood import FloodTracker
 from .cache import TTLCache
 from .captcha import CaptchaService, Issue
+from .content import mat_word, nsfw_reason
 from .permissions import Permissions, missing_group_rights
 from .subscription import SubscriptionService
 
@@ -27,6 +28,7 @@ log = logging.getLogger(__name__)
 USER_NOTICE_COOLDOWN = 120  # одному пользователю в одной группе
 GROUP_NOTICE_COOLDOWN = 10  # в группу вообще (защита от волны уведомлений)
 ALERT_COOLDOWN = 3600  # предупреждения администратору о правах/доступе
+STICKER_TTL = 86400  # название набора стикеров помним сутки
 
 
 @dataclass
@@ -37,6 +39,9 @@ class Incoming:
     user_name: str
     message_id: int
     media_group_id: str | None = None
+    # Для антимата и 18+: текст или подпись, имя канала, откуда переслали, набор стикеров.
+    text: str = ""
+    sticker_set: str | None = None
 
 
 class Verdict(str, Enum):
@@ -47,6 +52,8 @@ class Verdict(str, Enum):
     CAPTCHA = "captcha"
     RESTRICTED = "restricted"  # подозрительный: сообщение удалено, ждём CAPTCHA
     MUTED = "muted"
+    BLOCKED_MAT = "blocked_mat"
+    BLOCKED_NSFW = "blocked_nsfw"
 
 
 class GroupGuard:
@@ -69,6 +76,7 @@ class GroupGuard:
         self.captcha = captcha
         self._clock = clock
         self._cooldowns: TTLCache[bool] = TTLCache(clock=mono)
+        self._sticker_titles: TTLCache[str] = TTLCache(max_size=20_000, clock=mono)
         subs.on_resource_error = self._resource_error
         self.journal = None  # services.journal.Journal, подключается в AppContext
 
@@ -96,6 +104,11 @@ class GroupGuard:
             # Был подписан — пауза уведомления сбрасывается: если отпишется,
             # бот снова попросит подписаться, а не удалит молча.
             self._cooldowns.pop(("sub", m.group_id, m.user_id))
+
+        if not staff and (group.mat_enabled or group.nsfw_enabled):
+            verdict = await self._content(group, m)
+            if verdict is not None:
+                return verdict
         return Verdict.OK
 
     async def _staff(self, group_id: int, user_id: int) -> bool:
@@ -159,6 +172,50 @@ class GroupGuard:
     async def captcha_solved(self, group_id: int, user_id: int) -> None:
         await self.repo.set_flood_state(group_id, user_id, "normal")
         self.flood.reset(group_id, user_id)
+
+    async def check_edit(self, m: Incoming) -> Verdict | None:
+        """Отредактированное сообщение: только мат и 18+ (подписку и антифлуд правка не трогает)."""
+        group = await self.repo.get_group(m.group_id)
+        if group is None or not (group.mat_enabled or group.nsfw_enabled):
+            return None
+        if await self.repo.is_trusted(m.group_id, m.user_id) or await self._staff(m.group_id, m.user_id):
+            return None
+        return await self._content(group, m)
+
+    # ---------- мат и 18+ ----------
+    async def _content(self, group: Group, m: Incoming) -> Verdict | None:
+        if group.nsfw_enabled:
+            reason = nsfw_reason(m.text) or await self._nsfw_sticker(m.sticker_set)
+            if reason:
+                await self._block(group, m, "nsfw", reason)
+                return Verdict.BLOCKED_NSFW
+        if group.mat_enabled:
+            word = mat_word(m.text)
+            if word:
+                await self._block(group, m, "mat", word)
+                return Verdict.BLOCKED_MAT
+        return None
+
+    async def _nsfw_sticker(self, name: str | None) -> str | None:
+        if not name:
+            return None
+        title = self._sticker_titles.get(name)
+        if title is None:
+            title = await self.gw.sticker_set_title(name) or ""
+            self._sticker_titles.set(name, title, STICKER_TTL)
+        reason = nsfw_reason(f"{name.replace('_', ' ')} {title}")
+        return f"стикеры «{title or name}»: {reason}" if reason else None
+
+    async def _block(self, group: Group, m: Incoming, kind: str, reason: str) -> None:
+        await self._delete(group, m)
+        await self.repo.add_punishment(m.group_id, m.user_id, kind, reason[:200])
+        log.info("%s: сообщение %s в %s удалено", kind, m.user_id, m.group_id)
+        if self._cooldown((kind, m.group_id, m.user_id), USER_NOTICE_COOLDOWN) and \
+                self._cooldown((kind + "g", m.group_id), GROUP_NOTICE_COOLDOWN):
+            await self.gw.send_message(m.group_id, texts.content_notice(kind, m.user_id, m.user_name))
+        if self.journal is not None:
+            await self.journal.write(group.chat_id, texts.log_content(kind, group.title, m.user_id, m.user_name,
+                                                                      reason))
 
     # ---------- подписка ----------
     async def _sub_notice(self, group: Group, m: Incoming, missing: list[Resource]) -> None:
