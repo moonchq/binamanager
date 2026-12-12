@@ -762,8 +762,7 @@ def me_help(bot_username: str) -> str:
 
 
 # ---------- Luna ----------
-LUNA_LABEL = {"purchase": "Покупка", "duel_win": "Победа в дуэли", "duel_loss": "Ставка в дуэли",
-              "duel_refund": "Возврат ставки"}
+LUNA_LABEL = {"purchase": "Покупка"}
 
 
 def luna_home(balance: int) -> str:
@@ -772,7 +771,7 @@ def luna_home(balance: int) -> str:
         "<table bordered compact>"
         f"<tr><td>Баланс</td><td><b>{balance}</b></td></tr>"
         "</table>"
-        "<footer>Luna покупается за Telegram Stars. Тратится на дуэли.</footer>"
+        "<footer>Luna покупается только за Telegram Stars.</footer>"
     )
 
 
