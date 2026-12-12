@@ -11,6 +11,7 @@ from aiogram.exceptions import TelegramBadRequest, TelegramMigrateToChat
 from aiogram.methods import (
     AnswerCallbackQuery,
     AnswerInlineQuery,
+    AnswerPreCheckoutQuery,
     BanChatMember,
     CreateChatInviteLink,
     LeaveChat,
@@ -22,6 +23,7 @@ from aiogram.methods import (
     GetChatMember,
     GetMe,
     SendDocument,
+    SendInvoice,
     RestrictChatMember,
     SendMessage,
     SendRichMessage,
@@ -108,12 +110,12 @@ class FakeSession(BaseSession):
                 is_revoked=False, name=method.name, member_limit=method.member_limit)
         if isinstance(method, GetMe):
             return User(id=BOT_ID, is_bot=True, first_name="Bot", username="testbot")
-        if isinstance(method, (SendRichMessage, SendMessage, SendDocument)):
+        if isinstance(method, (SendRichMessage, SendMessage, SendDocument, SendInvoice)):
             self._mid += 1
             ctype = "private" if method.chat_id > 0 else "supergroup"
             return Message(message_id=self._mid, date=dt.datetime.now(), chat=Chat(id=method.chat_id, type=ctype))
-        if isinstance(method, (DeleteMessage, RestrictChatMember, AnswerCallbackQuery, EditMessageText,
-                               BanChatMember, UnbanChatMember, AnswerInlineQuery, LeaveChat)):
+        if isinstance(method, (DeleteMessage, RestrictChatMember, AnswerCallbackQuery, AnswerPreCheckoutQuery,
+                               EditMessageText, BanChatMember, UnbanChatMember, AnswerInlineQuery, LeaveChat)):
             return True
         if isinstance(method, GetChat):
             if method.chat_id in self.migrated:

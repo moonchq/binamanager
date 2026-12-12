@@ -20,8 +20,8 @@ from .context import build_context
 from .database import create_engine, make_sessionmaker, optimize
 from . import texts
 from .backup import db_path
-from .handlers import (admin_menu, captcha, group, inline, members, mention_all, moderation, panel, perms, private,
-                       reports, selfcare, service)
+from .handlers import (admin_menu, captcha, group, inline, luna, members, mention_all, moderation, panel, perms,
+                       private, reports, selfcare, service)
 from .help_docs import SECTIONS
 from .repository import Repository
 from .services.telegraph import publish_help
@@ -75,8 +75,9 @@ def build_dispatcher() -> Dispatcher:
     dp = Dispatcher(storage=MemoryStorage())
     # service («пинг») и moderation раньше group: команды до общей проверки сообщений.
     dp.include_routers(
-        service.router, selfcare.router, perms.router, mention_all.router, moderation.router, admin_menu.router,
-        group.router, private.router, panel.router, reports.router, captcha.router, members.router, inline.router
+        service.router, luna.router, selfcare.router, perms.router, mention_all.router, moderation.router,
+        admin_menu.router, group.router, private.router, panel.router, reports.router, captcha.router,
+        members.router, inline.router
     )
     dp.message.outer_middleware(_note_requests)
     dp.errors.register(on_error)

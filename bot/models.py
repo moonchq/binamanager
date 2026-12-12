@@ -213,3 +213,29 @@ class Ban(_Sanction, Base):
 
 class Mute(_Sanction, Base):
     __tablename__ = "mutes"
+
+
+class Wallet(Base):
+    """Баланс Luna. Один кошелёк на пользователя, независимо от групп."""
+
+    __tablename__ = "wallets"
+
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    balance: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    updated_at: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class LunaTx(Base):
+    """История Luna: покупки, ставки и выигрыши. amount — со знаком."""
+
+    __tablename__ = "luna_tx"
+    __table_args__ = (Index("ix_luna_user", "user_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(BigInteger)
+    amount: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(32))  # purchase | duel_win | duel_loss | ...
+    reason: Mapped[str] = mapped_column(String(255), default="")
+    # ID платежа Telegram: защита от повторного зачисления.
+    external_id: Mapped[str | None] = mapped_column(String(128), nullable=True, unique=True)
+    created_at: Mapped[int] = mapped_column(BigInteger)

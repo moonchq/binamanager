@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT))
 from aiogram import Bot  # noqa: E402
 from aiogram.fsm.storage.memory import MemoryStorage  # noqa: E402
 from aiogram.methods import (  # noqa: E402
-    AnswerCallbackQuery, DeleteMessage, EditMessageText, SendDocument, SendMessage, SendRichMessage,
+    AnswerCallbackQuery, DeleteMessage, EditMessageText, SendDocument, SendInvoice, SendMessage, SendRichMessage,
 )
 from aiogram.types import (  # noqa: E402
     CallbackQuery, Chat, ChatMemberLeft, InlineKeyboardButton, ChatMemberMember, ChatMemberUpdated, InlineKeyboardMarkup, Message,
@@ -122,6 +122,10 @@ class Catalog:
                 where = f"{self._where(call.chat_id)}: сообщение бота заменяется"
             elif isinstance(call, SendDocument):
                 body, where = f"📎 файл · {call.caption or ''}", self._where(call.chat_id)
+            elif isinstance(call, SendInvoice):
+                prices = ", ".join(f"{p.label} — {p.amount} ⭐" for p in call.prices)
+                body = f"Счёт Telegram Stars: {call.title} · {prices}"
+                where = f"{self._where(call.chat_id)} (счёт)"
             elif isinstance(call, AnswerCallbackQuery):
                 if not call.text:
                     continue
@@ -272,6 +276,12 @@ async def run() -> str:
     await c.say("Подсказка по команде", USER, "бан?", chat=USER)
     await c.say("Мои группы — панель настроек", ADMIN, "/setup", chat=ADMIN)
     await c.say("Состояние защиты", ADMIN, "/status", chat=ADMIN)
+
+    c.section("Luna — покупка за Telegram Stars", "Luna покупается только в личке с ботом.")
+    await c.press("Кнопка «Luna» в личном кабинете", USER, "luna:home", chat=USER)
+    await c.press("Кнопка «Купить Luna»", USER, "luna:buy", chat=USER)
+    await c.press("Кнопка «100 Luna · 50 ⭐»", USER, "luna:pay:100", chat=USER)
+    await c.press("Кнопка «История»", USER, "luna:history", chat=USER)
 
     c.section("Панель настроек — кнопки", "Панель открывается командой /setup в личке (см. выше).")
     for title, action in (("Каналы и группы", "list"), ("Антифлуд", "flood"), ("Статус", "status"),

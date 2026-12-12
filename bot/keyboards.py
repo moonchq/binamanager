@@ -406,16 +406,38 @@ def panel_back(group_id: int, target: str, label: str = "Назад") -> InlineK
 
 
 def me_menu(is_owner: bool = False) -> InlineKeyboardMarkup:
-    """Личный кабинет: профиль, группы, помощь; владельцу — его инструменты."""
+    """Личный кабинет: профиль, Luna, группы, помощь; владельцу — его инструменты."""
     rows = [
         [_btn("Профиль", ce.PERSON, callback_data="me:profile"),
-         _btn("Мои группы", ce.SHIELD, callback_data="pg")],
-        [_btn("Помощь", ce.INFO, callback_data="me:help")],
+         _btn("Luna", ce.BADGE, callback_data="luna:home")],
+        [_btn("Мои группы", ce.SHIELD, callback_data="pg"),
+         _btn("Помощь", ce.INFO, callback_data="me:help")],
     ]
     if is_owner:
         rows.append([_btn("Самообслуживание", ce.PERSON, callback_data="me"),
                      _btn("Владелец бота", ce.LOCK, callback_data="ad:menu")])
     return _kb(rows)
+
+
+def luna_menu() -> InlineKeyboardMarkup:
+    return _kb([
+        [_btn("Купить Luna", ce.PLUS, callback_data="luna:buy", style="primary"),
+         _btn("История", ce.LIST, callback_data="luna:history")],
+        [_btn("Назад", ce.BACK, callback_data="me:home")],
+    ])
+
+
+def luna_packs(packs) -> InlineKeyboardMarkup:
+    rows = [
+        [_btn(f"{amount} Luna · {stars} ⭐", ce.BADGE, callback_data=f"luna:pay:{amount}")]
+        for amount, stars in packs
+    ]
+    rows.append([_btn("Назад", ce.BACK, callback_data="luna:home")])
+    return _kb(rows)
+
+
+def luna_back() -> InlineKeyboardMarkup:
+    return _kb([[_btn("Назад", ce.BACK, callback_data="luna:home")]])
 
 
 def open_group_panel(bot_username: str, group_id: int) -> InlineKeyboardMarkup:

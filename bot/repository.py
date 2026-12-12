@@ -17,6 +17,7 @@ from .models import (
     Group,
     KeyValue,
     KnownUser,
+    LunaTx,
     MemberState,
     GroupMember,
     Mute,
@@ -24,6 +25,7 @@ from .models import (
     Resource,
     StaffRank,
     TrustedUser,
+    Wallet,
     Warn,
 )
 from .services.moderation import WARN_DEFAULT
@@ -236,6 +238,54 @@ class Repository:
         self._started.add(user_id)
         self._not_started.discard(user_id)
         return True
+
+    # ---------- Luna ----------
+    async def luna_balance(self, user_id: int) -> int:
+        async with self._sm() as s:
+            wallet = await s.get(Wallet, user_id)
+            return int(wallet.balance) if wallet else 0
+
+    async def luna_credit(self, user_id: int, amount: int, kind: str, reason: str = "",
+                          external_id: str | None = None) -> bool:
+        """Зачислить Luna. False — сумма некорректна или платёж уже учтён."""
+        if amount <= 0:
+            return False
+        async with self._sm() as s, s.begin():
+            if external_id:
+                found = await s.scalar(select(LunaTx.id).where(LunaTx.external_id == external_id))
+                if found is not None:
+                    return False
+            now = self.now()
+            wallet = await s.get(Wallet, user_id)
+            if wallet is None:
+                s.add(Wallet(user_id=user_id, balance=amount, updated_at=now))
+            else:
+                wallet.balance += amount
+                wallet.updated_at = now
+            s.add(LunaTx(user_id=user_id, amount=amount, kind=kind, reason=reason[:255],
+                         external_id=external_id, created_at=now))
+        return True
+
+    async def luna_debit(self, user_id: int, amount: int, kind: str, reason: str = "") -> bool:
+        """Списать Luna, если хватает. False — не хватает или сумма некорректна."""
+        if amount <= 0:
+            return False
+        async with self._sm() as s, s.begin():
+            wallet = await s.get(Wallet, user_id)
+            if wallet is None or wallet.balance < amount:
+                return False
+            now = self.now()
+            wallet.balance -= amount
+            wallet.updated_at = now
+            s.add(LunaTx(user_id=user_id, amount=-amount, kind=kind, reason=reason[:255], created_at=now))
+        return True
+
+    async def luna_history(self, user_id: int, limit: int = 10) -> list[LunaTx]:
+        async with self._sm() as s:
+            rows = await s.scalars(
+                select(LunaTx).where(LunaTx.user_id == user_id).order_by(LunaTx.id.desc()).limit(limit)
+            )
+            return list(rows)
 
     async def has_started(self, user_id: int) -> bool:
         if user_id in self._started:

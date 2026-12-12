@@ -10,6 +10,7 @@ rich во всех состояниях."""
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Sequence
 
 from . import emoji as ce
@@ -758,6 +759,57 @@ def me_help(bot_username: str) -> str:
         f"<footer>В группе: мут, бан, варн — ответом на сообщение. "
         f"Полная справка: @{esc(bot_username)} /help.</footer>"
     )
+
+
+# ---------- Luna ----------
+LUNA_LABEL = {"purchase": "Покупка", "duel_win": "Победа в дуэли", "duel_loss": "Ставка в дуэли",
+              "duel_refund": "Возврат ставки"}
+
+
+def luna_home(balance: int) -> str:
+    return (
+        f"<h3>{ce.BADGE} Luna</h3>"
+        "<table bordered compact>"
+        f"<tr><td>Баланс</td><td><b>{balance}</b></td></tr>"
+        "</table>"
+        "<footer>Luna покупается за Telegram Stars. Тратится на дуэли.</footer>"
+    )
+
+
+def luna_buy(packs) -> str:
+    rows = "".join(
+        f"<tr><td>{amount} Luna</td><td>{stars} ⭐</td></tr>" for amount, stars in packs
+    )
+    return (
+        f"<h4>{ce.PLUS} Купить Luna</h4>"
+        f"<table bordered compact><tr><th>Luna</th><th>Stars</th></tr>{rows}</table>"
+        "<footer>Оплата проходит через Telegram Stars. Luna зачисляется сразу.</footer>"
+    )
+
+
+def luna_history(rows) -> str:
+    if not rows:
+        return f"<h4>{ce.LIST} История Luna</h4><p>Пока пусто.</p>"
+    lines = []
+    for row in rows:
+        sign = "+" if row.amount > 0 else "−"
+        when = datetime.fromtimestamp(row.created_at).strftime("%d.%m %H:%M")
+        label = LUNA_LABEL.get(row.kind, row.kind)
+        reason = f" · {esc(row.reason)}" if row.reason else ""
+        lines.append(f"<li>{when} · {label}{reason} · <b>{sign}{abs(row.amount)}</b></li>")
+    return f"<h4>{ce.LIST} История Luna</h4><ul>{''.join(lines)}</ul>"
+
+
+def luna_paid(amount: int, balance: int) -> str:
+    return f"{ce.BADGE} +{amount} Luna. Баланс: <b>{balance}</b>."
+
+
+def luna_duplicate(amount: int, balance: int) -> str:
+    return f"{ce.BADGE} Платёж уже учтён. Баланс: <b>{balance}</b>."
+
+
+LUNA_INVALID = "Этот платёж не относится к Luna."
+LUNA_PAY_FAILED = "Не получилось выставить счёт. Попробуйте ещё раз."
 
 
 DELETE_PROMPT = f"<h4>{ce.TRASH} Какой ресурс удалить?</h4>"
