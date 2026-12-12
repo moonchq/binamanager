@@ -27,6 +27,7 @@ from .repository import Repository
 from .services.speech import SpeechToText
 from .services.telegraph import publish_help
 from .services.tglinks import LinkInspector
+from .services.vision import VisionModerator
 from .telegram_gateway import AiogramGateway, RateLimitMiddleware
 
 log = logging.getLogger("bot")
@@ -127,6 +128,10 @@ async def main() -> None:
     me = await bot.get_me()
     gw = AiogramGateway(bot, me.id, me.username or "")
     app = build_context(repo, gw, cfg.sub_cache_ttl, cfg.sub_negative_ttl, cfg.owner_ids, LinkInspector())
+    if cfg.openai_api_key:
+        app.vision = VisionModerator(cfg.openai_api_key, cfg.vision_model, cfg.nsfw_threshold)
+        app.guard.vision = app.vision
+        log.info("Проверка 18+ по картинкам: %s", cfg.vision_model)
     if cfg.owner_ids:
         log.info("Владельцы бота: %s", ", ".join(map(str, sorted(cfg.owner_ids))))
 
@@ -153,6 +158,8 @@ async def main() -> None:
         await app.tidy.close()
         if app.speech is not None:
             await app.speech.close()
+        if app.vision is not None:
+            await app.vision.close()
         if app.ads.inspector is not None:
             await app.ads.inspector.close()
         await bot.session.close()

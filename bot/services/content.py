@@ -106,6 +106,30 @@ def nsfw_reason(text: str) -> str | None:
     return None
 
 
+def media_info(message: Message) -> tuple[str, str, str, str, int | None] | None:
+    """Файл для визуальной проверки: (file_id, unique_id, kind, mime, duration).
+
+    kind — image или video. Анимированные .tgs-стикеры пропускаем: ffmpeg их не читает.
+    """
+    if message.photo:
+        photo = message.photo[-1]
+        return photo.file_id, photo.file_unique_id, "image", "image/jpeg", None
+    if message.sticker is not None:
+        sticker = message.sticker
+        if sticker.is_animated:
+            return None
+        if sticker.is_video:
+            return sticker.file_id, sticker.file_unique_id, "video", "video/webm", sticker.duration
+        return sticker.file_id, sticker.file_unique_id, "image", "image/webp", None
+    for name in ("video", "animation", "video_note"):
+        media = getattr(message, name, None)
+        if media is None:
+            continue
+        mime = getattr(media, "mime_type", None) or "video/mp4"
+        return media.file_id, media.file_unique_id, "video", mime, getattr(media, "duration", None)
+    return None
+
+
 def message_text(message: Message) -> str:
     """Что проверяют антимат и 18+: текст или подпись, метаданные медиа, кнопки и пересылка."""
     parts = [message.text or message.caption or ""]

@@ -18,6 +18,7 @@ from .services.reports import Reports
 from .services.speech import SpeechToText
 from .services.subscription import SubscriptionService
 from .services.tidy import Tidy
+from .services.vision import VisionModerator
 from .telegram_gateway import Gateway
 
 
@@ -38,6 +39,7 @@ class AppContext:
     help_url: str | None = None  # полная справка в Telegraph
     db_path: Path | None = None  # файл SQLite — для «бэкап»
     speech: SpeechToText | None = None  # расшифровка голосовых; None — нет ключа STT_API_KEY
+    vision: VisionModerator | None = None  # проверка картинок на 18+; None — нет ключа OPENAI_API_KEY
     started: float = field(default_factory=time.monotonic)  # для «пинг»: сколько работаю
 
     def __post_init__(self) -> None:
@@ -65,11 +67,12 @@ def build_context(
     sub_negative_ttl: int = 3,
     owner_ids: frozenset[int] = frozenset(),
     inspector=None,
+    vision=None,
 ) -> AppContext:
     perms = Permissions(gw, owner_ids=owner_ids)
     subs = SubscriptionService(repo, gw, positive_ttl=sub_ttl, negative_ttl=sub_negative_ttl)
     flood = FloodTracker()
     captcha = CaptchaService(repo, gw)
-    guard = GroupGuard(repo, gw, subs, perms, flood, captcha)
+    guard = GroupGuard(repo, gw, subs, perms, flood, captcha, vision=vision)
     return AppContext(repo=repo, gw=gw, perms=perms, subs=subs, flood=flood, captcha=captcha, guard=guard,
-                      ads=AdFilter(repo, inspector))
+                      ads=AdFilter(repo, inspector), vision=vision)

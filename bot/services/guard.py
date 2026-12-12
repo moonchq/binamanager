@@ -42,6 +42,12 @@ class Incoming:
     # Для антимата и 18+: текст или подпись, имя канала, откуда переслали, набор стикеров.
     text: str = ""
     sticker_set: str | None = None
+    # Для проверки картинок и видео на 18+ (OpenAI Moderation).
+    file_id: str | None = None
+    file_unique_id: str | None = None
+    media_kind: str | None = None  # image | video
+    media_mime: str = "image/jpeg"
+    media_duration: int | None = None
 
 
 class Verdict(str, Enum):
@@ -65,6 +71,7 @@ class GroupGuard:
         perms: Permissions,
         flood: FloodTracker,
         captcha: CaptchaService,
+        vision=None,
         clock: Callable[[], float] = time.time,
         mono: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -74,6 +81,7 @@ class GroupGuard:
         self.perms = perms
         self.flood = flood
         self.captcha = captcha
+        self.vision = vision  # services.vision.VisionModerator | None
         self._clock = clock
         self._cooldowns: TTLCache[bool] = TTLCache(clock=mono)
         self._sticker_titles: TTLCache[str] = TTLCache(max_size=20_000, clock=mono)
@@ -186,6 +194,12 @@ class GroupGuard:
     async def _content(self, group: Group, m: Incoming) -> Verdict | None:
         if group.nsfw_enabled:
             reason = nsfw_reason(m.text) or await self._nsfw_sticker(m.sticker_set)
+            if not reason and self.vision is not None and m.file_id and m.media_kind:
+                data = await self.gw.download_file(m.file_id)
+                if data and await self.vision.nsfw(
+                    m.file_unique_id or m.file_id, data, m.media_kind, m.media_mime, m.media_duration
+                ):
+                    reason = "картинка" if m.media_kind == "image" else "видео"
             if reason:
                 await self._block(group, m, "nsfw", reason)
                 return Verdict.BLOCKED_NSFW

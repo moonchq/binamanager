@@ -29,6 +29,10 @@ class Config:
     stt_base_url: str = "https://api.groq.com/openai/v1"
     stt_model: str = "whisper-large-v3-turbo"
     stt_max_seconds: int = 300
+    # Проверка картинок и видео на 18+ (OpenAI Moderation, бесплатно). Пустой ключ — только текст.
+    openai_api_key: str = ""
+    vision_model: str = "omni-moderation-latest"
+    nsfw_threshold: float = 0.5
 
 
 def load_config() -> Config:
@@ -48,6 +52,9 @@ def load_config() -> Config:
         stt_base_url=os.getenv("STT_BASE_URL", "").strip() or "https://api.groq.com/openai/v1",
         stt_model=os.getenv("STT_MODEL", "").strip() or "whisper-large-v3-turbo",
         stt_max_seconds=int(os.getenv("STT_MAX_SECONDS", "300")),
+        openai_api_key=os.getenv("OPENAI_API_KEY", "").strip(),
+        vision_model=os.getenv("OPENAI_MODERATION_MODEL", "").strip() or "omni-moderation-latest",
+        nsfw_threshold=float(os.getenv("NSFW_THRESHOLD", "0.5")),
     )
 
 

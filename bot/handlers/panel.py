@@ -184,7 +184,8 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
         await app.repo.update_group(gid, **{field: on})
         fresh = await app.repo.get_group(gid)
         await _edit(cb, app, texts.spam_view(fresh), kb.panel_spam(fresh))
-        await cb.answer(f"{name}: " + ("включено" if on else "выключено"))
+        note = " (картинки — после ключа OpenAI)" if action == "tnsfw" and on and app.vision is None else ""
+        await cb.answer(f"{name}: " + ("включено" if on else "выключено") + note)
         return
     if action == "logoff":
         await app.repo.update_group(gid, log_chat_id=None)

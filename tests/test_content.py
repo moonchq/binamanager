@@ -273,3 +273,103 @@ async def test_nsfw_photo_and_video_captions_are_deleted(world):
     # Без подписи содержимое картинки не распознаётся.
     await feed(_media(USER, photo=photo))
     assert len(session.of(DeleteMessage)) == before + 2
+
+
+# ---------- проверка картинок через OpenAI Moderation ----------
+class FakeVision:
+    def __init__(self, verdict: bool) -> None:
+        self.verdict = verdict
+        self.calls: list[tuple[str, str]] = []
+
+    async def nsfw(self, key: str, data: bytes, kind: str, mime: str = "image/jpeg",
+                   duration: int | None = None) -> bool:
+        self.calls.append((key, kind))
+        return self.verdict
+
+
+async def test_nsfw_image_is_checked_by_vision(env):
+    await _subscribed(env)
+    await env.app.repo.update_group(GROUP, nsfw_enabled=True)
+    env.gw.files["photo1"] = b"jpeg-bytes"
+    vision = FakeVision(True)
+    env.app.guard.vision = vision
+
+    verdict = await env.send(file_id="photo1", file_unique_id="u1", media_kind="image")
+
+    assert verdict is Verdict.BLOCKED_NSFW
+    assert vision.calls == [("u1", "image")]
+    assert env.gw.deleted == [(GROUP, 1)]
+
+
+async def test_clean_image_passes_and_no_key_means_no_download(env):
+    await _subscribed(env)
+    await env.app.repo.update_group(GROUP, nsfw_enabled=True)
+    env.gw.files["photo1"] = b"jpeg-bytes"
+    env.app.guard.vision = FakeVision(False)
+    assert await env.send(file_id="photo1", file_unique_id="u1", media_kind="image") is Verdict.OK
+
+    env.app.guard.vision = None
+    assert await env.send(file_id="photo1", file_unique_id="u1", media_kind="image") is Verdict.OK
+    assert env.gw.deleted == []
+
+
+def test_vision_scores_thresholds():
+    from bot.services.vision import is_nsfw_scores
+
+    assert is_nsfw_scores({"sexual": 0.9})
+    assert not is_nsfw_scores({"sexual": 0.3})
+    assert is_nsfw_scores({"sexual": 0.0, "sexual/minors": 0.2})
+    assert not is_nsfw_scores({})
+
+
+async def test_vision_cache_avoids_repeat_requests():
+    from bot.services.vision import VisionModerator
+
+    calls = []
+
+    async def fake_image(data, mime="image/jpeg"):
+        calls.append(data)
+        return True
+
+    vision = VisionModerator("key")
+    vision._image = fake_image  # type: ignore[method-assign]
+    assert await vision.nsfw("same", b"x", "image") is True
+    assert await vision.nsfw("same", b"x", "image") is True
+    assert len(calls) == 1
+
+
+async def test_video_frames_are_extracted(tmp_path):
+    import shutil
+    import subprocess
+
+    from bot.services.vision import _video_frames
+
+    if not shutil.which("ffmpeg"):
+        return
+    src = tmp_path / "sample.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=64x64:d=2",
+         "-pix_fmt", "yuv420p", "-y", str(src)],
+        check=True,
+    )
+    frames = await _video_frames(src.read_bytes(), 2)
+    assert frames and frames[0][:2] == b"\xff\xd8"
+
+
+async def test_photo_without_caption_is_checked_when_vision_on(world):
+    session, app, feed, message = world
+    session.statuses[(CHANNEL, USER)] = "member"
+    await app.repo.update_group(GROUP, nsfw_enabled=True)
+    app.vision = FakeVision(True)
+    app.guard.vision = app.vision
+
+    async def download(file_id: str) -> bytes:
+        return b"jpeg-bytes"
+
+    app.gw.download_file = download  # type: ignore[method-assign]
+    before = len(session.of(DeleteMessage))
+    photo = [PhotoSize(file_id="p2", file_unique_id="pu2", width=10, height=10)]
+    await feed(_media(USER, photo=photo))
+
+    assert len(session.of(DeleteMessage)) == before + 1
+    assert app.vision.calls == [("pu2", "image")]

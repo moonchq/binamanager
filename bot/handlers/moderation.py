@@ -18,7 +18,7 @@ from .. import keyboards as kb
 from ..context import AppContext
 from ..rich import esc, mention
 from ..services import ads
-from ..services.content import message_text
+from ..services.content import media_info, message_text
 from ..services.guard import Incoming
 from ..services.moderation import (
     BAN_DEFAULT,
@@ -89,10 +89,17 @@ async def edited_message(message: Message, app: AppContext) -> None:
     user = message.from_user
     if message.sender_chat is not None or user is None or user.is_bot:
         return
+    media = media_info(message)
     await app.guard.check_edit(Incoming(
         group_id=message.chat.id, group_title=message.chat.title or "", user_id=user.id,
         user_name=user.full_name or user.username or "пользователь", message_id=message.message_id,
         text=message_text(message),
+        sticker_set=message.sticker.set_name if message.sticker else None,
+        file_id=media[0] if media else None,
+        file_unique_id=media[1] if media else None,
+        media_kind=media[2] if media else None,
+        media_mime=media[3] if media else "image/jpeg",
+        media_duration=media[4] if media else None,
     ))
 
 

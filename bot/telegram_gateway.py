@@ -86,6 +86,7 @@ class Gateway(Protocol):
     async def leave_chat(self, chat_id: int) -> bool: ...
     async def migrated_to(self, chat_id: int) -> int | None: ...
     async def sticker_set_title(self, name: str) -> str | None: ...
+    async def download_file(self, file_id: str) -> bytes | None: ...
 
 
 # Все права участника: так Telegram снимает ограничения (мут) полностью,
@@ -262,6 +263,15 @@ class AiogramGateway:
             return (await self.bot.get_sticker_set(name)).title
         except (TelegramBadRequest, TelegramForbiddenError) as e:
             log.info("getStickerSet %s: %s", name, e.message)
+            return None
+
+    async def download_file(self, file_id: str) -> bytes | None:
+        """Скачать файл для проверки 18+. None — больше лимита, файл удалён или ошибка."""
+        try:
+            stream = await self.bot.download(file_id)
+            return stream.read() if stream is not None else None
+        except Exception as e:  # noqa: BLE001 — проверка не должна ронять обработку сообщений
+            log.info("download %s: %s", file_id, type(e).__name__)
             return None
 
 

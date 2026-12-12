@@ -13,7 +13,7 @@ from aiogram.types import Message, ReplyParameters
 
 from .. import keyboards, texts
 from ..context import AppContext
-from ..services.content import mask_mat, message_text
+from ..services.content import mask_mat, media_info, message_text
 from ..services.guard import Incoming, Verdict
 from ..services.permissions import missing_group_rights
 from .common import ask_owner_to_connect, can_configure, connect_group, is_group_owner, render_status
@@ -120,6 +120,7 @@ async def group_message(message: Message, app: AppContext) -> None:
     await app.repo.note_member(message.chat.id, message.from_user.id, _user_name(message))
     if message.content_type not in CHECKED:
         return
+    media = media_info(message)
     verdict = await app.guard.handle(
         Incoming(
             group_id=message.chat.id,
@@ -130,6 +131,11 @@ async def group_message(message: Message, app: AppContext) -> None:
             media_group_id=message.media_group_id,
             text=message_text(message),
             sticker_set=message.sticker.set_name if message.sticker else None,
+            file_id=media[0] if media else None,
+            file_unique_id=media[1] if media else None,
+            media_kind=media[2] if media else None,
+            media_mime=media[3] if media else "image/jpeg",
+            media_duration=media[4] if media else None,
         )
     )
     if message.content_type in VOICE_TYPES and verdict in (Verdict.OK, Verdict.EXEMPT) and app.speech is not None:

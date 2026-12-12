@@ -55,6 +55,7 @@ class FakeGateway:
     edited: list = field(default_factory=list)
     member_calls: int = 0
     sticker_titles: dict[str, str] = field(default_factory=dict)
+    files: dict[str, bytes] = field(default_factory=dict)
     _next_id: int = 1000
 
     def set_status(self, chat_id: int, user_id: int, status: str) -> None:
@@ -130,6 +131,9 @@ class FakeGateway:
             for (c, u), st in self.statuses.items() if c == chat_id and st in ADMIN_STATUSES
         ]
 
+    async def download_file(self, file_id: str) -> bytes | None:
+        return self.files.get(file_id)
+
     # помощники для проверок
     def sent_to(self, chat_id: int) -> list[tuple[int, str, object]]:
         return [s for s in self.sent if s[0] == chat_id]
@@ -144,7 +148,7 @@ class Env:
     _msg_id: int = 0
 
     def incoming(self, user_id: int = USER, group_id: int = GROUP, media_group_id: str | None = None,
-                 text: str = "", sticker_set: str | None = None) -> Incoming:
+                 text: str = "", sticker_set: str | None = None, **fields) -> Incoming:
         self._msg_id += 1
         return Incoming(
             group_id=group_id,
@@ -155,6 +159,7 @@ class Env:
             media_group_id=media_group_id,
             text=text,
             sticker_set=sticker_set,
+            **fields,
         )
 
     async def send(self, user_id: int = USER, group_id: int = GROUP, **kw):
