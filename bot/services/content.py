@@ -2,7 +2,7 @@
 
 Маскировка снимается тем же способом, что и в антирекламе: «х у й», «xуй» (латиница),
 «х*й» → «хуй». Проверяются текст, подпись к медиа, имя канала, откуда переслали,
-и название набора стикеров.
+название и эмодзи набора стикеров, имена файлов видео/документов и названия аудио.
 
 Картинки без подписи по содержимому не распознаются: для этого нужна нейросеть,
 а она заметно нагружает сервер (см. README).
@@ -81,7 +81,7 @@ _NSFW_WORDS = [
     r"порн\w*", r"porn\w*", r"\bxxx\b", r"хентай\w*", r"hentai\w*", r"nsfw", r"onlyfans", r"онлифанс\w*",
     r"нюдс\w*", r"\bnudes?\b", r"эскорт\w*", r"проститу\w*", r"шлюх\w*", r"интим[- ]?услуг\w*",
     r"вебкам\w*", r"webcam\s*(?:girls?|model)", r"\bсекс[- ]?(?:видео|чат|знакомств\w*|услуг\w*)",
-    r"\bсливы?\s+(?:фото|видео|нюдс\w*|интим\w*)", r"18\s*\+\s*(?:видео|фото|контент|канал|чат)",
+    r"\bсливы?\s+(?:фото|видео|нюдс\w*|интим\w*)", r"18\s*\+", r"🔞",
     r"rule\s?34", r"\bр34\b",
 ]
 _NSFW_SITES = [
@@ -107,12 +107,21 @@ def nsfw_reason(text: str) -> str | None:
 
 
 def message_text(message: Message) -> str:
-    """Что проверяют антимат и 18+: текст или подпись, кнопки-ссылки и откуда переслали."""
+    """Что проверяют антимат и 18+: текст или подпись, метаданные медиа, кнопки и пересылка."""
     parts = [message.text or message.caption or ""]
     origin = message.forward_origin
     chat = getattr(origin, "chat", None) or getattr(origin, "sender_chat", None)
     if chat is not None:
         parts += [chat.title or "", chat.username or ""]
+    if message.sticker is not None:
+        parts += [message.sticker.set_name or "", message.sticker.emoji or ""]
+    for name in ("video", "animation", "document", "audio", "voice", "video_note"):
+        media = getattr(message, name, None)
+        if media is None:
+            continue
+        parts.append(getattr(media, "file_name", "") or "")
+        if name == "audio":
+            parts += [getattr(media, "title", "") or "", getattr(media, "performer", "") or ""]
     if message.reply_markup is not None and getattr(message.reply_markup, "inline_keyboard", None):
         for row in message.reply_markup.inline_keyboard:
             parts += [f"{b.text} {b.url or ''}" for b in row]

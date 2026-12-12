@@ -6,10 +6,10 @@ import asyncio
 import datetime as dt
 
 from aiogram.methods import AnswerCallbackQuery, DeleteMessage, SendMessage
-from aiogram.types import CallbackQuery, Chat, Message, User, Voice
+from aiogram.types import CallbackQuery, Chat, Message, PhotoSize, User, Video, Voice
 
 from bot.handlers import group as group_handlers
-from bot.services.content import mask_mat, mat_word, nsfw_reason
+from bot.services.content import mask_mat, mat_word, message_text, nsfw_reason
 from bot.services.guard import Verdict
 from bot.services.ranks import Rank
 
@@ -39,8 +39,24 @@ def test_nsfw_text_and_sites():
     assert nsfw_reason("заходи на pornhub.com") == "pornhub"
     assert nsfw_reason("смотри порно тут")
     assert nsfw_reason("слив фото") and nsfw_reason("18+ видео")
-    assert nsfw_reason("сексуальное воспитание") is None
     assert nsfw_reason("обычный текст") is None
+    assert nsfw_reason("строго 18+") and nsfw_reason("🔞")
+    assert nsfw_reason("сексуальное воспитание") is None
+
+
+def test_media_metadata_is_checked():
+    msg = Message(
+        message_id=1, date=dt.datetime.now(), chat=Chat(id=GROUP, type="supergroup"),
+        from_user=User(id=USER, is_bot=False, first_name="u"),
+        video=Video(file_id="v", file_unique_id="vu", width=1, height=1, duration=1,
+                    file_name="porn_video.mp4"))
+    assert nsfw_reason(message_text(msg)).startswith("porn")
+    # Фото без подписи: метаданных, по которым можно понять содержание, нет.
+    photo = Message(
+        message_id=2, date=dt.datetime.now(), chat=Chat(id=GROUP, type="supergroup"),
+        from_user=User(id=USER, is_bot=False, first_name="u"),
+        photo=[PhotoSize(file_id="p", file_unique_id="pu", width=1, height=1)])
+    assert nsfw_reason(message_text(photo)) is None
 
 
 # ---------- защита в группе ----------
@@ -231,3 +247,29 @@ async def test_edited_message_with_mat_is_deleted(world):
     edited = msg.model_copy(update={"text": "привет, бля", "edit_date": 1})
     await feed({"edited_message": edited})
     assert [d.message_id for d in session.of(DeleteMessage)] == [msg.message_id]
+
+
+# ---------- фото и видео: подпись проверяется, картинка — нет ----------
+def _media(user: int, **fields) -> dict:
+    return {"message": Message(
+        message_id=777, date=dt.datetime.now(), chat=Chat(id=GROUP, type="supergroup", title="Группа"),
+        from_user=User(id=user, is_bot=False, first_name="Вася"), **fields)}
+
+
+async def test_nsfw_photo_and_video_captions_are_deleted(world):
+    session, app, feed, message = world
+    session.statuses[(CHANNEL, USER)] = "member"
+    await app.repo.update_group(GROUP, nsfw_enabled=True)
+    photo = [PhotoSize(file_id="p1", file_unique_id="pu1", width=10, height=10)]
+    video = Video(file_id="v1", file_unique_id="vu1", width=10, height=10, duration=1)
+
+    before = len(session.of(DeleteMessage))
+    await feed(_media(USER, photo=photo, caption="порно тут"))
+    assert len(session.of(DeleteMessage)) == before + 1
+
+    await feed(_media(USER, video=video, caption="18+ видео"))
+    assert len(session.of(DeleteMessage)) == before + 2
+
+    # Без подписи содержимое картинки не распознаётся.
+    await feed(_media(USER, photo=photo))
+    assert len(session.of(DeleteMessage)) == before + 2
