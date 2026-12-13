@@ -6,10 +6,10 @@ import asyncio
 import datetime as dt
 
 from aiogram.methods import AnswerCallbackQuery, DeleteMessage, SendMessage
-from aiogram.types import CallbackQuery, Chat, Message, PhotoSize, User, Video, Voice
+from aiogram.types import CallbackQuery, Chat, Message, PhotoSize, Sticker, User, Video, Voice
 
 from bot.handlers import group as group_handlers
-from bot.services.content import mask_mat, mat_word, message_text, nsfw_reason
+from bot.services.content import mask_mat, mat_word, media_info, message_text, nsfw_reason
 from bot.services.guard import Verdict
 from bot.services.ranks import Rank
 
@@ -63,6 +63,17 @@ def test_media_metadata_is_checked():
         from_user=User(id=USER, is_bot=False, first_name="u"),
         photo=[PhotoSize(file_id="p", file_unique_id="pu", width=1, height=1)])
     assert nsfw_reason(message_text(photo)) is None
+
+
+def test_video_sticker_has_no_duration_field():
+    msg = Message(
+        message_id=3, date=dt.datetime.now(), chat=Chat(id=GROUP, type="supergroup"),
+        from_user=User(id=USER, is_bot=False, first_name="u"),
+        sticker=Sticker(file_id="s", file_unique_id="su", type="regular", width=512, height=512,
+                        is_animated=False, is_video=True, set_name="porn_pack"))
+    # У Sticker в Bot API нет duration: не должно быть AttributeError.
+    assert media_info(msg) == ("s", "su", "video", "video/webm", None)
+    assert nsfw_reason(message_text(msg)).startswith("porn")
 
 
 # ---------- защита в группе ----------

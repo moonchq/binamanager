@@ -161,7 +161,7 @@ def media_info(message: Message) -> tuple[str, str, str, str, int | None] | None
         if sticker.is_animated:
             return None
         if sticker.is_video:
-            return sticker.file_id, sticker.file_unique_id, "video", "video/webm", sticker.duration
+            return sticker.file_id, sticker.file_unique_id, "video", "video/webm", getattr(sticker, "duration", None)
         return sticker.file_id, sticker.file_unique_id, "image", "image/webp", None
     for name in ("video", "animation", "video_note"):
         media = getattr(message, name, None)
