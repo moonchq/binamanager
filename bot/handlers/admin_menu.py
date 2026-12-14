@@ -66,6 +66,11 @@ async def _from_group(message: Message, app: AppContext) -> None:
 
 
 async def _from_private(message: Message, app: AppContext) -> None:
+    # Владелец бота попадает в единую панель управления /a.
+    if app.perms.is_owner(message.from_user.id):
+        from .owner_panel import open_owner_hub
+        await open_owner_hub(app, message.chat.id, message.from_user.id, message.from_user.full_name)
+        return
     groups = await admin_groups(app, message.from_user.id)
     if not groups:
         await app.tidy.anchor(message.chat.id, texts.NO_GROUPS, kb.main_menu(app.perms.is_owner(message.from_user.id)))

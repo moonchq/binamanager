@@ -37,6 +37,7 @@ from ..services.moderation import (
 )
 from ..services.ranks import MODERATOR_MAX_MUTE, TITLES, Rank, can_act_on, can_assign, parse_rank
 from ..services.reports import MAX_RECIPIENTS, Report, message_link
+from .common import owns_group
 
 log = logging.getLogger(__name__)
 router = Router(name="moderation")
@@ -71,19 +72,36 @@ async def remove_bot_ad(app: AppContext, message: Message) -> bool:
     if verdict is None:
         return False
     if await app.gw.delete_message(message.chat.id, message.message_id):
-        await app.repo.add_punishment(group.chat_id, author.id, "ad", verdict.reason[:255])
+        bot_name = f"@{author.username}" if author.username else author.full_name
+        setting = await app.repo.get_punishment_setting(group.chat_id, "ad")
+        if setting is not None and setting.enabled:
+            # Владелец настроил наказания за рекламу — применяем их (сообщение уже удалено).
+            await app.punishments.apply(
+                group, author.id, bot_name, message.message_id, "ad", verdict.reason,
+                protect=False, delete=False, already_deleted=True,
+            )
+        elif setting is None:
+            # Прежнее поведение: только запись о нарушении, без наказания.
+            await app.repo.add_punishment(group.chat_id, author.id, "ad", verdict.reason[:255])
+            await app.journal.write(group.chat_id, texts.log_entry("ad", group.title, [
+                f"Бот: {mention(author.id, bot_name)}", f"Признак: {esc(verdict.reason)}",
+            ]), kb.not_ad(group.chat_id, author.id))
+        else:
+            # Настройка есть, но выключена: сообщение удалено, наказание не выдаём.
+            await app.journal.write(group.chat_id, texts.log_entry("ad", group.title, [
+                f"Бот: {mention(author.id, bot_name)}", f"Признак: {esc(verdict.reason)}",
+                "Наказание за рекламу выключено.",
+            ]), kb.not_ad(group.chat_id, author.id))
         await app.repo.add_ad_marks(group.chat_id, author.id, verdict.targets)
         log.info("Реклама бота @%s удалена в %s: %s", author.username, group.chat_id, verdict.reason)
-        bot_name = f"@{author.username}" if author.username else author.full_name
-        await app.journal.write(group.chat_id, texts.log_entry("ad", group.title, [
-            f"Бот: {mention(author.id, bot_name)}", f"Признак: {esc(verdict.reason)}",
-        ]), kb.not_ad(group.chat_id, author.id))
     return True
 
 
 @router.edited_message()
 async def edited_message(message: Message, app: AppContext) -> None:
     """Бот может дописать рекламу в уже отправленное сообщение, человек — мат или 18+."""
+    if not owns_group(app, await app.repo.get_group(message.chat.id)):
+        return
     if await remove_bot_ad(app, message):
         return
     user = message.from_user
@@ -210,6 +228,8 @@ SELF_ACTIONS = frozenset({"unwarn", "promote", "demote", "trust", "untrust", "un
 @router.message(ModCommandFilter())
 async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None:
     chat_id = message.chat.id
+    if not owns_group(app, await app.repo.get_group(chat_id)):
+        return
     if message.sender_chat is not None:
         if message.sender_chat.id == chat_id and cmd.explicit:
             await app.tidy.transient(chat_id, texts.ANONYMOUS_ADMIN, delay=15)

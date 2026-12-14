@@ -13,8 +13,10 @@ from .services.captcha import CaptchaService
 from .services.guard import GroupGuard
 from .services.journal import Journal
 from .services.permissions import Permissions
+from .services.punishments import PunishmentEngine
 from .services.ranks import Ranks
 from .services.reports import Reports
+from .services.secretbox import TokenCipher, build_cipher
 from .services.speech import SpeechToText
 from .services.subscription import SubscriptionService
 from .services.tidy import Tidy
@@ -36,6 +38,10 @@ class AppContext:
     journal: Journal = field(default=None)  # type: ignore[assignment]
     reports: Reports = field(default=None)  # type: ignore[assignment]
     ads: AdFilter = field(default=None)  # type: ignore[assignment]
+    punishments: PunishmentEngine = field(default=None)  # type: ignore[assignment]
+    cipher: TokenCipher | None = None  # шифрование токенов персональных ботов
+    main_bot_id: int | None = None  # ID основного бота (для изоляции групп)
+    multibots: object | None = None  # services.multibots.MultiBotManager
     help_url: str | None = None  # полная справка в Telegraph
     db_path: Path | None = None  # файл SQLite — для «бэкап»
     speech: SpeechToText | None = None  # расшифровка голосовых; None — нет ключа STT_API_KEY
@@ -53,7 +59,16 @@ class AppContext:
             self.reports = Reports()
         if self.ads is None:
             self.ads = AdFilter(self.repo)
+        if self.punishments is None:
+            self.punishments = PunishmentEngine(self.repo, self.gw, self.perms)
+        if self.cipher is None:
+            try:
+                self.cipher = build_cipher()
+            except RuntimeError:
+                self.cipher = None
         self.guard.journal = self.journal
+        self.guard.punishments = self.punishments
+        self.punishments.journal = self.journal
 
     @property
     def bot_username(self) -> str:

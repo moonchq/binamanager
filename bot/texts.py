@@ -608,6 +608,33 @@ def log_content(kind: str, group_title: str, user_id: int, name: str, reason: st
     ])
 
 
+# ---------- универсальные наказания ----------
+VIOLATION_LABEL = {
+    "mat": "Мат",
+    "nsfw": "18+ контент",
+    "flood": "Спам и флуд",
+    "ad": "Реклама",
+    "other": "Другое нарушение",
+}
+
+
+def log_punish(kind: str, group_title: str, user_id: int, name: str, label: str,
+               summary: str, reason: str, number: int) -> str:
+    return log_entry(kind, group_title, [
+        f"Кто: {mention(user_id, name)} (ID <code>{user_id}</code>)",
+        f"Нарушение: {esc(label)} · №{number}",
+        f"Действие: {esc(summary)}",
+        f"Причина: {esc(reason[:120])}" if reason else "",
+    ])
+
+
+def log_punish_error(kind: str, group_title: str, user_id: int, error: str) -> str:
+    return log_entry(kind, group_title, [
+        f"Кому: ID <code>{user_id}</code>",
+        f"{ce.WARN} Не удалось применить наказание: {esc(error)}",
+    ])
+
+
 def captcha(group_title: str, question: str) -> str:
     return (
         f"<h3>{ce.SHIELD} Проверка</h3>"
@@ -1110,3 +1137,226 @@ def admin_menu(stats: dict[str, int], uptime: float, memory_mb: float | None, db
         f"<table bordered striped compact>{table24}</table>"
         f"<footer>{system}</footer>"
     )
+
+
+# =====================================================================
+# Панель владельца (/a) и мультиботы
+# =====================================================================
+def owner_home(name: str, groups: int, bots: int, balance: int) -> str:
+    return (
+        f"<h3>{ce.LOCK} Панель владельца</h3>"
+        f"<p>{esc(name)}, здесь собрано всё управление Bina.</p>"
+        "<table bordered compact>"
+        f"<tr><td>{ce.PEOPLE} Групп</td><td>{groups}</td></tr>"
+        f"<tr><td>{ce.SHIELD} Моих ботов</td><td>{bots}</td></tr>"
+        f"<tr><td>{ce.BADGE} Luna</td><td><b>{balance}</b></td></tr>"
+        "</table>"
+        "<footer>Выберите раздел. Все действия выполняются сразу и сохраняются.</footer>"
+    )
+
+
+def owner_groups_list(rows) -> str:
+    """rows: (group, is_admin)."""
+    if not rows:
+        return (f"<h4>{ce.PEOPLE} Группы</h4><p>Пока нет групп, где вам доступны настройки.</p>"
+                "<footer>Добавьте бота в группу администратором и нажмите «Подключить группу».</footer>")
+    items = []
+    for group, is_admin in rows:
+        mark = ce.BADGE if is_admin else ce.INFO
+        items.append(f"<li>{mark} {esc(group.title) or group.chat_id}</li>")
+    return (f"<h4>{ce.PEOPLE} Группы</h4>"
+            f"<ul>{''.join(items)}</ul>"
+            "<footer>Нажмите группу, чтобы открыть её настройки.</footer>")
+
+
+def owner_group_hub(group: Group, trusted: int, bots: int, log_on: bool) -> str:
+    return (
+        f"<h3>{ce.GEAR} {esc(group.title)}</h3>"
+        "<table bordered compact>"
+        f"<tr><td>{ce.STOP} Антимат</td><td>{_on(group.mat_enabled)}</td></tr>"
+        f"<tr><td>{ce.LOCK} Анти-18+</td><td>{_on(group.nsfw_enabled)}</td></tr>"
+        f"<tr><td>{ce.TRASH} Антиреклама</td><td>{_on(group.ads_enabled)}</td></tr>"
+        f"<tr><td>{ce.SHIELD} Антиспам</td><td>{_on(group.flood_enabled)}</td></tr>"
+        f"<tr><td>{ce.PERSON} Доверенных</td><td>{trusted}</td></tr>"
+        f"<tr><td>{ce.LIST} Журнал</td><td>{_on(log_on)}</td></tr>"
+        f"<tr><td>{ce.PEOPLE} Ботов в группе</td><td>{bots}</td></tr>"
+        "</table>"
+        "<footer>Переключайте модули и настройте наказания для каждого нарушения.</footer>"
+    )
+
+
+def owner_punish_overview(group: Group, rows) -> str:
+    """rows: (ключ, название, описание)."""
+    table = "".join(
+        f"<tr><td>{esc(label)}</td><td>{esc(summary)}</td></tr>" for _, label, summary in rows
+    )
+    return (
+        f"<h4>{ce.WARN} Система наказаний</h4>"
+        f"<p>Группа «{esc(group.title)}». Настройки независимы для каждого нарушения.</p>"
+        f"<table bordered striped compact><tr><th>Нарушение</th><th>Действие</th></tr>{table}</table>"
+        "<footer>Нажмите нарушение, чтобы настроить уровни: 1-е, 2-е, 3-е и далее.</footer>"
+    )
+
+
+def owner_punish_kind(group: Group, kind: str, label: str, lines, reset_text: str) -> str:
+    return (
+        f"<h4>{ce.WARN} {esc(label)}</h4>"
+        f"<p>Группа «{esc(group.title)}».</p>"
+        f"<table bordered compact><tr><th>№</th><th>Действие</th></tr>{lines}</table>"
+        f"<p>Сброс счётчика: <b>{esc(reset_text)}</b>.</p>"
+        "<footer>Уровень 4 действует и для всех последующих нарушений.</footer>"
+    )
+
+
+def owner_punish_level(group: Group, label: str, number: int, line: str) -> str:
+    return (
+        f"<h4>{ce.WARN} {esc(label)} · нарушение №{number}</h4>"
+        f"<p>Группа «{esc(group.title)}».</p>"
+        f"<p>Сейчас: <b>{esc(line)}</b>.</p>"
+        "<footer>Выберите действие. Длительность настраивается кнопками ниже.</footer>"
+    )
+
+
+def owner_punish_saved() -> str:
+    return f"{ce.BADGE} Настройки наказаний сохранены."
+
+
+def my_bots(balance: int, bots, price: int) -> str:
+    if not bots:
+        return (
+            f"<h3>{ce.SHIELD} Мои боты</h3>"
+            f"<p>У вас пока нет персональных ботов.</p>"
+            f"<p>Создание одного бота стоит <b>{price} Luna</b>. Баланс: <b>{balance}</b>.</p>"
+            "<footer>Бот получит свой токен, группы и отдельную панель управления.</footer>"
+        )
+    items = "".join(
+        f"<li>{ce.BADGE if b.is_active else ce.STOP} <b>@{esc(b.bot_username)}</b> · {esc(b.bot_name)}"
+        f"{'' if b.is_active else ' · выключен'}</li>"
+        for b in bots
+    )
+    return (
+        f"<h3>{ce.SHIELD} Мои боты</h3>"
+        f"<p>Баланс: <b>{balance}</b> · создание нового бота: <b>{price} Luna</b>.</p>"
+        f"<ul>{items}</ul>"
+        "<footer>У каждого бота свои настройки и группы.</footer>"
+    )
+
+
+def bot_create_instruction(price: int, balance: int) -> str:
+    return (
+        f"<h3>{ce.PLUS} Создание персонального бота</h3>"
+        "<ol>"
+        "<li>Откройте в Telegram <b>@BotFather</b>.</li>"
+        "<li>Отправьте <code>/newbot</code> и придумайте имя и username.</li>"
+        "<li>BotFather пришлёт токен вида <code>123456789:AA…</code>.</li>"
+        "<li>Пришлите этот токен сюда — я проверю его через Telegram.</li>"
+        "</ol>"
+        f"<p>Стоимость: <b>{price} Luna</b>. Баланс: <b>{balance}</b>. "
+        "Списание произойдёт только после проверки и подтверждения.</p>"
+        "<footer>Токен хранится в зашифрованном виде и больше никому не показывается.</footer>"
+    )
+
+
+def bot_token_checking() -> str:
+    return f"{ce.CLOCK} Проверяю токен через Telegram…"
+
+
+def bot_token_invalid(error: str) -> str:
+    return f"{ce.WARN} {esc(error)}\nПришлите другой токен или нажмите «Отмена»."
+
+
+def bot_confirm(info, price: int, balance: int, description: str | None = None) -> str:
+    desc = f"<p>Описание: {esc(description)}</p>" if description else ""
+    return (
+        f"<h3>{ce.BADGE} Токен принят</h3>"
+        "<table bordered compact>"
+        f"<tr><td>Бот</td><td><b>@{esc(info.username)}</b></td></tr>"
+        f"<tr><td>Имя</td><td>{esc(info.name)}</td></tr>"
+        f"<tr><td>ID</td><td><code>{info.id}</code></td></tr>"
+        f"<tr><td>Стоимость</td><td><b>{price} Luna</b></td></tr>"
+        f"<tr><td>Баланс</td><td>{balance}</td></tr>"
+        "</table>"
+        f"{desc}"
+        "<footer>Подтвердите создание — Luna спишутся один раз.</footer>"
+    )
+
+
+def bot_created(info, balance: int, price: int) -> str:
+    return (
+        f"<h3>{ce.BADGE} Бот создан</h3>"
+        f"<p><b>@{esc(info.username)}</b> добавлен в Bina. Списано {price} Luna, баланс: <b>{balance}</b>.</p>"
+        "<footer>Добавьте бота в группу кнопкой ниже и настройте его в разделе «Мои боты».</footer>"
+    )
+
+
+def bot_create_error(error: str, balance: int) -> str:
+    return f"{ce.WARN} {esc(error)}\nБаланс: <b>{balance}</b>."
+
+
+def bot_panel(bot, groups: int, price: int) -> str:
+    status = f"{ce.BADGE} включён" if bot.is_active else f"{ce.STOP} выключен"
+    desc = f"<tr><td>Описание</td><td>{esc(bot.description)}</td></tr>" if bot.description else ""
+    return (
+        f"<h3>{ce.SHIELD} @{esc(bot.bot_username)}</h3>"
+        "<table bordered compact>"
+        f"<tr><td>Имя</td><td>{esc(bot.bot_name)}</td></tr>"
+        f"<tr><td>Состояние</td><td>{status}</td></tr>"
+        f"<tr><td>Групп</td><td>{groups}</td></tr>"
+        f"{desc}"
+        "</table>"
+        "<footer>Токен скрыт. Действия применяются сразу.</footer>"
+    )
+
+
+def bot_groups_view(bot, groups) -> str:
+    if not groups:
+        body = "<p>Бот пока не добавлен ни в одну группу.</p>"
+    else:
+        body = "<ul>" + "".join(
+            f"<li>{esc(g.group_title) or g.group_id}"
+            f"{' · <i>ошибка: ' + esc(g.last_error) + '</i>' if g.last_error else ''}</li>"
+            for g in groups
+        ) + "</ul>"
+    return (f"<h4>{ce.PEOPLE} Группы @{esc(bot.bot_username)}</h4>{body}"
+            "<footer>Добавьте бота в группу кнопкой ниже — защита включится сама.</footer>")
+
+
+def bot_delete_ask(bot) -> str:
+    return (
+        f"<h4>{ce.TRASH} Удалить бота @{esc(bot.bot_username)}?</h4>"
+        "<p>Бот будет остановлен и удалён из Bina. Его группы перестанут защищаться. "
+        "Luna за создание не возвращаются.</p>"
+    )
+
+
+def bot_deleted(username: str) -> str:
+    return f"{ce.BADGE} Бот @{esc(username)} удалён."
+
+
+def bot_toggled(username: str, active: bool) -> str:
+    return f"{ce.BADGE} @{esc(username)} " + ("включён." if active else "выключен.")
+
+
+def economy_view(balance: int, price: int, txs) -> str:
+    rows = "".join(
+        f"<tr><td>{_dt(tx.created_at)}</td><td>{esc(tx.kind)}</td>"
+        f"<td>{'+' if tx.amount > 0 else ''}{tx.amount}</td><td>{esc(tx.status)}</td></tr>"
+        for tx in txs
+    ) or "<tr><td colspan=\"4\">Пока пусто</td></tr>"
+    return (
+        f"<h3>{ce.BADGE} Экономика и Luna</h3>"
+        "<table bordered compact>"
+        f"<tr><td>Баланс</td><td><b>{balance}</b></td></tr>"
+        f"<tr><td>Создание бота</td><td><b>{price} Luna</b></td></tr>"
+        "</table>"
+        f"<h4>История создания ботов</h4>"
+        f"<table bordered striped compact><tr><th>Когда</th><th>Тип</th><th>Luna</th><th>Статус</th></tr>{rows}</table>"
+        "<footer>Одна валюта Luna на всё. Все списания атомарные, повтор защищён.</footer>"
+    )
+
+
+def _dt(ts: int) -> str:
+    try:
+        return datetime.fromtimestamp(ts).strftime("%d.%m %H:%M")
+    except (OSError, ValueError, OverflowError):
+        return "—"

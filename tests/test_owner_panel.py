@@ -1,0 +1,105 @@
+"""Панель владельца /a: навигация, переключатели и редактор наказаний."""
+
+from __future__ import annotations
+
+import datetime as dt
+
+from aiogram.methods import EditMessageText, SendRichMessage
+from aiogram.types import CallbackQuery, Chat, Message, User
+
+from bot.services.punishments import parse_levels
+from bot.services.botmanager import BotInfo
+from bot.services.secretbox import TokenCipher
+from bot.services import botmanager
+from bot.handlers import multibots as multibot_handler
+
+from .test_e2e import GROUP, USER, world
+
+
+def _cb(data: str) -> dict:
+    return {"callback_query": CallbackQuery(
+        id=f"cb-{data}",
+        from_user=User(id=USER, is_bot=False, first_name="Иван"),
+        chat_instance="x",
+        data=data,
+        message=Message(message_id=777, date=dt.datetime.now(),
+                        chat=Chat(id=USER, type="private")),
+    )}
+
+
+async def test_owner_panel_home_and_group_toggle(world):
+    session, app, feed, message = world
+    app.perms.owner_ids = frozenset({USER})
+    session.statuses[(GROUP, USER)] = "creator"
+
+    await feed(message(USER, USER, "/a"))
+    rich = [m for m in session.of(SendRichMessage) if m.chat_id == USER]
+    assert rich and "Панель владельца" in rich[-1].rich_message.html
+
+    await feed(_cb("ow:g"))
+    edits = session.of(EditMessageText)
+    assert edits and "Группы" in edits[-1].rich_message.html
+
+    # Группа видна: USER — создатель Telegram.
+    await feed(_cb(f"ow:o:{GROUP}"))
+    await feed(_cb(f"ow:t:{GROUP}:mat"))
+    group = await app.repo.get_group(GROUP)
+    assert group.mat_enabled is True
+    # Повторное нажатие выключает.
+    await feed(_cb(f"ow:t:{GROUP}:mat"))
+    assert (await app.repo.get_group(GROUP)).mat_enabled is False
+
+
+async def test_owner_panel_punishment_editor_saves_levels(world):
+    session, app, feed, message = world
+    app.perms.owner_ids = frozenset({USER})
+    session.statuses[(GROUP, USER)] = "creator"
+
+    await feed(_cb(f"ow:p:{GROUP}"))
+    assert session.of(EditMessageText)
+    await feed(_cb(f"ow:k:{GROUP}:mat"))
+    await feed(_cb(f"ow:e:{GROUP}:mat:1"))
+    await feed(_cb(f"ow:la:{GROUP}:mat:1:dm"))
+    setting = await app.repo.get_punishment_setting(GROUP, "mat")
+    assert setting is not None and setting.enabled
+    levels = parse_levels(setting.levels)
+    assert levels and levels[0].action == "delete_mute"
+
+    # Длительность мута сохраняется отдельной кнопкой.
+    await feed(_cb(f"ow:lm:{GROUP}:mat:1:600"))
+    setting = await app.repo.get_punishment_setting(GROUP, "mat")
+    assert parse_levels(setting.levels)[0].mute_duration == 600
+
+
+async def test_non_owner_sees_regular_flow(world):
+    session, app, feed, message = world
+    app.perms.owner_ids = frozenset()
+    await feed(message(USER, USER, "/a"))
+    rich = [m for m in session.of(SendRichMessage) if m.chat_id == USER]
+    assert all("Панель владельца" not in m.rich_message.html for m in rich)
+
+
+async def test_multibot_ui_creates_paid_bot(world, monkeypatch):
+    session, app, feed, message = world
+    app.perms.owner_ids = frozenset({USER})
+    app.cipher = TokenCipher("ui-test-key")
+    app.multibots = None
+    token = "123456789:AAH-ui-test-token-value_1234567890"
+
+    async def fake_validate(value: str):
+        if value == token:
+            return BotInfo(555, "ui_bot", "UI Bot"), ""
+        return None, "Неверный токен."
+
+    monkeypatch.setattr(botmanager, "validate_token", fake_validate)
+    monkeypatch.setattr(multibot_handler, "validate_token", fake_validate)
+    assert await app.repo.luna_credit(USER, 500, "test")
+
+    await feed(_cb("mb:new"))
+    await feed(message(USER, USER, token))
+    assert any(m.chat_id == USER for m in session.of(SendRichMessage))
+    await feed(_cb("mb:create"))
+
+    bots = await app.repo.list_personal_bots(USER)
+    assert len(bots) == 1 and bots[0].bot_username == "ui_bot"
+    assert await app.repo.luna_balance(USER) == 500 - botmanager.BOT_PRICE

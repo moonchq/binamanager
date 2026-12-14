@@ -16,7 +16,7 @@ from ..context import AppContext
 from ..services.content import mask_mat, media_info, message_text
 from ..services.guard import Incoming, Verdict
 from ..services.permissions import missing_group_rights
-from .common import ask_owner_to_connect, can_configure, connect_group, is_group_owner, render_status
+from .common import ask_owner_to_connect, can_configure, connect_group, is_group_owner, owns_group, render_status
 from .moderation import remove_bot_ad
 
 log = logging.getLogger(__name__)
@@ -107,6 +107,9 @@ async def group_message(message: Message, app: AppContext) -> None:
         # Группа стала супергруппой — переносим настройки на новый ID.
         await app.repo.migrate_group(message.chat.id, message.migrate_to_chat_id)
         log.info("Миграция группы %s → %s", message.chat.id, message.migrate_to_chat_id)
+        return
+    group = await app.repo.get_group(message.chat.id)
+    if not owns_group(app, group):
         return
     # Реклама в сообщениях ботов (от бота или «via @бот»).
     if await remove_bot_ad(app, message):

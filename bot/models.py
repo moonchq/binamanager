@@ -42,6 +42,8 @@ class Group(Base):
     invite_link: Mapped[str | None] = mapped_column(String(128), nullable=True)
     # Свои права группы («доступ бан 5»): JSON {ключ: ранг}. Пусто — по умолчанию (REQUIRED).
     perms: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Какой бот управляет группой: NULL — основной бот (для старых данных).
+    owner_bot_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[int] = mapped_column(BigInteger, default=0)
 
 
@@ -244,3 +246,136 @@ class LunaTx(Base):
     # ID платежа Telegram: защита от повторного зачисления.
     external_id: Mapped[str | None] = mapped_column(String(128), nullable=True, unique=True)
     created_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class PunishmentSetting(Base):
+    """Настройки наказаний для каждого типа нарушения в каждой группе."""
+
+    __tablename__ = "punishment_settings"
+    __table_args__ = (
+        Index("ix_punish_setting_group", "group_id"),
+        Index("ix_punish_setting_kind", "violation_kind"),
+        UniqueConstraint("group_id", "violation_kind", name="uq_punish_setting_group_kind"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    group_id: Mapped[int] = mapped_column(BigInteger)
+    # Тип нарушения: mat | nsfw | flood | ad | other
+    violation_kind: Mapped[str] = mapped_column(String(32))
+    # Действие по умолчанию (используется, если levels пуст): delete_only | warn | mute |
+    # ban | delete_warn | delete_mute | delete_ban
+    action: Mapped[str] = mapped_column(String(32), default="delete_only")
+    # Длительность мута в секундах (для мутов и банов)
+    mute_duration: Mapped[int] = mapped_column(Integer, default=3600)  # 1 час по умолчанию
+    # Длительность бана в секундах (0 = навсегда)
+    ban_duration: Mapped[int] = mapped_column(Integer, default=0)
+    # Количество предупреждений до наказания (для режима warn)
+    warn_limit: Mapped[int] = mapped_column(Integer, default=1)
+    # Сброс счётчика нарушений через N секунд (0 = никогда)
+    reset_interval: Mapped[int] = mapped_column(Integer, default=0)
+    # Лестница наказаний по номерам нарушений (JSON-список уровней), например
+    # [{"action":"warn"},{"action":"mute","mute_duration":3600},...]. Пусто — action.
+    levels: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Включено ли для этого типа нарушений
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[int] = mapped_column(BigInteger, default=0)
+    updated_at: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class PunishmentHistory(Base):
+    """История нарушений для отслеживания повторных нарушений."""
+
+    __tablename__ = "punishment_history"
+    __table_args__ = (
+        Index("ix_punish_hist_member", "group_id", "user_id", "created_at"),
+        Index("ix_punish_hist_kind", "violation_kind"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    group_id: Mapped[int] = mapped_column(BigInteger)
+    user_id: Mapped[int] = mapped_column(BigInteger)
+    # Тип нарушения: mat | nsfw | flood | ad | other
+    violation_kind: Mapped[str] = mapped_column(String(32))
+    # Номер нарушения (для настройки разных наказаний)
+    violation_number: Mapped[int] = mapped_column(Integer)
+    reason: Mapped[str] = mapped_column(String(255), default="")
+    # Дата истечения срока действия нарушения для сброса счётчика
+    expires_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class PersonalBot(Base):
+    """Персональный бот пользователя."""
+
+    __tablename__ = "personal_bots"
+    __table_args__ = (UniqueConstraint("owner_id", "bot_token_hash", name="uq_personal_bot_token"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    owner_id: Mapped[int] = mapped_column(BigInteger)
+    # Хеш токена для проверки и безопасности
+    bot_token_hash: Mapped[str] = mapped_column(String(128))
+    # Имя бота
+    bot_name: Mapped[str] = mapped_column(String(128))
+    # Username бота
+    bot_username: Mapped[str] = mapped_column(String(64))
+    # Токен (зашифрованный)
+    encrypted_token: Mapped[str] = mapped_column(Text)
+    # ID бота в Telegram
+    telegram_bot_id: Mapped[int] = mapped_column(BigInteger)
+    # Активен ли бот
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Описание бота
+    description: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    created_at: Mapped[int] = mapped_column(BigInteger, default=0)
+    updated_at: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class BotGroup(Base):
+    """Группа для персонального бота."""
+
+    __tablename__ = "bot_groups"
+    __table_args__ = (
+        Index("ix_bot_group_bot", "bot_id"),
+        Index("ix_bot_group_group", "group_id"),
+        UniqueConstraint("bot_id", "group_id", name="uq_bot_group_bot_group"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    bot_id: Mapped[int] = mapped_column(BigInteger)
+    group_id: Mapped[int] = mapped_column(BigInteger)
+    # ID группы в Telegram
+    telegram_group_id: Mapped[int] = mapped_column(BigInteger)
+    # Название группы
+    group_title: Mapped[str] = mapped_column(String(255))
+    # Настройки для этой группы (JSON)
+    settings: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Время добавления
+    added_at: Mapped[int] = mapped_column(BigInteger, default=0)
+    # Последняя ошибка
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class BotTransaction(Base):
+    """Транзакции создания персональных ботов."""
+
+    __tablename__ = "bot_transactions"
+    __table_args__ = (
+        Index("ix_bot_tx_user", "user_id", "created_at"),
+        Index("ix_bot_tx_external", "external_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(BigInteger)
+    # Внешний ID транзакции (для защиты от повторного списания)
+    external_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # Количество лун
+    amount: Mapped[int] = mapped_column(Integer)
+    # Тип транзакции: bot_creation | refund
+    kind: Mapped[str] = mapped_column(String(32))
+    # ID созданного бота (если применимо)
+    bot_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Статус: pending | completed | failed | refunded
+    status: Mapped[str] = mapped_column(String(32), default="pending")
+    # Дополнительные данные (JSON). Атрибут назван meta: metadata занято SQLAlchemy.
+    meta: Mapped[str | None] = mapped_column("metadata", Text, nullable=True)
+    created_at: Mapped[int] = mapped_column(BigInteger, default=0)

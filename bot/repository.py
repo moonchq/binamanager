@@ -12,6 +12,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from .models import (
     AdMark,
     Ban,
+    BotGroup,
+    BotTransaction,
     BotUser,
     Captcha,
     Group,
@@ -21,7 +23,10 @@ from .models import (
     MemberState,
     GroupMember,
     Mute,
+    PersonalBot,
     Punishment,
+    PunishmentHistory,
+    PunishmentSetting,
     Resource,
     StaffRank,
     TrustedUser,
@@ -52,6 +57,7 @@ GROUP_FIELDS = {
     "warn_limit",
     "warn_mute_minutes",
     "log_chat_id",
+    "owner_bot_id",
 }
 
 
@@ -86,14 +92,16 @@ class Repository:
         self._groups[chat_id] = group
         return group
 
-    async def register_group(self, chat_id: int, title: str) -> Group:
+    async def register_group(self, chat_id: int, title: str, owner_bot_id: int | None = None) -> Group:
         async with self._sm() as s, s.begin():
             group = await s.get(Group, chat_id)
             if group is None:
-                group = Group(chat_id=chat_id, title=title, created_at=self.now())
+                group = Group(chat_id=chat_id, title=title, owner_bot_id=owner_bot_id, created_at=self.now())
                 s.add(group)
             else:
                 group.title = title
+                if owner_bot_id is not None and group.owner_bot_id is None:
+                    group.owner_bot_id = owner_bot_id
         self._groups.pop(chat_id, None)
         return await self.get_group(chat_id)  # type: ignore[return-value]
 
@@ -126,6 +134,7 @@ class Repository:
             (Mute, Mute.group_id),
             (AdMark, AdMark.group_id),
             (GroupMember, GroupMember.group_id),
+            (BotGroup, BotGroup.group_id),
         )
 
     async def migrate_group(self, old_id: int, new_id: int) -> None:
@@ -282,6 +291,30 @@ class Repository:
             wallet.updated_at = now
             s.add(LunaTx(user_id=user_id, amount=-amount, kind=kind, reason=reason[:255], created_at=now))
         return True
+
+    async def luna_debit_external(
+        self, user_id: int, amount: int, kind: str, reason: str = "", external_id: str | None = None
+    ) -> tuple[bool, bool]:
+        """Атомарное списание с защитой от повторного. (успех, повтор).
+
+        В одной транзакции проверяем external_id и баланс, списываем и пишем LunaTx.
+        Повтор (external_id уже есть) -> (False, True); не хватило -> (False, False)."""
+        if amount <= 0:
+            return False, False
+        async with self._sm() as s, s.begin():
+            if external_id:
+                found = await s.scalar(select(LunaTx.id).where(LunaTx.external_id == external_id))
+                if found is not None:
+                    return False, True
+            wallet = await s.get(Wallet, user_id)
+            if wallet is None or wallet.balance < amount:
+                return False, False
+            now = self.now()
+            wallet.balance -= amount
+            wallet.updated_at = now
+            s.add(LunaTx(user_id=user_id, amount=-amount, kind=kind, reason=reason[:255],
+                         external_id=external_id, created_at=now))
+        return True, False
 
     async def luna_history(self, user_id: int, limit: int = 10) -> list[LunaTx]:
         async with self._sm() as s:
@@ -723,3 +756,373 @@ class Repository:
             if w.reason and w.reason not in item[3]:
                 item[3].append(w.reason)
         return sorted((tuple(v) for v in out.values()), key=lambda v: -v[2])
+
+    # ---------- настройки наказаний ----------
+    async def get_punishment_setting(self, group_id: int, violation_kind: str) -> PunishmentSetting | None:
+        async with self._sm() as s:
+            return await s.scalar(
+                select(PunishmentSetting).where(
+                    PunishmentSetting.group_id == group_id,
+                    PunishmentSetting.violation_kind == violation_kind,
+                )
+            )
+
+    async def list_punishment_settings(self, group_id: int) -> list[PunishmentSetting]:
+        async with self._sm() as s:
+            rows = await s.scalars(
+                select(PunishmentSetting).where(PunishmentSetting.group_id == group_id)
+            )
+            return list(rows)
+
+    async def upsert_punishment_setting(
+        self,
+        group_id: int,
+        violation_kind: str,
+        action: str,
+        mute_duration: int = 3600,
+        ban_duration: int = 0,
+        warn_limit: int = 1,
+        reset_interval: int = 0,
+        enabled: bool = True,
+        levels: str | None = None,
+    ) -> PunishmentSetting:
+        now = self.now()
+        async with self._sm() as s, s.begin():
+            setting = await s.scalar(
+                select(PunishmentSetting).where(
+                    PunishmentSetting.group_id == group_id,
+                    PunishmentSetting.violation_kind == violation_kind,
+                )
+            )
+            if setting is None:
+                setting = PunishmentSetting(
+                    group_id=group_id,
+                    violation_kind=violation_kind,
+                    action=action,
+                    mute_duration=mute_duration,
+                    ban_duration=ban_duration,
+                    warn_limit=warn_limit,
+                    reset_interval=reset_interval,
+                    levels=levels,
+                    enabled=enabled,
+                    created_at=now,
+                    updated_at=now,
+                )
+                s.add(setting)
+            else:
+                setting.action = action
+                setting.mute_duration = mute_duration
+                setting.ban_duration = ban_duration
+                setting.warn_limit = warn_limit
+                setting.reset_interval = reset_interval
+                setting.levels = levels
+                setting.enabled = enabled
+                setting.updated_at = now
+        return setting
+
+    # ---------- история нарушений ----------
+    async def add_punishment_history(
+        self,
+        group_id: int,
+        user_id: int,
+        violation_kind: str,
+        violation_number: int,
+        reason: str = "",
+        expires_at: int | None = None,
+    ) -> None:
+        now = self.now()
+        async with self._sm() as s, s.begin():
+            s.add(
+                PunishmentHistory(
+                    group_id=group_id,
+                    user_id=user_id,
+                    violation_kind=violation_kind,
+                    violation_number=violation_number,
+                    reason=reason[:255],
+                    expires_at=expires_at,
+                    created_at=now,
+                )
+            )
+
+    async def count_violations(self, group_id: int, user_id: int, violation_kind: str, now: int) -> int:
+        """Подсчитать количество нарушений с учётом срока действия."""
+        q = select(func.count()).select_from(PunishmentHistory).where(
+            PunishmentHistory.group_id == group_id,
+            PunishmentHistory.user_id == user_id,
+            PunishmentHistory.violation_kind == violation_kind,
+            or_(
+                PunishmentHistory.expires_at.is_(None),
+                PunishmentHistory.expires_at > now,
+            ),
+        )
+        async with self._sm() as s:
+            return int(await s.scalar(q) or 0)
+
+    async def get_latest_violation(
+        self, group_id: int, user_id: int, violation_kind: str
+    ) -> PunishmentHistory | None:
+        async with self._sm() as s:
+            return await s.scalar(
+                select(PunishmentHistory).where(
+                    PunishmentHistory.group_id == group_id,
+                    PunishmentHistory.user_id == user_id,
+                    PunishmentHistory.violation_kind == violation_kind,
+                ).order_by(PunishmentHistory.created_at.desc())
+            )
+
+    async def clear_violations(self, group_id: int, user_id: int, violation_kind: str) -> None:
+        now = self.now()
+        async with self._sm() as s, s.begin():
+            await s.execute(
+                delete(PunishmentHistory).where(
+                    PunishmentHistory.group_id == group_id,
+                    PunishmentHistory.user_id == user_id,
+                    PunishmentHistory.violation_kind == violation_kind,
+                    or_(
+                        PunishmentHistory.expires_at.is_(None),
+                        PunishmentHistory.expires_at <= now,
+                    ),
+                )
+            )
+
+    # ---------- персональные боты ----------
+    async def create_personal_bot(
+        self,
+        owner_id: int,
+        bot_token_hash: str,
+        bot_name: str,
+        bot_username: str,
+        encrypted_token: str,
+        telegram_bot_id: int,
+        description: str | None = None,
+    ) -> PersonalBot:
+        now = self.now()
+        async with self._sm() as s, s.begin():
+            bot = PersonalBot(
+                owner_id=owner_id,
+                bot_token_hash=bot_token_hash,
+                bot_name=bot_name,
+                bot_username=bot_username,
+                encrypted_token=encrypted_token,
+                telegram_bot_id=telegram_bot_id,
+                description=description,
+                is_active=True,
+                created_at=now,
+                updated_at=now,
+            )
+            s.add(bot)
+        return bot
+
+    async def get_personal_bot(self, bot_id: int) -> PersonalBot | None:
+        async with self._sm() as s:
+            return await s.get(PersonalBot, bot_id)
+
+    async def get_personal_bot_by_token_hash(self, token_hash: str) -> PersonalBot | None:
+        async with self._sm() as s:
+            return await s.scalar(
+                select(PersonalBot).where(PersonalBot.bot_token_hash == token_hash)
+            )
+
+    async def get_personal_bot_by_telegram_id(self, telegram_bot_id: int) -> PersonalBot | None:
+        async with self._sm() as s:
+            return await s.scalar(
+                select(PersonalBot).where(PersonalBot.telegram_bot_id == telegram_bot_id)
+            )
+
+    async def list_personal_bots(self, owner_id: int) -> list[PersonalBot]:
+        async with self._sm() as s:
+            rows = await s.scalars(
+                select(PersonalBot).where(PersonalBot.owner_id == owner_id)
+            )
+            return list(rows)
+
+    async def list_active_personal_bots(self, owner_id: int) -> list[PersonalBot]:
+        async with self._sm() as s:
+            rows = await s.scalars(
+                select(PersonalBot).where(
+                    PersonalBot.owner_id == owner_id,
+                    PersonalBot.is_active == True,
+                )
+            )
+            return list(rows)
+
+    async def list_all_active_personal_bots(self) -> list[PersonalBot]:
+        async with self._sm() as s:
+            rows = await s.scalars(select(PersonalBot).where(PersonalBot.is_active == True))
+            return list(rows)
+
+    async def update_personal_bot(
+        self,
+        bot_id: int,
+        **fields,
+    ) -> PersonalBot | None:
+        allowed = {"bot_name", "bot_username", "encrypted_token", "description", "is_active", "updated_at"}
+        unknown = set(fields) - allowed
+        if unknown:
+            raise ValueError(f"Неизвестные поля: {unknown}")
+        now = self.now()
+        if "updated_at" not in fields:
+            fields["updated_at"] = now
+        async with self._sm() as s, s.begin():
+            await s.execute(update(PersonalBot).where(PersonalBot.id == bot_id).values(**fields))
+        return await self.get_personal_bot(bot_id)
+
+    async def delete_personal_bot(self, bot_id: int) -> bool:
+        async with self._sm() as s, s.begin():
+            result = await s.execute(delete(PersonalBot).where(PersonalBot.id == bot_id))
+        return (result.rowcount or 0) > 0
+
+    async def bot_has_groups(self, bot_id: int) -> bool:
+        async with self._sm() as s:
+            count = await s.scalar(
+                select(func.count()).select_from(BotGroup).where(BotGroup.bot_id == bot_id)
+            )
+            return bool(count and count > 0)
+
+    # ---------- группы персональных ботов ----------
+    async def add_bot_group(
+        self,
+        bot_id: int,
+        group_id: int,
+        telegram_group_id: int,
+        group_title: str,
+        settings: str | None = None,
+    ) -> BotGroup | None:
+        """None — уже добавлен."""
+        now = self.now()
+        async with self._sm() as s, s.begin():
+            exists = await s.scalar(
+                select(BotGroup.id).where(BotGroup.bot_id == bot_id, BotGroup.group_id == group_id)
+            )
+            if exists:
+                return None
+            bg = BotGroup(
+                bot_id=bot_id,
+                group_id=group_id,
+                telegram_group_id=telegram_group_id,
+                group_title=group_title,
+                settings=settings,
+                added_at=now,
+            )
+            s.add(bg)
+        return bg
+
+    async def remove_bot_group(self, bot_id: int, group_id: int) -> bool:
+        async with self._sm() as s, s.begin():
+            result = await s.execute(
+                delete(BotGroup).where(BotGroup.bot_id == bot_id, BotGroup.group_id == group_id)
+            )
+        return (result.rowcount or 0) > 0
+
+    async def delete_bot_groups(self, bot_id: int) -> int:
+        async with self._sm() as s, s.begin():
+            result = await s.execute(delete(BotGroup).where(BotGroup.bot_id == bot_id))
+        return int(result.rowcount or 0)
+
+    async def get_bot_group(self, bot_id: int, group_id: int) -> BotGroup | None:
+        async with self._sm() as s:
+            return await s.scalar(
+                select(BotGroup).where(
+                    BotGroup.bot_id == bot_id,
+                    BotGroup.group_id == group_id,
+                )
+            )
+
+    async def list_bot_groups(self, bot_id: int) -> list[BotGroup]:
+        async with self._sm() as s:
+            rows = await s.scalars(
+                select(BotGroup).where(BotGroup.bot_id == bot_id)
+            )
+            return list(rows)
+
+    async def list_bot_groups_by_group(self, group_id: int) -> list[BotGroup]:
+        async with self._sm() as s:
+            rows = await s.scalars(
+                select(BotGroup).where(BotGroup.group_id == group_id)
+            )
+            return list(rows)
+
+    async def update_bot_group(self, bot_id: int, group_id: int, **fields) -> BotGroup | None:
+        async with self._sm() as s, s.begin():
+            await s.execute(
+                update(BotGroup).where(
+                    BotGroup.bot_id == bot_id,
+                    BotGroup.group_id == group_id,
+                ).values(**fields)
+            )
+        return await self.get_bot_group(bot_id, group_id)
+
+    async def set_bot_group_error(self, bot_id: int, group_id: int, error: str | None) -> None:
+        now = self.now()
+        async with self._sm() as s, s.begin():
+            await s.execute(
+                update(BotGroup).where(
+                    BotGroup.bot_id == bot_id,
+                    BotGroup.group_id == group_id,
+                ).values(last_error=error, updated_at=now)
+            )
+
+    # ---------- транзакции создания ботов ----------
+    async def create_bot_transaction(
+        self,
+        user_id: int,
+        amount: int,
+        kind: str,
+        external_id: str | None = None,
+        bot_id: int | None = None,
+        status: str = "pending",
+        metadata: str | None = None,
+    ) -> BotTransaction:
+        now = self.now()
+        async with self._sm() as s, s.begin():
+            tx = BotTransaction(
+                user_id=user_id,
+                amount=amount,
+                kind=kind,
+                external_id=external_id,
+                bot_id=bot_id,
+                status=status,
+                meta=metadata,
+                created_at=now,
+            )
+            s.add(tx)
+        return tx
+
+    async def get_bot_transaction(self, tx_id: int) -> BotTransaction | None:
+        async with self._sm() as s:
+            return await s.get(BotTransaction, tx_id)
+
+    async def get_bot_transaction_by_external_id(self, external_id: str) -> BotTransaction | None:
+        async with self._sm() as s:
+            return await s.scalar(
+                select(BotTransaction).where(BotTransaction.external_id == external_id)
+            )
+
+    async def count_bot_transactions_by_external_prefix(self, prefix: str) -> int:
+        async with self._sm() as s:
+            return int(
+                await s.scalar(
+                    select(func.count()).select_from(BotTransaction).where(
+                        BotTransaction.external_id.like(prefix + "%")
+                    )
+                )
+                or 0
+            )
+
+    async def list_bot_transactions(self, user_id: int, limit: int = 20) -> list[BotTransaction]:
+        async with self._sm() as s:
+            rows = await s.scalars(
+                select(BotTransaction).where(
+                    BotTransaction.user_id == user_id
+                ).order_by(BotTransaction.id.desc()).limit(limit)
+            )
+            return list(rows)
+
+    async def update_bot_transaction(self, tx_id: int, **fields) -> BotTransaction | None:
+        allowed = {"status", "bot_id", "meta"}
+        unknown = set(fields) - allowed
+        if unknown:
+            raise ValueError(f"Неизвестные поля: {unknown}")
+        async with self._sm() as s, s.begin():
+            await s.execute(update(BotTransaction).where(BotTransaction.id == tx_id).values(**fields))
+        return await self.get_bot_transaction(tx_id)

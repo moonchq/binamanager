@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import gc
 import logging
 import sys
@@ -20,10 +21,11 @@ from .context import build_context
 from .database import create_engine, make_sessionmaker, optimize
 from . import texts
 from .backup import db_path
-from .handlers import (admin_menu, captcha, group, inline, luna, members, mention_all, moderation, panel, perms,
-                       private, reports, selfcare, service)
+from .handlers import (admin_menu, captcha, group, inline, luna, members, mention_all, moderation, multibots,
+                       owner_panel, panel, perms, private, reports, selfcare, service)
 from .help_docs import SECTIONS
 from .repository import Repository
+from .services.multibots import MultiBotManager
 from .services.speech import SpeechToText
 from .services.telegraph import publish_help
 from .services.tglinks import LinkInspector
@@ -73,14 +75,35 @@ async def _configure_bot(bot: Bot) -> None:
         log.warning("Описание бота: %s", e.message)
 
 
-def build_dispatcher() -> Dispatcher:
+def _module_routers():
+    return (
+        service.router, luna.router, selfcare.router, perms.router, mention_all.router, moderation.router,
+        admin_menu.router, owner_panel.router, multibots.router, group.router, private.router, panel.router,
+        reports.router, captcha.router, members.router, inline.router,
+    )
+
+
+def _clone_routers():
+    """Свежие копии роутеров для персонального бота.
+
+    Aiogram запрещает подключать один Router к двум Dispatcher. Копия получает
+    собственные наблюдатели и своё FSM-хранилище, а код обработчиков общий."""
+    clones = []
+    for module in _module_routers():
+        router = module
+        parent = router._parent_router
+        router._parent_router = None
+        try:
+            clones.append(copy.deepcopy(router))
+        finally:
+            router._parent_router = parent
+    return clones
+
+
+def build_dispatcher(clone_routers: bool = False) -> Dispatcher:
     dp = Dispatcher(storage=MemoryStorage())
     # service («пинг») и moderation раньше group: команды до общей проверки сообщений.
-    dp.include_routers(
-        service.router, luna.router, selfcare.router, perms.router, mention_all.router, moderation.router,
-        admin_menu.router, group.router, private.router, panel.router, reports.router, captcha.router,
-        members.router, inline.router
-    )
+    dp.include_routers(*(_clone_routers() if clone_routers else _module_routers()))
     dp.message.outer_middleware(_note_requests)
     dp.errors.register(on_error)
     return dp
@@ -145,6 +168,25 @@ async def main() -> None:
 
     app.db_path = db_path(cfg.database_url)
     dp = build_dispatcher()
+
+    # Мультиботы: один процесс обслуживает основной и персональные боты.
+    def _context_for(gw, owner_id: int):
+        return build_context(
+            repo, gw, cfg.sub_cache_ttl, cfg.sub_negative_ttl,
+            frozenset({owner_id}), app.ads.inspector, app.vision,
+        )
+
+    app.main_bot_id = me.id
+
+    async def _notify_owner(owner_id: int, text: str) -> None:
+        await app.gw.send_message(owner_id, text)
+
+    app.multibots = MultiBotManager(
+        repo, app.cipher, _context_for, lambda: build_dispatcher(clone_routers=True),
+        main_bot_id=me.id, api_rps=cfg.api_rps, notify=_notify_owner,
+    )
+    await app.multibots.start_all()
+
     allowed = dp.resolve_used_update_types()  # включает chat_member — без него Telegram его не пришлёт
     log.info("Бот @%s запущен, updates: %s", me.username, ", ".join(allowed))
     _freeze_startup_objects()
@@ -155,6 +197,11 @@ async def main() -> None:
             bot, app=app, allowed_updates=allowed, tasks_concurrency_limit=POLL_CONCURRENCY
         )
     finally:
+        if app.multibots is not None:
+            try:
+                await app.multibots.stop_all()
+            except Exception:  # noqa: BLE001
+                log.exception("Остановка персональных ботов")
         await app.tidy.close()
         if app.speech is not None:
             await app.speech.close()

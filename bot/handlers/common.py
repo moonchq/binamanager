@@ -29,9 +29,13 @@ async def render_status(app: AppContext, group: Group) -> str:
 
 
 async def admin_groups(app: AppContext, user_id: int) -> list[Group]:
-    """Подключённые группы, где пользователю доступны настройки (владелец, заместитель)."""
+    """Подключённые группы, где пользователю доступны настройки (владелец, заместитель).
+
+    В мультибот-режиме показываем только группы, которые обслуживает этот бот."""
     result = []
     for group in await app.repo.list_groups():
+        if not owns_group(app, group):
+            continue
         if await app.ranks.of(group.chat_id, user_id) >= await app.ranks.required(group.chat_id, "settings"):
             result.append(group)
     return result
@@ -41,9 +45,15 @@ async def connect_group(app: AppContext, chat_id: int, title: str, user_id: int,
     """Подключить группу. Кто подключил впервые и не владелец — становится
     заместителем, чтобы сразу открыть настройки."""
     is_new = await app.repo.get_group(chat_id) is None
-    group = await app.repo.register_group(chat_id, title)
+    group = await app.repo.register_group(chat_id, title, owner_bot_id=app.gw.bot_id)
     if is_new and await app.ranks.of(chat_id, user_id, fresh=True) < REQUIRED["settings"]:
         await app.repo.set_rank(chat_id, user_id, Rank.DEPUTY, user_id, name=name)
+    # Группа, подключённая персональным ботом, привязывается к нему в bot_groups.
+    main = getattr(app, "main_bot_id", None)
+    if main is not None and app.gw.bot_id != main:
+        personal = await app.repo.get_personal_bot_by_telegram_id(app.gw.bot_id)
+        if personal is not None:
+            await app.repo.add_bot_group(personal.id, chat_id, chat_id, title)
     return group
 
 
@@ -80,4 +90,19 @@ async def group_invite(app: AppContext, group: Group, username: str | None = Non
 
 
 async def can_configure(app: AppContext, chat_id: int, user_id: int) -> bool:
+    """Право на настройки и принадлежность группы этому боту."""
+    if not owns_group(app, await app.repo.get_group(chat_id)):
+        return False
     return await app.ranks.allowed(chat_id, user_id, "settings")
+
+
+def owns_group(app: AppContext, group: Group | None) -> bool:
+    """Управляет ли этот бот группой. Старые группы без owner_bot_id — только основной бот.
+
+    Нужно, чтобы несколько ботов в одном процессе не обрабатывали чужие группы."""
+    if group is None:
+        return True
+    if group.owner_bot_id is None:
+        main = getattr(app, "main_bot_id", None)
+        return main is None or app.gw.bot_id == main
+    return group.owner_bot_id == app.gw.bot_id
