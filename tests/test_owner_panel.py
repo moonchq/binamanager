@@ -70,6 +70,13 @@ async def test_owner_panel_punishment_editor_saves_levels(world):
     setting = await app.repo.get_punishment_setting(GROUP, "mat")
     assert parse_levels(setting.levels)[0].mute_duration == 600
 
+    # Предупреждения: сколько нарушений покрывает уровень.
+    await feed(_cb(f"ow:la:{GROUP}:mat:1:w"))
+    await feed(_cb(f"ow:lw:{GROUP}:mat:1:3"))
+    setting = await app.repo.get_punishment_setting(GROUP, "mat")
+    level = parse_levels(setting.levels)[0]
+    assert level.action == "warn" and level.warn_limit == 3
+
 
 async def test_non_owner_sees_regular_flow(world):
     session, app, feed, message = world

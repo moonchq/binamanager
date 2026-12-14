@@ -587,7 +587,8 @@ LEVEL_ACTION_CODES = {
 LEVEL_CODE_ACTIONS = {v: k for k, v in LEVEL_ACTION_CODES.items()}
 
 
-def punish_level_kb(group_id: int, kind: str, number: int, current: str) -> InlineKeyboardMarkup:
+def punish_level_kb(group_id: int, kind: str, number: int, current: str,
+                    warn_limit: int = 1) -> InlineKeyboardMarkup:
     def act(action: str, label: str, icon: ce.Emoji, style: str | None = None) -> Btn:
         return _btn(label, icon, style="primary" if action == current else style,
                     callback_data=f"ow:la:{group_id}:{kind}:{number}:{LEVEL_ACTION_CODES[action]}")
@@ -601,6 +602,13 @@ def punish_level_kb(group_id: int, kind: str, number: int, current: str) -> Inli
          act("delete_mute", "Удалить+мут", ce.MUTE)],
         [act("delete_ban", "Удалить+бан", ce.STOP, "danger")],
     ]
+    if current in ("warn", "delete_warn"):
+        rows.append([
+            _btn(f"Предов: {value}", ce.WARN,
+                 style="primary" if value == warn_limit else None,
+                 callback_data=f"ow:lw:{group_id}:{kind}:{number}:{value}")
+            for value in (1, 2, 3, 5)
+        ])
     if current in ("mute", "delete_mute"):
         rows.append([
             _btn("10 мин", ce.TIMER, callback_data=f"ow:lm:{group_id}:{kind}:{number}:600"),

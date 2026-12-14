@@ -83,10 +83,28 @@ class Rules:
     legacy: bool = False  # одиночное действие без лестницы
 
     def level_for(self, number: int) -> Level:
+        """Уровень по его номеру в редакторе (1..N)."""
         if not self.levels:
             return Level("delete_only")
         index = min(max(number, 1), len(self.levels)) - 1
         return self.levels[index]
+
+    def level_for_violation(self, number: int) -> Level:
+        """Уровень для N-го нарушения с учётом warn_limit.
+
+        warn_limit — сколько нарушений подряд покрывает уровень. По умолчанию 1:
+        каждое нарушение переходит на следующий уровень. Если у предупреждения
+        стоит 3, первые три нарушения дают пред, четвёртое — следующий уровень.
+        """
+        if not self.levels:
+            return Level("delete_only")
+        remaining = max(1, number)
+        for level in self.levels:
+            span = max(1, level.warn_limit)
+            if remaining <= span:
+                return level
+            remaining -= span
+        return self.levels[-1]
 
 
 @dataclass
@@ -269,7 +287,7 @@ class PunishmentEngine:
         now = self._now()
         # Сброс счётчика по сроку: старые записи исключаются из подсчёта.
         number = await self.repo.count_violations(group.chat_id, user_id, kind, now) + 1
-        level = rules.level_for(number)
+        level = rules.level_for_violation(number)
         result.action = level.action
         result.violation_number = number
 

@@ -103,6 +103,25 @@ async def test_counter_resets_after_interval(env):
     assert r2.violation_number == 1  # старый счётчик истёк
 
 
+async def test_warn_limit_spans_several_violations(env):
+    app = env.app
+    levels = [Level("delete_warn", warn_limit=2), Level("delete_mute", mute_duration=600)]
+    first = levels[0]
+    await app.repo.upsert_punishment_setting(
+        GROUP, "mat", action=first.action, mute_duration=first.mute_duration,
+        ban_duration=first.ban_duration, warn_limit=first.warn_limit,
+        reset_interval=0, enabled=True, levels=dump_levels(levels),
+    )
+    engine = _engine(env)
+    group = await _group(env)
+    r1 = await engine.apply(group, USER, "Иван", 61, "mat", "бля")
+    r2 = await engine.apply(group, USER, "Иван", 62, "mat", "бля")
+    r3 = await engine.apply(group, USER, "Иван", 63, "mat", "бля")
+    assert r1.warned and r2.warned
+    assert r3.muted and not r3.warned
+    assert r3.violation_number == 3
+
+
 async def test_missing_bot_rights_logs_explained_error(env):
     app = env.app
     await app.repo.update_group(GROUP, log_chat_id=CHANNEL)

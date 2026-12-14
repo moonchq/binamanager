@@ -19,6 +19,7 @@ from ..context import AppContext
 from ..rich import mention
 from ..services.cache import TTLCache
 from ..services.ranks import TITLES, Rank
+from .common import owns_group
 from .moderation import _journal, _name, _tell
 
 log = logging.getLogger(__name__)
@@ -68,7 +69,8 @@ class AllFilter(Filter):
 @router.message(AllFilter())
 async def mention_all(message: Message, app: AppContext, rest: str) -> None:
     chat_id, actor = message.chat.id, message.from_user
-    if await app.repo.get_group(chat_id) is None:
+    group = await app.repo.get_group(chat_id)
+    if group is None or not owns_group(app, group):
         raise SkipHandler()
     rank = await app.ranks.of(chat_id, actor.id, fresh=True)
     need = await app.ranks.required(chat_id, "all")

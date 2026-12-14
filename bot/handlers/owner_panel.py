@@ -193,7 +193,7 @@ async def _render_level(cb: CallbackQuery, app: AppContext, gid: int, kind: str,
     rules = await _rules(app, gid, kind)
     level = rules.level_for(number)
     await _edit(cb, app, texts.owner_punish_level(group, VIOLATIONS[kind], number, describe_level(level)),
-                kb.punish_level_kb(gid, kind, number, level.action))
+                kb.punish_level_kb(gid, kind, number, level.action, level.warn_limit))
     return True
 
 
@@ -388,6 +388,27 @@ async def ow_level_ban(cb: CallbackQuery, app: AppContext) -> None:
     await _save_level(app, gid, kind, number, ban_duration=seconds)
     await _render_level(cb, app, gid, kind, number)
     await cb.answer("Длительность бана сохранена")
+
+
+@router.callback_query(F.data.startswith("ow:lw:"))
+async def ow_level_warn_limit(cb: CallbackQuery, app: AppContext) -> None:
+    if not await _authorized(cb, app):
+        return
+    try:
+        _, _, gid_s, kind, n_s, limit_s = cb.data.split(":")
+        gid, number, limit = int(gid_s), int(n_s), int(limit_s)
+    except ValueError:
+        await cb.answer()
+        return
+    if not 1 <= limit <= 20:
+        await cb.answer("Недопустимое число предупреждений.", show_alert=True)
+        return
+    if not await can_configure(app, gid, cb.from_user.id):
+        await cb.answer(texts.NOT_SETTINGS_SHORT, show_alert=True)
+        return
+    await _save_level(app, gid, kind, number, warn_limit=limit)
+    await _render_level(cb, app, gid, kind, number)
+    await cb.answer(f"Предупреждений до перехода: {limit}")
 
 
 @router.callback_query(F.data.startswith("ow:rs:"))

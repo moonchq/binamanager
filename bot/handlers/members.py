@@ -15,7 +15,7 @@ from .. import keyboards, texts
 from ..context import AppContext
 from ..services.permissions import missing_group_rights
 from ..telegram_gateway import member_info_from
-from .common import ask_owner_to_connect, connect_group, is_group_owner
+from .common import ask_owner_to_connect, connect_group, is_group_owner, owns_group
 
 log = logging.getLogger(__name__)
 router = Router(name="members")
@@ -26,7 +26,10 @@ async def on_chat_member(event: ChatMemberUpdated, app: AppContext) -> None:
     chat_id = event.chat.id
     user_id = event.new_chat_member.user.id
     # Повышение/понижение администратора в управляемой группе.
-    if await app.repo.get_group(chat_id) is not None:
+    group = await app.repo.get_group(chat_id)
+    if group is not None and not owns_group(app, group):
+        return
+    if group is not None:
         admin_statuses = ("administrator", "creator")
         app.perms.invalidate(chat_id, user_id, admin_changed=event.old_chat_member.status in admin_statuses
                              or event.new_chat_member.status in admin_statuses)
@@ -47,6 +50,9 @@ async def on_my_chat_member(event: ChatMemberUpdated, app: AppContext) -> None:
     old = member_info_from(event.old_chat_member)
     app.perms.invalidate(chat_id, app.gw.bot_id)
     group = await app.repo.get_group(chat_id)
+
+    if group is not None and not owns_group(app, group):
+        return
 
     if group is None:
         just_added = old.status in ("left", "kicked") and info.status in ("member", "administrator", "restricted")

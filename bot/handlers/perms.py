@@ -27,6 +27,7 @@ from ..context import AppContext
 from ..services.moderation import _LOOKUP
 from ..services.ranks import (PERM_BY_WORD, PERM_NUMBERS, PERM_OF_ACTION, PERMS, TITLES, Rank, default_of,
                               dump_perms)
+from .common import owns_group
 from .moderation import _journal, _tell
 
 log = logging.getLogger(__name__)
@@ -71,7 +72,7 @@ def _key_of(words: list[str]) -> str | None:
 async def perms_command(message: Message, app: AppContext, args: list[str]) -> None:
     chat_id, uid = message.chat.id, message.from_user.id
     group = await app.repo.get_group(chat_id)
-    if group is None:
+    if group is None or not owns_group(app, group):
         raise SkipHandler()
     rank = await app.ranks.of(chat_id, uid, fresh=True)
     if rank == Rank.NONE:

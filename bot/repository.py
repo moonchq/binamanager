@@ -7,6 +7,7 @@ import time
 from typing import Callable
 
 from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from .models import (
@@ -262,20 +263,24 @@ class Repository:
         """Зачислить Luna. False — сумма некорректна или платёж уже учтён."""
         if amount <= 0:
             return False
-        async with self._sm() as s, s.begin():
-            if external_id:
-                found = await s.scalar(select(LunaTx.id).where(LunaTx.external_id == external_id))
-                if found is not None:
-                    return False
-            now = self.now()
-            wallet = await s.get(Wallet, user_id)
-            if wallet is None:
-                s.add(Wallet(user_id=user_id, balance=amount, updated_at=now))
-            else:
-                wallet.balance += amount
-                wallet.updated_at = now
-            s.add(LunaTx(user_id=user_id, amount=amount, kind=kind, reason=reason[:255],
-                         external_id=external_id, created_at=now))
+        try:
+            async with self._sm() as s, s.begin():
+                if external_id:
+                    found = await s.scalar(select(LunaTx.id).where(LunaTx.external_id == external_id))
+                    if found is not None:
+                        return False
+                now = self.now()
+                wallet = await s.get(Wallet, user_id)
+                if wallet is None:
+                    s.add(Wallet(user_id=user_id, balance=amount, updated_at=now))
+                else:
+                    wallet.balance += amount
+                    wallet.updated_at = now
+                s.add(LunaTx(user_id=user_id, amount=amount, kind=kind, reason=reason[:255],
+                             external_id=external_id, created_at=now))
+        except IntegrityError:
+            # Параллельный запрос с тем же external_id успел первым.
+            return False
         return True
 
     async def luna_debit(self, user_id: int, amount: int, kind: str, reason: str = "") -> bool:
@@ -301,19 +306,23 @@ class Repository:
         Повтор (external_id уже есть) -> (False, True); не хватило -> (False, False)."""
         if amount <= 0:
             return False, False
-        async with self._sm() as s, s.begin():
-            if external_id:
-                found = await s.scalar(select(LunaTx.id).where(LunaTx.external_id == external_id))
-                if found is not None:
-                    return False, True
-            wallet = await s.get(Wallet, user_id)
-            if wallet is None or wallet.balance < amount:
-                return False, False
-            now = self.now()
-            wallet.balance -= amount
-            wallet.updated_at = now
-            s.add(LunaTx(user_id=user_id, amount=-amount, kind=kind, reason=reason[:255],
-                         external_id=external_id, created_at=now))
+        try:
+            async with self._sm() as s, s.begin():
+                if external_id:
+                    found = await s.scalar(select(LunaTx.id).where(LunaTx.external_id == external_id))
+                    if found is not None:
+                        return False, True
+                wallet = await s.get(Wallet, user_id)
+                if wallet is None or wallet.balance < amount:
+                    return False, False
+                now = self.now()
+                wallet.balance -= amount
+                wallet.updated_at = now
+                s.add(LunaTx(user_id=user_id, amount=-amount, kind=kind, reason=reason[:255],
+                             external_id=external_id, created_at=now))
+        except IntegrityError:
+            # Гонка: тот же external_id вставил параллельный запрос.
+            return False, True
         return True, False
 
     async def luna_history(self, user_id: int, limit: int = 10) -> list[LunaTx]:

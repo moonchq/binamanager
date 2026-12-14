@@ -97,6 +97,21 @@ async def test_8_continued_spam_leads_to_mute(env):
     assert await env.app.repo.count_punishments(GROUP, "captcha") == 1
 
 
+async def test_configured_flood_punishment_overrides_default_mute(env):
+    env.gw.set_status(CHANNEL, USER, "member")
+    await env.app.repo.mark_started(USER)
+    env.app.punishments._clock = env.clock
+    await env.app.repo.upsert_punishment_setting(
+        GROUP, "flood", action="delete_mute", mute_duration=120, enabled=True,
+    )
+    verdicts = await _flood(env, 14, step=0.3)
+    assert verdicts[-1] is Verdict.MUTED
+    group_id, user_id, until = env.gw.restricted[-1]
+    assert (group_id, user_id) == (GROUP, USER)
+    assert 118 <= until - int(env.clock()) <= 120
+    assert await env.app.repo.count_punishments(GROUP, "flood") == 1
+
+
 async def test_mute_settings_are_applied(env):
     env.gw.set_status(CHANNEL, USER, "member")
     await env.app.repo.update_group(GROUP, captcha_threshold=3, mute_threshold=5, mute_minutes=7)

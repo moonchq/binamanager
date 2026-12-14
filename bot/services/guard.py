@@ -134,6 +134,15 @@ class GroupGuard:
         if state == "suspicious":
             await self._delete(group, m)
             if count >= group.mute_threshold:
+                setting = await self.repo.get_punishment_setting(group.chat_id, "flood")
+                if self.punishments is not None and setting is not None and setting.enabled:
+                    # Владелец настроил наказания за спам — применяем их лестницу.
+                    result = await self.punishments.apply(
+                        group, m.user_id, m.user_name, m.message_id, "flood",
+                        "продолжение флуда", protect=False, delete=False, already_deleted=True,
+                    )
+                    self.flood.reset(m.group_id, m.user_id)
+                    return Verdict.MUTED if (result.muted or result.banned) else Verdict.RESTRICTED
                 await self._mute(group, m)
                 return Verdict.MUTED
             # Пока не пройдена CAPTCHA — сообщения удаляются. Если прошлая

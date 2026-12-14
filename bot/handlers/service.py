@@ -24,7 +24,7 @@ from ..context import AppContext
 from ..rich import mention
 from ..services.cache import TTLCache
 from ..services.ranks import Rank
-from .common import group_invite
+from .common import group_invite, owns_group
 
 log = logging.getLogger(__name__)
 router = Router(name="service")
@@ -82,6 +82,10 @@ class BackupFilter(Filter):
 async def ping(message: Message, bot: Bot, app: AppContext) -> None:
     chat_id, uid = message.chat.id, message.from_user.id
     private = message.chat.type == "private"
+    if not private:
+        group = await app.repo.get_group(chat_id)
+        if group is not None and not owns_group(app, group):
+            raise SkipHandler()
     staff = private or await app.ranks.of(chat_id, uid) > Rank.NONE
     if not private and not app.perms.is_owner(uid):
         if _pauses.get(chat_id):
@@ -122,7 +126,7 @@ class LinkFilter(Filter):
 async def group_link(message: Message, app: AppContext) -> None:
     chat_id, uid = message.chat.id, message.from_user.id
     group = await app.repo.get_group(chat_id)
-    if group is None:
+    if group is None or not owns_group(app, group):
         raise SkipHandler()
     staff = await app.ranks.of(chat_id, uid) > Rank.NONE
     if not staff:
