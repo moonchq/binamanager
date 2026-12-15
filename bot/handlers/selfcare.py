@@ -27,7 +27,7 @@ from ..backup import caption, make_backup
 from ..context import AppContext
 from ..rich import mention
 from ..services.ranks import TITLES, Rank
-from .common import admin_groups, group_invite
+from .common import admin_groups, group_invite, is_main_bot, owns_group
 
 log = logging.getLogger(__name__)
 router = Router(name="selfcare")
@@ -40,7 +40,7 @@ INVITE_TTL = 86400
 class OwnerDM(Filter):
     async def __call__(self, message: Message, app: AppContext) -> bool:
         return (message.chat.type == "private" and message.from_user is not None
-                and app.perms.is_owner(message.from_user.id))
+                and is_main_bot(app) and app.perms.is_owner(message.from_user.id))
 
 
 def _groups_kb(groups) -> InlineKeyboardMarkup:
@@ -114,7 +114,7 @@ def _me_text(app: AppContext, user, groups: int) -> str:
         username=user.username,
         user_id=user.id,
         groups=groups,
-        owner=app.perms.is_owner(user.id),
+        owner=is_main_bot(app) and app.perms.is_owner(user.id),
     )
 
 
@@ -124,7 +124,7 @@ async def _show_me(app: AppContext, chat_id: int, message_id: int | None, user, 
         texts.me_profile(user.full_name, user.username, user.id, len(groups))
         if profile else _me_text(app, user, len(groups))
     )
-    markup = kb.me_back() if profile else kb.me_menu(app.perms.is_owner(user.id))
+    markup = kb.me_back() if profile else kb.me_menu(is_main_bot(app) and app.perms.is_owner(user.id))
     if message_id is None:
         await app.gw.send_message(chat_id, text, markup)
     else:
@@ -160,13 +160,13 @@ async def me_button(cb: CallbackQuery, app: AppContext) -> None:
         await cb.answer(texts.SELF_ONLY_OWNER, show_alert=True)
         return
     if len(parts) == 1:
-        groups = await app.repo.list_groups()
+        groups = [g for g in await app.repo.list_groups() if owns_group(app, g)]
         await app.gw.edit_message(chat_id, mid, texts.self_groups(groups), _groups_kb(groups))
         await cb.answer()
         return
     gid = int(parts[1])
     group = await app.repo.get_group(gid)
-    if group is None:
+    if group is None or not owns_group(app, group):
         await cb.answer("Группа не подключена.", show_alert=True)
         return
     if len(parts) == 2:
@@ -263,7 +263,8 @@ async def admin_menu(message: Message, app: AppContext) -> None:
 
 @router.callback_query(F.data.startswith("ad:"))
 async def admin_button(cb: CallbackQuery, app: AppContext, bot: Bot) -> None:
-    if not app.perms.is_owner(cb.from_user.id) or cb.message is None or cb.message.chat.type != "private":
+    if (not is_main_bot(app) or not app.perms.is_owner(cb.from_user.id)
+            or cb.message is None or cb.message.chat.type != "private"):
         await cb.answer(texts.SELF_ONLY_OWNER, show_alert=True)
         return
     chat_id = cb.message.chat.id

@@ -24,6 +24,7 @@ from .. import texts
 from ..context import AppContext
 from ..services import botmanager
 from ..services.botmanager import BOT_PRICE, validate_token
+from .common import is_main_bot
 
 log = logging.getLogger(__name__)
 router = Router(name="multibots")
@@ -41,6 +42,9 @@ def _private(cb: CallbackQuery) -> bool:
 async def _authorized(cb: CallbackQuery, app: AppContext) -> bool:
     if not _private(cb):
         await cb.answer("Мультиботы доступны в личке с ботом.", show_alert=True)
+        return False
+    if not is_main_bot(app):
+        await cb.answer("Мультиботы доступны только в основном боте Bina.", show_alert=True)
         return False
     if not app.perms.is_owner(cb.from_user.id):
         await cb.answer("Управлять ботами может только владелец бота.", show_alert=True)
@@ -92,7 +96,8 @@ async def mb_new(cb: CallbackQuery, app: AppContext, state: FSMContext) -> None:
 
 @router.message(StateFilter(BotFlow.token), F.chat.type == "private")
 async def mb_token(message: Message, app: AppContext, state: FSMContext) -> None:
-    if message.from_user is None or not app.perms.is_owner(message.from_user.id):
+    if (message.from_user is None or not is_main_bot(app)
+            or not app.perms.is_owner(message.from_user.id)):
         await state.clear()
         return
     token = (message.text or "").strip()
@@ -110,13 +115,21 @@ async def mb_token(message: Message, app: AppContext, state: FSMContext) -> None
     except Exception:  # noqa: BLE001
         pass
     status = await app.gw.send_message(message.chat.id, texts.bot_token_checking())
+    if app.cipher is None:
+        app.tidy.junk(message.chat.id, status)
+        await app.gw.send_message(
+            message.chat.id,
+            texts.bot_token_invalid("Шифрование токенов не настроено."),
+            kb.bot_cancel_kb(),
+        )
+        return
     info, error = await validate_token(token)
     if info is None:
         app.tidy.junk(message.chat.id, status)
         await app.gw.send_message(message.chat.id, texts.bot_token_invalid(error), kb.bot_cancel_kb())
         return
     existing = await app.repo.get_personal_bot_by_token_hash(
-        botmanager.token_hash(token)
+        app.cipher.fingerprint(token)
     )
     if existing is not None:
         app.tidy.junk(message.chat.id, status)

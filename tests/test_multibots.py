@@ -11,7 +11,7 @@ from bot.models import Group
 from bot.services import botmanager
 from bot.services.botmanager import BOT_PRICE, BotInfo, create_personal_bot, delete_personal_bot, set_bot_active
 from bot.services.multibots import MultiBotManager
-from bot.services.secretbox import TokenCipher
+from bot.services.secretbox import TokenCipher, token_hash
 
 from .conftest import GROUP, OWNER, USER
 
@@ -53,6 +53,10 @@ async def test_create_charges_once_and_stores_encrypted_token(env, fake_validate
     assert len(bots) == 1 and bots[0].bot_username == "first_bot"
     assert TOKEN not in bots[0].encrypted_token
     assert env.app.cipher.decrypt(bots[0].encrypted_token) == TOKEN
+    # В БД лежит ключевой отпечаток, а не сам токен и не простой SHA-256.
+    assert bots[0].bot_token_hash == env.app.cipher.fingerprint(TOKEN)
+    assert bots[0].bot_token_hash != token_hash(TOKEN)
+    assert env.app.cipher.verify_fingerprint(TOKEN, bots[0].bot_token_hash)
     tx = await env.app.repo.list_bot_transactions(OWNER)
     assert tx and tx[0].status == "completed" and tx[0].amount == -BOT_PRICE
 
@@ -166,4 +170,20 @@ async def test_manager_handles_bad_state_without_network(env, secret_app):
     assert await manager.start_by_id(row.id) is False
     await manager.stop_by_id(row.id)  # не запущен — просто ничего не делает
     await manager.start_all()
+    assert manager.running_ids() == []
+
+
+async def test_manager_rejects_token_with_foreign_fingerprint(env, secret_app):
+    """Зашифрованный токен есть, но отпечаток не совпадает — бот не запускается."""
+    manager = MultiBotManager(env.app.repo, env.app.cipher, lambda gw, uid: None, lambda: None)
+    row = await env.app.repo.create_personal_bot(
+        owner_id=OWNER,
+        bot_token_hash=env.app.cipher.fingerprint("999:another-token"),
+        bot_name="x",
+        bot_username="x_bot",
+        encrypted_token=env.app.cipher.encrypt(TOKEN),
+        telegram_bot_id=1,
+    )
+    # Проверка отпечатка отсекает подмену до обращения к Telegram.
+    assert await manager.start_by_id(row.id) is False
     assert manager.running_ids() == []

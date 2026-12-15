@@ -103,6 +103,15 @@ def owns_group(app: AppContext, group: Group | None) -> bool:
     if group is None:
         return True
     if group.owner_bot_id is None:
-        main = getattr(app, "main_bot_id", None)
-        return main is None or app.gw.bot_id == main
+        return is_main_bot(app)
     return group.owner_bot_id == app.gw.bot_id
+
+
+def is_main_bot(app: AppContext) -> bool:
+    """Это основной бот Bina, а не персональный мультибот.
+
+    Панель создателя (/a), мультиботы, статистика и копия базы доступны
+    только основному боту. Для тестов и старых запусков, где main_bot_id
+    не задан, бот считается основным."""
+    main = getattr(app, "main_bot_id", None)
+    return main is None or app.gw.bot_id == main

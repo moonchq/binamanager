@@ -1,8 +1,9 @@
 """Бизнес-логика персональных ботов: проверка токена, оплата 310 Luna,
 регистрация, безопасное хранение и возврат средств при сбое.
 
-Токен никогда не пишется в логи. Сравнение дублей идёт по SHA-256-отпечатку,
-а сам токен хранится только в зашифрованном виде (services/secretbox.py).
+Токен никогда не пишется в логи. Дубли ищутся по ключевому HMAC-SHA256
+отпечатку, а сам токен хранится только в зашифрованном виде
+(services/secretbox.py).
 """
 
 from __future__ import annotations
@@ -14,8 +15,6 @@ from dataclasses import dataclass
 from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
 from aiogram.exceptions import TelegramUnauthorizedError
-
-from .secretbox import token_hash
 
 log = logging.getLogger(__name__)
 
@@ -90,7 +89,7 @@ async def create_personal_bot(
     result.info = info
 
     token = token.strip()
-    digest = token_hash(token)
+    digest = app.cipher.fingerprint(token)
     existing = await app.repo.get_personal_bot_by_token_hash(digest)
     if existing is not None:
         result.duplicate = True

@@ -28,7 +28,11 @@ def _derive(master: bytes, label: bytes) -> bytes:
 
 
 def token_hash(token: str) -> str:
-    """Стабильный отпечаток токена для проверки дублей (без секрета внутри)."""
+    """Стабильный отпечаток токена для проверки дублей (без секрета внутри).
+
+    Оставлен для совместимости и для случаев, когда master-ключ недоступен.
+    В рабочем коде используется ключевой отпечаток TokenCipher.fingerprint():
+    по одной базе нельзя проверить догадку о токене без ключа шифрования."""
     return hashlib.sha256(token.strip().encode("utf-8")).hexdigest()
 
 
@@ -46,6 +50,27 @@ class TokenCipher:
         self._master = hashlib.sha256(raw.encode("utf-8")).digest()
         self._enc_key = _derive(self._master, b"bina-enc")
         self._mac_key = _derive(self._master, b"bina-mac")
+        self._id_key = _derive(self._master, b"bina-token-id")
+
+    def fingerprint(self, token: str) -> str:
+        """Ключевой HMAC-SHA256 отпечаток токена.
+
+        В БД попадает только он: по нему можно найти дубль, но нельзя
+        восстановить токен или проверить его без master-ключа."""
+        normalized = token.strip().encode("utf-8")
+        return hmac.new(self._id_key, normalized, hashlib.sha256).hexdigest()
+
+    def verify_fingerprint(self, token: str, fingerprint: str) -> bool:
+        """Совпадает ли токен с сохранённым отпечатком (constant-time).
+
+        Поддерживает старые строки с обычным SHA-256: они могли остаться
+        от предыдущих версий, новые боты всегда пишут ключевой отпечаток."""
+        if not fingerprint:
+            return False
+        current = self.fingerprint(token)
+        legacy = token_hash(token)
+        return (hmac.compare_digest(current, fingerprint)
+                or hmac.compare_digest(legacy, fingerprint))
 
     def _keystream(self, nonce: bytes, size: int) -> bytes:
         out = bytearray()

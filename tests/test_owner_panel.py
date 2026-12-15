@@ -110,3 +110,29 @@ async def test_multibot_ui_creates_paid_bot(world, monkeypatch):
     bots = await app.repo.list_personal_bots(USER)
     assert len(bots) == 1 and bots[0].bot_username == "ui_bot"
     assert await app.repo.luna_balance(USER) == 500 - botmanager.BOT_PRICE
+
+
+async def test_personal_bot_a_has_no_creator_panel(world):
+    """/a в персональном боте — обычная панель групп, без меню создателя."""
+    session, app, feed, message = world
+    app.perms.owner_ids = frozenset({USER})
+    app.main_bot_id = app.gw.bot_id + 1  # этот контекст — персональный бот
+
+    await feed(message(USER, USER, "/a"))
+    rich = [m for m in session.of(SendRichMessage) if m.chat_id == USER]
+    assert all("Панель владельца" not in m.rich_message.html for m in rich)
+
+    # Кнопки панели создателя и мультиботов в таком боте не работают.
+    await feed(_cb("ow:home"))
+    await feed(_cb("mb:new"))
+    assert session.of(EditMessageText) == []
+
+
+async def test_personal_bot_has_no_owner_admin_menu(world):
+    session, app, feed, message = world
+    app.perms.owner_ids = frozenset({USER})
+    app.main_bot_id = app.gw.bot_id + 1
+
+    await feed(message(USER, USER, "/admin"))
+    rich = [m for m in session.of(SendRichMessage) if m.chat_id == USER]
+    assert all("Владелец бота" not in m.rich_message.html for m in rich)

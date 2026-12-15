@@ -41,6 +41,21 @@ def test_token_hash_is_stable_and_not_secret():
     assert TOKEN not in h
 
 
+def test_fingerprint_is_keyed_and_verifiable():
+    cipher = TokenCipher("master-key")
+    fingerprint = cipher.fingerprint(TOKEN)
+    assert len(fingerprint) == 64
+    assert TOKEN not in fingerprint
+    # Отпечаток зависит от ключа: без master-ключа догадку не проверить.
+    assert fingerprint != TokenCipher("other-key").fingerprint(TOKEN)
+    # Новый ключевой отпечаток и старый SHA-256 оба принимаются при проверке.
+    assert cipher.verify_fingerprint(TOKEN, fingerprint)
+    assert cipher.verify_fingerprint("  " + TOKEN + "  ", fingerprint)
+    assert cipher.verify_fingerprint(TOKEN, token_hash(TOKEN))
+    assert not cipher.verify_fingerprint(TOKEN, cipher.fingerprint("999:other"))
+    assert not cipher.verify_fingerprint(TOKEN, "")
+
+
 def test_missing_key_raises():
     with pytest.raises(RuntimeError):
         TokenCipher("", "")

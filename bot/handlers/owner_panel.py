@@ -32,7 +32,7 @@ from ..services.punishments import (
     rules_from_setting,
     VIOLATIONS,
 )
-from .common import admin_groups, can_configure
+from .common import admin_groups, can_configure, is_main_bot
 
 log = logging.getLogger(__name__)
 router = Router(name="owner_panel")
@@ -50,6 +50,9 @@ async def _authorized(cb: CallbackQuery, app: AppContext) -> bool:
     if cb.message is None or cb.message.chat.type != "private":
         await cb.answer("Панель работает только в личке с ботом.", show_alert=True)
         return False
+    if not is_main_bot(app):
+        await cb.answer("Панель создателя доступна только в основном боте Bina.", show_alert=True)
+        return False
     if not app.perms.is_owner(cb.from_user.id):
         await cb.answer("Панель владельца доступна только владельцу бота.", show_alert=True)
         return False
@@ -65,6 +68,9 @@ def _groups(app: AppContext, user_id: int):
 
 
 async def open_owner_hub(app: AppContext, chat_id: int, user_id: int, name: str = "Владелец") -> None:
+    if not is_main_bot(app):
+        log.warning("Попытка открыть панель создателя в персональном боте %s", app.gw.bot_id)
+        return
     groups = await _groups(app, user_id)
     bots = await app.repo.list_personal_bots(user_id)
     balance = await app.repo.luna_balance(user_id)
@@ -524,6 +530,6 @@ async def ow_settings(cb: CallbackQuery, app: AppContext) -> None:
 @router.message(F.chat.type == "private",
                 F.text.func(lambda t: isinstance(t, str) and t.strip().lower() in {"владелец", "панель владельца"}))
 async def owner_word(message: Message, app: AppContext) -> None:
-    if not app.perms.is_owner(message.from_user.id):
+    if not is_main_bot(app) or not app.perms.is_owner(message.from_user.id):
         return
     await open_owner_hub(app, message.chat.id, message.from_user.id, message.from_user.full_name)

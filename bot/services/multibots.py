@@ -72,6 +72,11 @@ class MultiBotManager:
                 await self._notify(row.owner_id, "Токен бота повреждён или изменён ключ шифрования. "
                                                  "Удалите бота и добавьте заново.")
                 return False
+            if not self.cipher.verify_fingerprint(token, row.bot_token_hash):
+                log.warning("Персональный бот %s: отпечаток токена не совпадает", bot_id)
+                await self._notify(row.owner_id, "Токен бота не прошёл проверку отпечатка. "
+                                                 "Удалите бота и добавьте заново.")
+                return False
 
             bot = Bot(token, default=DefaultBotProperties(parse_mode="HTML"))
             bot.session.middleware(RateLimitMiddleware(self.api_rps))
