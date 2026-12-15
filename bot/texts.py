@@ -1169,18 +1169,14 @@ def _added_by(group: Group) -> str:
     return mention(group.added_by, name)
 
 
-def owner_groups_list(rows) -> str:
-    """rows: (group, is_admin)."""
-    if not rows:
+def owner_groups_list(groups) -> str:
+    if not groups:
         return (f"<h4>{ce.PEOPLE} Группы</h4><p>Пока нет групп, где вам доступны настройки.</p>"
                 "<footer>Добавьте бота в группу администратором и нажмите «Подключить группу».</footer>")
-    items = []
-    for group, is_admin in rows:
-        mark = ce.BADGE if is_admin else ce.INFO
-        items.append(
-            f"<li>{mark} {esc(group.title) or group.chat_id}"
-            f"<br>Добавил: {_added_by(group)}</li>"
-        )
+    items = [
+        f"<li>{ce.BADGE} {esc(g.title) or g.chat_id}<br>Добавил: {_added_by(g)}</li>"
+        for g in groups
+    ]
     return (f"<h4>{ce.PEOPLE} Группы</h4>"
             f"<ul>{''.join(items)}</ul>"
             "<footer>Нажмите группу, чтобы открыть её настройки.</footer>")
@@ -1239,8 +1235,7 @@ def owner_punish_saved() -> str:
     return f"{ce.BADGE} Настройки наказаний сохранены."
 
 
-def my_bots(balance: int, bots, price: int, group_counts: dict[int, int] | None = None,
-            show_owner: bool = False) -> str:
+def my_bots(balance: int, bots, price: int, group_counts: dict[int, int] | None = None) -> str:
     counts = group_counts or {}
     if not bots:
         return (
@@ -1252,7 +1247,7 @@ def my_bots(balance: int, bots, price: int, group_counts: dict[int, int] | None 
     items = "".join(
         f"<li>{ce.BADGE if b.is_active else ce.STOP} <b>@{esc(b.bot_username)}</b> · {esc(b.bot_name)}"
         f" · групп: {counts.get(b.id, 0)}"
-        f"{' · владелец: ' + mention(b.owner_id, str(b.owner_id)) if show_owner else ''}"
+        f" · владелец: {mention(b.owner_id, str(b.owner_id))}"
         f"{'' if b.is_active else ' · выключен'}</li>"
         for b in bots
     )
@@ -1388,10 +1383,6 @@ def bot_delete_ask(bot) -> str:
 
 def bot_deleted(username: str) -> str:
     return f"{ce.BADGE} Бот @{esc(username)} удалён."
-
-
-def bot_toggled(username: str, active: bool) -> str:
-    return f"{ce.BADGE} @{esc(username)} " + ("включён." if active else "выключен.")
 
 
 def economy_view(balance: int, price: int, txs) -> str:

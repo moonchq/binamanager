@@ -24,7 +24,6 @@ from .. import texts
 from ..context import AppContext
 from ..services import botmanager
 from ..services.botmanager import BOT_PRICE, validate_token
-from .common import is_main_bot
 
 log = logging.getLogger(__name__)
 router = Router(name="multibots")
@@ -44,7 +43,7 @@ async def _authorized(cb: CallbackQuery, app: AppContext) -> bool:
         await cb.answer("Мультиботы доступны в личке с ботом.", show_alert=True)
         return False
     if not app.perms.is_owner(cb.from_user.id):
-        await cb.answer("Управлять ботами может только создатель этого бота.", show_alert=True)
+        await cb.answer("Мультиботы доступны только создателю основного бота.", show_alert=True)
         return False
     return True
 
@@ -53,30 +52,17 @@ async def _edit(cb: CallbackQuery, app: AppContext, text: str, markup) -> None:
     await app.gw.edit_message(cb.message.chat.id, cb.message.message_id, text, markup)
 
 
-async def _bots_for(app: AppContext, uid: int):
-    main = is_main_bot(app)
-    bots = (await app.repo.list_all_personal_bots() if main
-            else await app.repo.list_personal_bots(uid))
+async def _bots_for(app: AppContext):
+    bots = await app.repo.list_all_personal_bots()
     counts = {b.id: await app.repo.count_bot_groups(b.id) for b in bots}
-    return main, bots, counts
+    return bots, counts
 
 
 async def _home(cb: CallbackQuery, app: AppContext) -> None:
-    uid = cb.from_user.id
-    balance = await app.repo.luna_balance(uid)
-    main, bots, counts = await _bots_for(app, uid)
-    await _edit(cb, app, texts.my_bots(balance, bots, BOT_PRICE, counts, show_owner=main),
+    balance = await app.repo.luna_balance(cb.from_user.id)
+    bots, counts = await _bots_for(app)
+    await _edit(cb, app, texts.my_bots(balance, bots, BOT_PRICE, counts),
                 kb.bots_list_kb(bots))
-
-
-async def _own_bot(app: AppContext, uid: int, bot_id: int):
-    bot = await app.repo.get_personal_bot(bot_id)
-    if bot is None:
-        return None
-    # Основной Bina видит и обслуживает всех ботов, персональный — только своих.
-    if bot.owner_id != uid and not is_main_bot(app):
-        return None
-    return bot
 
 
 @router.callback_query(F.data.in_({"mb:home", "mb:list"}))
@@ -111,7 +97,7 @@ async def mb_token(message: Message, app: AppContext, state: FSMContext) -> None
     token = (message.text or "").strip()
     if token.startswith(("/", "!", ".")):
         await state.clear()
-        _, bots, _ = await _bots_for(app, message.from_user.id)
+        bots, _ = await _bots_for(app)
         await app.gw.send_message(message.chat.id, "Создание отменено. Откройте /a → Мультиботы.",
                                   kb.bots_list_kb(bots))
         return
@@ -197,7 +183,7 @@ async def mb_bot(cb: CallbackQuery, app: AppContext, state: FSMContext) -> None:
     if not await _authorized(cb, app):
         return
     await state.clear()
-    bot = await _own_bot(app, cb.from_user.id, int(cb.data.split(":")[2]))
+    bot = await app.repo.get_personal_bot(int(cb.data.split(":")[2]))
     if bot is None:
         await cb.answer("Бот не найден.", show_alert=True)
         return
@@ -211,13 +197,11 @@ async def mb_bot(cb: CallbackQuery, app: AppContext, state: FSMContext) -> None:
 async def mb_toggle(cb: CallbackQuery, app: AppContext) -> None:
     if not await _authorized(cb, app):
         return
-    bot = await _own_bot(app, cb.from_user.id, int(cb.data.split(":")[2]))
+    bot = await app.repo.get_personal_bot(int(cb.data.split(":")[2]))
     if bot is None:
         await cb.answer("Бот не найден.", show_alert=True)
         return
-    ok, message = await botmanager.set_bot_active(
-        app, bot.owner_id if is_main_bot(app) else cb.from_user.id, bot.id, not bot.is_active
-    )
+    ok, message = await botmanager.set_bot_active(app, bot.owner_id, bot.id, not bot.is_active)
     bot = await app.repo.get_personal_bot(bot.id)
     groups = await app.repo.list_bot_groups(bot.id)
     await _edit(cb, app, texts.bot_panel(bot, len(groups), BOT_PRICE),
@@ -229,7 +213,7 @@ async def mb_toggle(cb: CallbackQuery, app: AppContext) -> None:
 async def mb_groups(cb: CallbackQuery, app: AppContext) -> None:
     if not await _authorized(cb, app):
         return
-    bot = await _own_bot(app, cb.from_user.id, int(cb.data.split(":")[2]))
+    bot = await app.repo.get_personal_bot(int(cb.data.split(":")[2]))
     if bot is None:
         await cb.answer("Бот не найден.", show_alert=True)
         return
@@ -248,7 +232,7 @@ async def mb_group_remove(cb: CallbackQuery, app: AppContext) -> None:
     except ValueError:
         await cb.answer()
         return
-    bot = await _own_bot(app, cb.from_user.id, bot_id)
+    bot = await app.repo.get_personal_bot(bot_id)
     if bot is None:
         await cb.answer("Бот не найден.", show_alert=True)
         return
@@ -262,7 +246,7 @@ async def mb_group_remove(cb: CallbackQuery, app: AppContext) -> None:
 async def mb_delete_ask(cb: CallbackQuery, app: AppContext) -> None:
     if not await _authorized(cb, app):
         return
-    bot = await _own_bot(app, cb.from_user.id, int(cb.data.split(":")[2]))
+    bot = await app.repo.get_personal_bot(int(cb.data.split(":")[2]))
     if bot is None:
         await cb.answer("Бот не найден.", show_alert=True)
         return
@@ -274,21 +258,19 @@ async def mb_delete_ask(cb: CallbackQuery, app: AppContext) -> None:
 async def mb_delete(cb: CallbackQuery, app: AppContext, state: FSMContext) -> None:
     if not await _authorized(cb, app):
         return
-    bot = await _own_bot(app, cb.from_user.id, int(cb.data.split(":")[2]))
+    bot = await app.repo.get_personal_bot(int(cb.data.split(":")[2]))
     if bot is None:
         await cb.answer("Бот не найден.", show_alert=True)
         return
     username = bot.bot_username
-    ok, _ = await botmanager.delete_personal_bot(
-        app, bot.owner_id if is_main_bot(app) else cb.from_user.id, bot.id
-    )
+    ok, _ = await botmanager.delete_personal_bot(app, bot.owner_id, bot.id)
     await state.clear()
     if not ok:
         await cb.answer("Не удалось удалить бота.", show_alert=True)
         return
     balance = await app.repo.luna_balance(cb.from_user.id)
-    main, bots, counts = await _bots_for(app, cb.from_user.id)
+    bots, counts = await _bots_for(app)
     await _edit(cb, app, texts.bot_deleted(username) + "\n\n" +
-                texts.my_bots(balance, bots, BOT_PRICE, counts, show_owner=main),
+                texts.my_bots(balance, bots, BOT_PRICE, counts),
                 kb.bots_list_kb(bots))
     await cb.answer("Бот удалён")

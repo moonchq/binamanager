@@ -820,13 +820,6 @@ class Repository:
                 )
             )
 
-    async def list_punishment_settings(self, group_id: int) -> list[PunishmentSetting]:
-        async with self._sm() as s:
-            rows = await s.scalars(
-                select(PunishmentSetting).where(PunishmentSetting.group_id == group_id)
-            )
-            return list(rows)
-
     async def upsert_punishment_setting(
         self,
         group_id: int,
@@ -923,21 +916,6 @@ class Repository:
                 ).order_by(PunishmentHistory.created_at.desc())
             )
 
-    async def clear_violations(self, group_id: int, user_id: int, violation_kind: str) -> None:
-        now = self.now()
-        async with self._sm() as s, s.begin():
-            await s.execute(
-                delete(PunishmentHistory).where(
-                    PunishmentHistory.group_id == group_id,
-                    PunishmentHistory.user_id == user_id,
-                    PunishmentHistory.violation_kind == violation_kind,
-                    or_(
-                        PunishmentHistory.expires_at.is_(None),
-                        PunishmentHistory.expires_at <= now,
-                    ),
-                )
-            )
-
     # ---------- персональные боты ----------
     async def create_personal_bot(
         self,
@@ -989,16 +967,6 @@ class Repository:
             )
             return list(rows)
 
-    async def list_active_personal_bots(self, owner_id: int) -> list[PersonalBot]:
-        async with self._sm() as s:
-            rows = await s.scalars(
-                select(PersonalBot).where(
-                    PersonalBot.owner_id == owner_id,
-                    PersonalBot.is_active == True,
-                )
-            )
-            return list(rows)
-
     async def list_all_active_personal_bots(self) -> list[PersonalBot]:
         async with self._sm() as s:
             rows = await s.scalars(select(PersonalBot).where(PersonalBot.is_active == True))
@@ -1030,13 +998,6 @@ class Repository:
         async with self._sm() as s, s.begin():
             result = await s.execute(delete(PersonalBot).where(PersonalBot.id == bot_id))
         return (result.rowcount or 0) > 0
-
-    async def bot_has_groups(self, bot_id: int) -> bool:
-        async with self._sm() as s:
-            count = await s.scalar(
-                select(func.count()).select_from(BotGroup).where(BotGroup.bot_id == bot_id)
-            )
-            return bool(count and count > 0)
 
     async def count_bot_groups(self, bot_id: int) -> int:
         async with self._sm() as s:
@@ -1106,26 +1067,6 @@ class Repository:
                 select(BotGroup).where(BotGroup.group_id == group_id)
             )
             return list(rows)
-
-    async def update_bot_group(self, bot_id: int, group_id: int, **fields) -> BotGroup | None:
-        async with self._sm() as s, s.begin():
-            await s.execute(
-                update(BotGroup).where(
-                    BotGroup.bot_id == bot_id,
-                    BotGroup.group_id == group_id,
-                ).values(**fields)
-            )
-        return await self.get_bot_group(bot_id, group_id)
-
-    async def set_bot_group_error(self, bot_id: int, group_id: int, error: str | None) -> None:
-        now = self.now()
-        async with self._sm() as s, s.begin():
-            await s.execute(
-                update(BotGroup).where(
-                    BotGroup.bot_id == bot_id,
-                    BotGroup.group_id == group_id,
-                ).values(last_error=error, updated_at=now)
-            )
 
     # ---------- транзакции создания ботов ----------
     async def create_bot_transaction(

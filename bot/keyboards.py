@@ -625,19 +625,6 @@ def punish_level_kb(group_id: int, kind: str, number: int, current: str,
     return _kb(rows)
 
 
-def owner_saved_kb(group_id: int, kind: str, number: int) -> InlineKeyboardMarkup:
-    return _kb([
-        [_btn("К уровню", ce.WARN, callback_data=f"ow:e:{group_id}:{kind}:{number}"),
-         _btn("К нарушению", ce.LIST, callback_data=f"ow:k:{group_id}:{kind}")],
-    ])
-
-
-def bots_home_kb(price: int, has_bots: bool) -> InlineKeyboardMarkup:
-    rows = [[_btn(f"Создать бота · {price} Luna", ce.PLUS, callback_data="mb:new", style="primary")]]
-    rows.append([_btn("Назад", ce.BACK, callback_data="me:home")])
-    return _kb(rows)
-
-
 def bots_list_kb(bots) -> InlineKeyboardMarkup:
     rows = [[_btn(f"@{b.bot_username}"[:60], ce.BADGE if b.is_active else ce.STOP,
                   callback_data=f"mb:b:{b.id}")] for b in bots]

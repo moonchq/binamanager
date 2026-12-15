@@ -177,7 +177,7 @@ async def test_stats_are_scoped_to_personal_bot(env):
 
 
 async def test_manager_handles_bad_state_without_network(env, secret_app):
-    manager = MultiBotManager(env.app.repo, env.app.cipher, lambda gw, uid: None, lambda: None)
+    manager = MultiBotManager(env.app.repo, env.app.cipher, lambda gw: None, lambda: None)
     assert manager.running_ids() == []
     assert await manager.start_by_id(10_000) is False
 
@@ -193,7 +193,7 @@ async def test_manager_handles_bad_state_without_network(env, secret_app):
 
 async def test_manager_rejects_token_with_foreign_fingerprint(env, secret_app):
     """Зашифрованный токен есть, но отпечаток не совпадает — бот не запускается."""
-    manager = MultiBotManager(env.app.repo, env.app.cipher, lambda gw, uid: None, lambda: None)
+    manager = MultiBotManager(env.app.repo, env.app.cipher, lambda gw: None, lambda: None)
     row = await env.app.repo.create_personal_bot(
         owner_id=OWNER,
         bot_token_hash=env.app.cipher.fingerprint("999:another-token"),

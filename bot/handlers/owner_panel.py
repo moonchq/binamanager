@@ -1,12 +1,12 @@
-"""Панель владельца бота (/a): единый хаб управления Bina.
+"""Панель создателя (/a): единый хаб управления ботом.
 
 Разделы: группы, антимат, анти-18+, антиспам, антиреклама, система наказаний,
 доверенные, журнал, мультиботы, экономика, настройки.
 
 Все кнопки выполняют реальные действия. Доступ к настройкам группы проверяется
 через ranks (владелец/заместитель), поэтому владелец видит только то, что может
-менять. Глобальные разделы (мультиботы, экономика, настройки) — только для
-владельца бота.
+менять. Панель открывается только создателю основного бота (OWNER_IDS) — в
+основном боте и в персональных мультиботах.
 """
 
 from __future__ import annotations
@@ -52,7 +52,7 @@ async def _authorized(cb: CallbackQuery, app: AppContext) -> bool:
         await cb.answer("Панель работает только в личке с ботом.", show_alert=True)
         return False
     if not app.perms.is_owner(cb.from_user.id):
-        await cb.answer("Панель владельца доступна только создателю этого бота.", show_alert=True)
+        await cb.answer("Панель создателя доступна только создателю основного бота.", show_alert=True)
         return False
     return True
 
@@ -66,12 +66,9 @@ def _groups(app: AppContext, user_id: int):
 
 
 async def _home_data(app: AppContext, user_id: int):
-    """Данные главного экрана: группы и боты этого бота + статистика."""
+    """Данные главного экрана: группы, все мультиботы и статистика этого бота."""
     groups = await _groups(app, user_id)
-    if is_main_bot(app):
-        bots = await app.repo.list_all_personal_bots()
-    else:
-        bots = await app.repo.list_personal_bots(user_id)
+    bots = await app.repo.list_all_personal_bots()
     balance = await app.repo.luna_balance(user_id)
     now = app.repo.now()
     bot_id = None if is_main_bot(app) else app.gw.bot_id
@@ -98,8 +95,7 @@ async def _render_home(cb: CallbackQuery, app: AppContext) -> None:
 
 async def _render_groups(cb: CallbackQuery, app: AppContext) -> None:
     groups = await _groups(app, cb.from_user.id)
-    rows = [(g, True) for g in groups]
-    await _edit(cb, app, texts.owner_groups_list(rows), kb.owner_groups_kb(groups))
+    await _edit(cb, app, texts.owner_groups_list(groups), kb.owner_groups_kb(groups))
 
 
 async def _render_group(cb: CallbackQuery, app: AppContext, gid: int) -> bool:

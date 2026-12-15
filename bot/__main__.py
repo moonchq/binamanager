@@ -170,10 +170,13 @@ async def main() -> None:
     dp = build_dispatcher()
 
     # Мультиботы: один процесс обслуживает основной и персональные боты.
-    def _context_for(gw, owner_id: int):
+    # Права владельца везде одни и те же — OWNER_IDS из .env. Покупатель
+    # персонального бота не получает панель создателя (/a): он управляет
+    # только своей группой через обычные админские настройки.
+    def _context_for(gw):
         return build_context(
             repo, gw, cfg.sub_cache_ttl, cfg.sub_negative_ttl,
-            frozenset({owner_id}), app.ads.inspector, app.vision,
+            cfg.owner_ids, app.ads.inspector, app.vision,
         )
 
     app.main_bot_id = me.id

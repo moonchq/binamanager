@@ -89,7 +89,7 @@ class MultiBotManager:
                 return False
 
             gw = AiogramGateway(bot, me.id, me.username or "")
-            app = self._context_factory(gw, row.owner_id)
+            app = self._context_factory(gw)
             app.main_bot_id = self.main_bot_id
             app.multibots = self
             app.cipher = self.cipher

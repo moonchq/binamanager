@@ -13,6 +13,7 @@ from bot.services.secretbox import TokenCipher
 from bot.services import botmanager
 from bot.handlers import multibots as multibot_handler
 
+from .conftest import OWNER
 from .test_e2e import GROUP, USER, world
 
 
@@ -124,10 +125,10 @@ async def test_multibot_ui_creates_paid_bot(world, monkeypatch):
     assert await app.repo.luna_balance(USER) == 500 - botmanager.BOT_PRICE
 
 
-async def test_personal_bot_creator_gets_scoped_panel(world):
-    """В персональном боте /a открывает панель только его создателю."""
+async def test_main_creator_gets_panel_in_personal_bot(world):
+    """В персональном боте /a открывается создателю основного бота."""
     session, app, feed, message = world
-    app.perms.owner_ids = frozenset({USER})
+    app.perms.owner_ids = frozenset({USER})  # OWNER_IDS основного бота
     app.main_bot_id = app.gw.bot_id + 1  # этот контекст — персональный бот
     assert await app.repo.luna_credit(USER, 500, "test")
 
@@ -136,20 +137,25 @@ async def test_personal_bot_creator_gets_scoped_panel(world):
     assert rich and "Панель создателя" in rich[-1].rich_message.html
     assert f"@{app.bot_username}" in rich[-1].rich_message.html
 
-    # Панель и мультиботы доступны создателю этого бота.
+    # Панель и мультиботы доступны создателю основного бота.
     await feed(_cb("ow:home"))
     assert session.of(EditMessageText)
     await feed(_cb("mb:home"))
     assert "Мультиботы" in session.of(EditMessageText)[-1].rich_message.html
 
 
-async def test_personal_bot_non_owner_has_no_creator_panel(world):
+async def test_personal_bot_buyer_has_no_creator_panel(world):
+    """Покупатель персонального бота не входит в OWNER_IDS и панель не видит."""
     session, app, feed, message = world
-    app.perms.owner_ids = frozenset()  # USER не создатель этого бота
+    app.perms.owner_ids = frozenset({OWNER})  # создатель Bina — другой человек
     app.main_bot_id = app.gw.bot_id + 1
     await feed(message(USER, USER, "/a"))
     rich = [m for m in session.of(SendRichMessage) if m.chat_id == USER]
     assert all("Панель создателя" not in m.rich_message.html for m in rich)
+
+    await feed(_cb("ow:home"))
+    await feed(_cb("mb:home"))
+    assert session.of(EditMessageText) == []
 
 
 async def test_personal_bot_has_no_owner_admin_menu(world):
