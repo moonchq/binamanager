@@ -16,7 +16,7 @@ from aiogram.types import Message
 from .. import keyboards as kb
 from .. import texts
 from ..context import AppContext
-from .common import admin_groups, can_configure, is_main_bot
+from .common import admin_groups, can_configure
 
 log = logging.getLogger(__name__)
 router = Router(name="admin_menu")
@@ -66,9 +66,9 @@ async def _from_group(message: Message, app: AppContext) -> None:
 
 
 async def _from_private(message: Message, app: AppContext) -> None:
-    # Панель создателя — только в основном боте Bina. Персональные мультиботы
-    # работают как обычные боты: /a открывает панель групп, а не меню создателя.
-    if is_main_bot(app) and app.perms.is_owner(message.from_user.id):
+    # Создатель бота (в основном Bina или в персональном мультиботе) получает
+    # панель управления. Данные панели ограничены группами этого бота.
+    if app.perms.is_owner(message.from_user.id):
         from .owner_panel import open_owner_hub
         await open_owner_hub(app, message.chat.id, message.from_user.id, message.from_user.full_name)
         return

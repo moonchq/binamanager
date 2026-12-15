@@ -13,7 +13,7 @@ from bot.services.botmanager import BOT_PRICE, BotInfo, create_personal_bot, del
 from bot.services.multibots import MultiBotManager
 from bot.services.secretbox import TokenCipher, token_hash
 
-from .conftest import GROUP, OWNER, USER
+from .conftest import GROUP, GROUP2, OWNER, USER
 
 TOKEN = "123456789:AAH-very-secret-token-value_1234567890"
 TOKEN2 = "987654321:BBH-another-secret-token_0987654321"
@@ -156,6 +156,24 @@ async def test_bot_cannot_manage_foreign_group(env):
     assert not owns_group(app, old)
     assert not owns_group(app, own)
     assert owns_group(app, Group(chat_id=-1004, title="p", owner_bot_id=700))
+
+
+async def test_stats_are_scoped_to_personal_bot(env):
+    await env.app.repo.register_group(GROUP, "own", owner_bot_id=700)
+    await env.app.repo.register_group(GROUP2, "foreign", owner_bot_id=777)
+    await env.app.repo.note_member(GROUP, 1, "A")
+    await env.app.repo.note_member(GROUP2, 2, "B")
+    await env.app.repo.mark_started(1)
+    await env.app.repo.mark_started(2)
+
+    own = await env.app.repo.bot_stats(0, 0, bot_id=700)
+    assert own["groups"] == 1
+    assert own["users"] == 1
+    assert own["active"] == 1
+
+    all_groups = await env.app.repo.bot_stats(0, 0)
+    assert all_groups["groups"] >= 2
+    assert all_groups["users"] >= 2
 
 
 async def test_manager_handles_bad_state_without_network(env, secret_app):

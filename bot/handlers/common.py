@@ -45,7 +45,10 @@ async def connect_group(app: AppContext, chat_id: int, title: str, user_id: int,
     """Подключить группу. Кто подключил впервые и не владелец — становится
     заместителем, чтобы сразу открыть настройки."""
     is_new = await app.repo.get_group(chat_id) is None
-    group = await app.repo.register_group(chat_id, title, owner_bot_id=app.gw.bot_id)
+    group = await app.repo.register_group(
+        chat_id, title, owner_bot_id=app.gw.bot_id,
+        added_by=user_id, added_by_name=name,
+    )
     if is_new and await app.ranks.of(chat_id, user_id, fresh=True) < REQUIRED["settings"]:
         await app.repo.set_rank(chat_id, user_id, Rank.DEPUTY, user_id, name=name)
     # Группа, подключённая персональным ботом, привязывается к нему в bot_groups.
@@ -110,8 +113,9 @@ def owns_group(app: AppContext, group: Group | None) -> bool:
 def is_main_bot(app: AppContext) -> bool:
     """Это основной бот Bina, а не персональный мультибот.
 
-    Панель создателя (/a), мультиботы, статистика и копия базы доступны
-    только основному боту. Для тестов и старых запусков, где main_bot_id
-    не задан, бот считается основным."""
+    /a и панель создателя есть у каждого бота, но данные ограничены его
+    группами. Глобальные инструменты Bina — /admin, общая статистика и
+    копия базы — доступны только основному боту. Для тестов и старых
+    запусков, где main_bot_id не задан, бот считается основным."""
     main = getattr(app, "main_bot_id", None)
     return main is None or app.gw.bot_id == main

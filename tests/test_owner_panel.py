@@ -1,4 +1,4 @@
-"""Панель владельца /a: навигация, переключатели и редактор наказаний."""
+"""Панель создателя /a: навигация, переключатели и редактор наказаний."""
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ async def test_owner_panel_home_and_group_toggle(world):
 
     await feed(message(USER, USER, "/a"))
     rich = [m for m in session.of(SendRichMessage) if m.chat_id == USER]
-    assert rich and "Панель владельца" in rich[-1].rich_message.html
+    assert rich and "Панель создателя" in rich[-1].rich_message.html
 
     await feed(_cb("ow:g"))
     edits = session.of(EditMessageText)
@@ -83,7 +83,19 @@ async def test_non_owner_sees_regular_flow(world):
     app.perms.owner_ids = frozenset()
     await feed(message(USER, USER, "/a"))
     rich = [m for m in session.of(SendRichMessage) if m.chat_id == USER]
-    assert all("Панель владельца" not in m.rich_message.html for m in rich)
+    assert all("Панель создателя" not in m.rich_message.html for m in rich)
+
+
+async def test_owner_groups_list_shows_who_added_bot(world):
+    session, app, feed, message = world
+    app.perms.owner_ids = frozenset({USER})
+    session.statuses[(GROUP, USER)] = "creator"
+    await app.repo.update_group(GROUP, added_by=USER, added_by_name="Иван")
+
+    await feed(message(USER, USER, "/a"))
+    await feed(_cb("ow:g"))
+    html = session.of(EditMessageText)[-1].rich_message.html
+    assert "Добавил" in html and "Иван" in html
 
 
 async def test_multibot_ui_creates_paid_bot(world, monkeypatch):
@@ -112,20 +124,32 @@ async def test_multibot_ui_creates_paid_bot(world, monkeypatch):
     assert await app.repo.luna_balance(USER) == 500 - botmanager.BOT_PRICE
 
 
-async def test_personal_bot_a_has_no_creator_panel(world):
-    """/a в персональном боте — обычная панель групп, без меню создателя."""
+async def test_personal_bot_creator_gets_scoped_panel(world):
+    """В персональном боте /a открывает панель только его создателю."""
     session, app, feed, message = world
     app.perms.owner_ids = frozenset({USER})
     app.main_bot_id = app.gw.bot_id + 1  # этот контекст — персональный бот
+    assert await app.repo.luna_credit(USER, 500, "test")
 
     await feed(message(USER, USER, "/a"))
     rich = [m for m in session.of(SendRichMessage) if m.chat_id == USER]
-    assert all("Панель владельца" not in m.rich_message.html for m in rich)
+    assert rich and "Панель создателя" in rich[-1].rich_message.html
+    assert f"@{app.bot_username}" in rich[-1].rich_message.html
 
-    # Кнопки панели создателя и мультиботов в таком боте не работают.
+    # Панель и мультиботы доступны создателю этого бота.
     await feed(_cb("ow:home"))
-    await feed(_cb("mb:new"))
-    assert session.of(EditMessageText) == []
+    assert session.of(EditMessageText)
+    await feed(_cb("mb:home"))
+    assert "Мультиботы" in session.of(EditMessageText)[-1].rich_message.html
+
+
+async def test_personal_bot_non_owner_has_no_creator_panel(world):
+    session, app, feed, message = world
+    app.perms.owner_ids = frozenset()  # USER не создатель этого бота
+    app.main_bot_id = app.gw.bot_id + 1
+    await feed(message(USER, USER, "/a"))
+    rich = [m for m in session.of(SendRichMessage) if m.chat_id == USER]
+    assert all("Панель создателя" not in m.rich_message.html for m in rich)
 
 
 async def test_personal_bot_has_no_owner_admin_menu(world):

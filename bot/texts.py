@@ -1142,17 +1142,31 @@ def admin_menu(stats: dict[str, int], uptime: float, memory_mb: float | None, db
 # =====================================================================
 # Панель владельца (/a) и мультиботы
 # =====================================================================
-def owner_home(name: str, groups: int, bots: int, balance: int) -> str:
+def owner_home(name: str, groups: int, bots: int, balance: int,
+               stats: dict[str, int] | None = None,
+               bot_username: str | None = None) -> str:
+    stats = stats or {}
+    target = f"@{esc(bot_username)}" if bot_username else "Bina"
     return (
-        f"<h3>{ce.LOCK} Панель владельца</h3>"
-        f"<p>{esc(name)}, здесь собрано всё управление Bina.</p>"
+        f"<h3>{ce.LOCK} Панель создателя</h3>"
+        f"<p>{esc(name)}, управление ботом <b>{target}</b>.</p>"
         "<table bordered compact>"
         f"<tr><td>{ce.PEOPLE} Групп</td><td>{groups}</td></tr>"
-        f"<tr><td>{ce.SHIELD} Моих ботов</td><td>{bots}</td></tr>"
+        f"<tr><td>{ce.SHIELD} Ботов</td><td>{bots}</td></tr>"
         f"<tr><td>{ce.BADGE} Luna</td><td><b>{balance}</b></td></tr>"
+        f"<tr><td>{ce.PERSON} Пользователей</td><td>{stats.get('users', 0)}</td></tr>"
+        f"<tr><td>{ce.GAUGE} Активных за 30 дней</td><td>{stats.get('active', 0)}</td></tr>"
+        f"<tr><td>{ce.WARN} Предупреждений за 24 ч</td><td>{stats.get('warns', 0)}</td></tr>"
         "</table>"
         "<footer>Выберите раздел. Все действия выполняются сразу и сохраняются.</footer>"
     )
+
+
+def _added_by(group: Group) -> str:
+    if group.added_by is None:
+        return "неизвестно"
+    name = group.added_by_name or str(group.added_by)
+    return mention(group.added_by, name)
 
 
 def owner_groups_list(rows) -> str:
@@ -1163,7 +1177,10 @@ def owner_groups_list(rows) -> str:
     items = []
     for group, is_admin in rows:
         mark = ce.BADGE if is_admin else ce.INFO
-        items.append(f"<li>{mark} {esc(group.title) or group.chat_id}</li>")
+        items.append(
+            f"<li>{mark} {esc(group.title) or group.chat_id}"
+            f"<br>Добавил: {_added_by(group)}</li>"
+        )
     return (f"<h4>{ce.PEOPLE} Группы</h4>"
             f"<ul>{''.join(items)}</ul>"
             "<footer>Нажмите группу, чтобы открыть её настройки.</footer>")
@@ -1180,6 +1197,7 @@ def owner_group_hub(group: Group, trusted: int, bots: int, log_on: bool) -> str:
         f"<tr><td>{ce.PERSON} Доверенных</td><td>{trusted}</td></tr>"
         f"<tr><td>{ce.LIST} Журнал</td><td>{_on(log_on)}</td></tr>"
         f"<tr><td>{ce.PEOPLE} Ботов в группе</td><td>{bots}</td></tr>"
+        f"<tr><td>{ce.PERSON} Добавил</td><td>{_added_by(group)}</td></tr>"
         "</table>"
         "<footer>Переключайте модули и настройте наказания для каждого нарушения.</footer>"
     )
@@ -1221,24 +1239,63 @@ def owner_punish_saved() -> str:
     return f"{ce.BADGE} Настройки наказаний сохранены."
 
 
-def my_bots(balance: int, bots, price: int) -> str:
+def my_bots(balance: int, bots, price: int, group_counts: dict[int, int] | None = None,
+            show_owner: bool = False) -> str:
+    counts = group_counts or {}
     if not bots:
         return (
-            f"<h3>{ce.SHIELD} Мои боты</h3>"
-            f"<p>У вас пока нет персональных ботов.</p>"
+            f"<h3>{ce.SHIELD} Мультиботы</h3>"
+            f"<p>Пока нет персональных ботов.</p>"
             f"<p>Создание одного бота стоит <b>{price} Luna</b>. Баланс: <b>{balance}</b>.</p>"
             "<footer>Бот получит свой токен, группы и отдельную панель управления.</footer>"
         )
     items = "".join(
         f"<li>{ce.BADGE if b.is_active else ce.STOP} <b>@{esc(b.bot_username)}</b> · {esc(b.bot_name)}"
+        f" · групп: {counts.get(b.id, 0)}"
+        f"{' · владелец: ' + mention(b.owner_id, str(b.owner_id)) if show_owner else ''}"
         f"{'' if b.is_active else ' · выключен'}</li>"
         for b in bots
     )
     return (
-        f"<h3>{ce.SHIELD} Мои боты</h3>"
+        f"<h3>{ce.SHIELD} Мультиботы</h3>"
         f"<p>Баланс: <b>{balance}</b> · создание нового бота: <b>{price} Luna</b>.</p>"
         f"<ul>{items}</ul>"
         "<footer>У каждого бота свои настройки и группы.</footer>"
+    )
+
+
+def owner_stats(stats: dict[str, int], uptime: float, memory_mb: float | None,
+                db_mb: float | None, bot_username: str | None = None) -> str:
+    def n(key: str) -> int:
+        return stats.get(key, 0)
+
+    system = f"работаю {_uptime(uptime)}"
+    if memory_mb is not None:
+        system += f" · память {memory_mb:.0f} МБ"
+    if db_mb is not None:
+        system += f" · база {db_mb:.1f} МБ"
+    target = f"@{esc(bot_username)}" if bot_username else "Bina"
+    rows = [
+        ("Групп подключено", n("groups")),
+        ("Пользователей", n("users")),
+        ("Писали за 30 дней", n("active")),
+        ("Предупреждений за 24 ч", n("warns")),
+    ]
+    day = [
+        ("Мутов", n("mod_mute") + n("mute")),
+        ("Банов", n("mod_ban")),
+        ("Киков", n("mod_kick")),
+        ("Рекламы удалено", n("ad")),
+        ("CAPTCHA", n("captcha") + n("captcha_failed")),
+    ]
+    table = "".join(f"<tr><td>{t}</td><td>{v}</td></tr>" for t, v in rows)
+    table24 = "".join(f"<tr><td>{t}</td><td>{v}</td></tr>" for t, v in day)
+    return (
+        f"<h4>{ce.GAUGE} Статистика {target}</h4>"
+        f"<table bordered striped compact>{table}</table>"
+        f"<p><b>За 24 часа</b></p>"
+        f"<table bordered striped compact>{table24}</table>"
+        f"<footer>{system}</footer>"
     )
 
 

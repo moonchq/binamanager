@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import logging
+import time
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
@@ -50,11 +51,8 @@ async def _authorized(cb: CallbackQuery, app: AppContext) -> bool:
     if cb.message is None or cb.message.chat.type != "private":
         await cb.answer("Панель работает только в личке с ботом.", show_alert=True)
         return False
-    if not is_main_bot(app):
-        await cb.answer("Панель создателя доступна только в основном боте Bina.", show_alert=True)
-        return False
     if not app.perms.is_owner(cb.from_user.id):
-        await cb.answer("Панель владельца доступна только владельцу бота.", show_alert=True)
+        await cb.answer("Панель владельца доступна только создателю этого бота.", show_alert=True)
         return False
     return True
 
@@ -67,25 +65,34 @@ def _groups(app: AppContext, user_id: int):
     return admin_groups(app, user_id)
 
 
-async def open_owner_hub(app: AppContext, chat_id: int, user_id: int, name: str = "Владелец") -> None:
-    if not is_main_bot(app):
-        log.warning("Попытка открыть панель создателя в персональном боте %s", app.gw.bot_id)
-        return
+async def _home_data(app: AppContext, user_id: int):
+    """Данные главного экрана: группы и боты этого бота + статистика."""
     groups = await _groups(app, user_id)
-    bots = await app.repo.list_personal_bots(user_id)
+    if is_main_bot(app):
+        bots = await app.repo.list_all_personal_bots()
+    else:
+        bots = await app.repo.list_personal_bots(user_id)
     balance = await app.repo.luna_balance(user_id)
+    now = app.repo.now()
+    bot_id = None if is_main_bot(app) else app.gw.bot_id
+    stats = await app.repo.bot_stats(now - 86400, now - 30 * 86400, bot_id=bot_id)
+    return groups, bots, balance, stats
+
+
+async def open_owner_hub(app: AppContext, chat_id: int, user_id: int, name: str = "Владелец") -> None:
+    groups, bots, balance, stats = await _home_data(app, user_id)
     await app.gw.send_message(
         chat_id,
-        texts.owner_home(name, len(groups), len(bots), balance),
+        texts.owner_home(name, len(groups), len(bots), balance, stats, app.bot_username),
         kb.owner_home_kb(),
     )
 
 
 async def _render_home(cb: CallbackQuery, app: AppContext) -> None:
-    groups = await _groups(app, cb.from_user.id)
-    bots = await app.repo.list_personal_bots(cb.from_user.id)
-    balance = await app.repo.luna_balance(cb.from_user.id)
-    await _edit(cb, app, texts.owner_home(cb.from_user.full_name, len(groups), len(bots), balance),
+    groups, bots, balance, stats = await _home_data(app, cb.from_user.id)
+    await _edit(cb, app,
+                texts.owner_home(cb.from_user.full_name, len(groups), len(bots), balance,
+                                 stats, app.bot_username),
                 kb.owner_home_kb())
 
 
@@ -521,15 +528,22 @@ async def ow_economy(cb: CallbackQuery, app: AppContext) -> None:
 async def ow_settings(cb: CallbackQuery, app: AppContext) -> None:
     if not await _authorized(cb, app):
         return
-    from .selfcare import _admin_text
+    from .selfcare import _memory_mb
 
-    await _edit(cb, app, await _admin_text(app), kb.owner_settings_kb())
+    now = app.repo.now()
+    bot_id = None if is_main_bot(app) else app.gw.bot_id
+    stats = await app.repo.bot_stats(now - 86400, now - 30 * 86400, bot_id=bot_id)
+    db_mb = app.db_path.stat().st_size / 2**20 if app.db_path and app.db_path.exists() else None
+    await _edit(cb, app,
+                texts.owner_stats(stats, time.monotonic() - app.started, _memory_mb(),
+                                  db_mb, app.bot_username),
+                kb.owner_settings_kb(is_main_bot(app)))
     await cb.answer()
 
 
 @router.message(F.chat.type == "private",
                 F.text.func(lambda t: isinstance(t, str) and t.strip().lower() in {"владелец", "панель владельца"}))
 async def owner_word(message: Message, app: AppContext) -> None:
-    if not is_main_bot(app) or not app.perms.is_owner(message.from_user.id):
+    if not app.perms.is_owner(message.from_user.id):
         return
     await open_owner_hub(app, message.chat.id, message.from_user.id, message.from_user.full_name)

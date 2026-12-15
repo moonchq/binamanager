@@ -44,6 +44,9 @@ class Group(Base):
     perms: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Какой бот управляет группой: NULL — основной бот (для старых данных).
     owner_bot_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # Кто подключил группу (ID и имя на момент подключения).
+    added_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    added_by_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[int] = mapped_column(BigInteger, default=0)
 
 

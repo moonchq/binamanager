@@ -501,7 +501,7 @@ def owner_home_kb() -> InlineKeyboardMarkup:
          _btn("Журнал", ce.LIST, callback_data="ow:journal")],
         [_btn("Мультиботы", ce.SHIELD, callback_data="mb:home"),
          _btn("Экономика", ce.BADGE, callback_data="ow:eco")],
-        [_btn("Настройки бота", ce.GEAR, callback_data="ow:set"),
+        [_btn("Статистика", ce.GAUGE, callback_data="ow:set"),
          _btn("Мои группы", ce.BACK, callback_data="pg")],
     ])
 
@@ -687,13 +687,14 @@ def owner_economy_kb() -> InlineKeyboardMarkup:
     ])
 
 
-def owner_settings_kb() -> InlineKeyboardMarkup:
-    return _kb([
-        [_btn("Статистика", ce.GAUGE, callback_data="ad:menu"),
-         _btn("Копия базы", ce.LIST, callback_data="ad:backup")],
-        [_btn("Мультиботы", ce.SHIELD, callback_data="mb:home"),
-         _btn("Назад", ce.BACK, callback_data="ow:home")],
-    ])
+def owner_settings_kb(main: bool = True) -> InlineKeyboardMarkup:
+    rows = [[_btn("Обновить", ce.GAUGE, callback_data="ow:set")]]
+    if main:
+        rows.append([_btn("Общая статистика", ce.GAUGE, callback_data="ad:menu"),
+                     _btn("Копия базы", ce.LIST, callback_data="ad:backup")])
+    rows.append([_btn("Мультиботы", ce.SHIELD, callback_data="mb:home"),
+                 _btn("Назад", ce.BACK, callback_data="ow:home")])
+    return _kb(rows)
 
 
 def owner_pick_group_kb(prefix: str, groups) -> InlineKeyboardMarkup:

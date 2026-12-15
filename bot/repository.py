@@ -59,6 +59,8 @@ GROUP_FIELDS = {
     "warn_mute_minutes",
     "log_chat_id",
     "owner_bot_id",
+    "added_by",
+    "added_by_name",
 }
 
 
@@ -93,16 +95,23 @@ class Repository:
         self._groups[chat_id] = group
         return group
 
-    async def register_group(self, chat_id: int, title: str, owner_bot_id: int | None = None) -> Group:
+    async def register_group(self, chat_id: int, title: str, owner_bot_id: int | None = None,
+                             added_by: int | None = None,
+                             added_by_name: str | None = None) -> Group:
         async with self._sm() as s, s.begin():
             group = await s.get(Group, chat_id)
             if group is None:
-                group = Group(chat_id=chat_id, title=title, owner_bot_id=owner_bot_id, created_at=self.now())
+                group = Group(chat_id=chat_id, title=title, owner_bot_id=owner_bot_id,
+                              added_by=added_by, added_by_name=(added_by_name or "")[:128] or None,
+                              created_at=self.now())
                 s.add(group)
             else:
                 group.title = title
                 if owner_bot_id is not None and group.owner_bot_id is None:
                     group.owner_bot_id = owner_bot_id
+                if added_by is not None and group.added_by is None:
+                    group.added_by = added_by
+                    group.added_by_name = (added_by_name or "")[:128] or None
         self._groups.pop(chat_id, None)
         return await self.get_group(chat_id)  # type: ignore[return-value]
 
@@ -486,21 +495,56 @@ class Repository:
             return int(await s.scalar(q) or 0)
 
     # ---------- статистика бота (админ-меню владельца) ----------
-    async def bot_stats(self, since: int, active_since: int) -> dict[str, int]:
-        """Цифры по всем группам: сколько групп, кто запускал бота, активные люди,
-        наказания с момента since по видам."""
+    async def bot_stats(self, since: int, active_since: int,
+                        bot_id: int | None = None) -> dict[str, int]:
+        """Цифры по группам: сколько групп, люди, активные, наказания.
+
+        bot_id=None — все группы (панель основного Bina). Иначе — только
+        группы этого персонального бота, чтобы мультибот не показывал
+        статистику чужих групп."""
         async with self._sm() as s:
-            out = {
-                "groups": int(await s.scalar(select(func.count()).select_from(Group)) or 0),
-                "users": int(await s.scalar(select(func.count()).select_from(BotUser)) or 0),
-                "active": int(await s.scalar(
-                    select(func.count(func.distinct(GroupMember.user_id))).where(GroupMember.last_seen >= active_since)
-                ) or 0),
-                "warns": int(await s.scalar(select(func.count()).select_from(Warn).where(Warn.created_at >= since))
-                             or 0),
-            }
-            rows = await s.execute(select(Punishment.kind, func.count()).where(Punishment.created_at >= since)
-                                   .group_by(Punishment.kind))
+            if bot_id is None:
+                out = {
+                    "groups": int(await s.scalar(select(func.count()).select_from(Group)) or 0),
+                    "users": int(await s.scalar(select(func.count()).select_from(BotUser)) or 0),
+                    "active": int(await s.scalar(
+                        select(func.count(func.distinct(GroupMember.user_id)))
+                        .where(GroupMember.last_seen >= active_since)
+                    ) or 0),
+                    "warns": int(await s.scalar(
+                        select(func.count()).select_from(Warn).where(Warn.created_at >= since)
+                    ) or 0),
+                }
+                rows = await s.execute(
+                    select(Punishment.kind, func.count())
+                    .where(Punishment.created_at >= since)
+                    .group_by(Punishment.kind)
+                )
+            else:
+                groups = select(Group.chat_id).where(Group.owner_bot_id == bot_id)
+                out = {
+                    "groups": int(await s.scalar(
+                        select(func.count()).select_from(Group).where(Group.owner_bot_id == bot_id)
+                    ) or 0),
+                    "users": int(await s.scalar(
+                        select(func.count(func.distinct(GroupMember.user_id)))
+                        .where(GroupMember.group_id.in_(groups))
+                    ) or 0),
+                    "active": int(await s.scalar(
+                        select(func.count(func.distinct(GroupMember.user_id)))
+                        .where(GroupMember.group_id.in_(groups),
+                               GroupMember.last_seen >= active_since)
+                    ) or 0),
+                    "warns": int(await s.scalar(
+                        select(func.count()).select_from(Warn)
+                        .where(Warn.group_id.in_(groups), Warn.created_at >= since)
+                    ) or 0),
+                }
+                rows = await s.execute(
+                    select(Punishment.kind, func.count())
+                    .where(Punishment.group_id.in_(groups), Punishment.created_at >= since)
+                    .group_by(Punishment.kind)
+                )
             for kind, n in rows.all():
                 out[kind] = int(n)
         return out
@@ -960,6 +1004,12 @@ class Repository:
             rows = await s.scalars(select(PersonalBot).where(PersonalBot.is_active == True))
             return list(rows)
 
+    async def list_all_personal_bots(self) -> list[PersonalBot]:
+        """Все персональные боты — для панели создателя основного Bina."""
+        async with self._sm() as s:
+            rows = await s.scalars(select(PersonalBot).order_by(PersonalBot.created_at))
+            return list(rows)
+
     async def update_personal_bot(
         self,
         bot_id: int,
@@ -987,6 +1037,12 @@ class Repository:
                 select(func.count()).select_from(BotGroup).where(BotGroup.bot_id == bot_id)
             )
             return bool(count and count > 0)
+
+    async def count_bot_groups(self, bot_id: int) -> int:
+        async with self._sm() as s:
+            return int(await s.scalar(
+                select(func.count()).select_from(BotGroup).where(BotGroup.bot_id == bot_id)
+            ) or 0)
 
     # ---------- группы персональных ботов ----------
     async def add_bot_group(
