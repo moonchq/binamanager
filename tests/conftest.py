@@ -56,6 +56,8 @@ class FakeGateway:
     member_calls: int = 0
     sticker_titles: dict[str, str] = field(default_factory=dict)
     files: dict[str, bytes] = field(default_factory=dict)
+    member_counts: dict[int, int] = field(default_factory=dict)
+    sent_media: list[tuple[int, str, str, str | None]] = field(default_factory=list)
     _next_id: int = 1000
 
     def set_status(self, chat_id: int, user_id: int, status: str) -> None:
@@ -134,6 +136,15 @@ class FakeGateway:
     async def download_file(self, file_id: str) -> bytes | None:
         return self.files.get(file_id)
 
+    async def send_media(self, chat_id: int, kind: str, file_id: str,
+                         caption: str | None = None) -> int | None:
+        self.sent_media.append((chat_id, kind, file_id, caption))
+        self._next_id += 1
+        return self._next_id
+
+    async def get_member_count(self, chat_id: int) -> int | None:
+        return self.member_counts.get(chat_id)
+
     # помощники для проверок
     def sent_to(self, chat_id: int) -> list[tuple[int, str, object]]:
         return [s for s in self.sent if s[0] == chat_id]
@@ -176,7 +187,8 @@ async def make_app(
     flood = FloodTracker()
     captcha = CaptchaService(repo, gw, clock=clock)
     guard = GroupGuard(repo, gw, subs, perms, flood, captcha, clock=clock, mono=clock)
-    app = AppContext(repo=repo, gw=gw, perms=perms, subs=subs, flood=flood, captcha=captcha, guard=guard)
+    app = AppContext(repo=repo, gw=gw, perms=perms, subs=subs, flood=flood, captcha=captcha, guard=guard,
+                     dev_id=OWNER)
     app._engine = engine  # type: ignore[attr-defined]
     return app
 

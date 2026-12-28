@@ -21,9 +21,17 @@ from aiogram.methods import (
     GetChat,
     GetChatAdministrators,
     GetChatMember,
+    GetChatMemberCount,
     GetMe,
+    SendAnimation,
+    SendAudio,
     SendDocument,
     SendInvoice,
+    SendPhoto,
+    SendSticker,
+    SendVideo,
+    SendVideoNote,
+    SendVoice,
     RestrictChatMember,
     SendMessage,
     SendRichMessage,
@@ -78,6 +86,7 @@ class FakeSession(BaseSession):
         self.reject_rich = False
         self.chats: dict[int, tuple[str, str, str | None]] = {}
         self.migrated: dict[int, int] = {}
+        self.member_counts: dict[int, int] = {}
         self._mid = 500
 
     async def make_request(self, bot, method, timeout=None):
@@ -110,7 +119,10 @@ class FakeSession(BaseSession):
                 is_revoked=False, name=method.name, member_limit=method.member_limit)
         if isinstance(method, GetMe):
             return User(id=BOT_ID, is_bot=True, first_name="Bot", username="testbot")
-        if isinstance(method, (SendRichMessage, SendMessage, SendDocument, SendInvoice)):
+        if isinstance(method, GetChatMemberCount):
+            return self.member_counts.get(method.chat_id, 0)
+        if isinstance(method, (SendRichMessage, SendMessage, SendDocument, SendInvoice, SendPhoto, SendVideo,
+                               SendAnimation, SendVoice, SendAudio, SendSticker, SendVideoNote)):
             self._mid += 1
             ctype = "private" if method.chat_id > 0 else "supergroup"
             return Message(message_id=self._mid, date=dt.datetime.now(), chat=Chat(id=method.chat_id, type=ctype))
@@ -150,7 +162,7 @@ async def world(tmp_path):
     bot = Bot("123456:TEST", session=session)
     engine = await create_engine(f"sqlite+aiosqlite:///{tmp_path / 'e2e.db'}")
     repo = Repository(make_sessionmaker(engine))
-    app = build_context(repo, AiogramGateway(bot, BOT_ID, "testbot"))
+    app = build_context(repo, AiogramGateway(bot, BOT_ID, "testbot"), dev_id=7000000001)
     dp = DP
     DP.fsm.storage = MemoryStorage()  # состояние ввода не переходит между тестами
     session.statuses.update({(GROUP, BOT_ID): "creator", (GROUP, ADMIN): "creator", (CHANNEL, BOT_ID): "creator",

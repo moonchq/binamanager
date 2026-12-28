@@ -54,7 +54,9 @@ async def test_bot_added_by_admin_asks_owner(world):
     assert texts.CONNECT_OWNER_ONLY in _alerts(session)
 
     await feed(_cb(ADMIN, f"gs:{GROUP2}", chat_id=GROUP2, chat_type="supergroup"))
-    assert await app.repo.get_group(GROUP2) is not None
+    group = await app.repo.get_group(GROUP2)
+    assert group is not None
+    assert group.bot_added_by == HELPER and group.bot_added_by_name == "u"
 
 
 async def test_setup_by_admin_in_new_group_asks_owner(world):

@@ -13,7 +13,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from .models import (
     AdMark,
     Ban,
+    BotError,
     BotGroup,
+    BotJoinEvent,
     BotTransaction,
     BotUser,
     Captcha,
@@ -23,6 +25,10 @@ from .models import (
     LunaTx,
     MemberState,
     GroupMember,
+    MentionExclusion,
+    MentionLog,
+    MentionOptOut,
+    MentionTemplate,
     Mute,
     PersonalBot,
     Punishment,
@@ -61,6 +67,20 @@ GROUP_FIELDS = {
     "owner_bot_id",
     "added_by",
     "added_by_name",
+    "bot_added_by",
+    "bot_added_by_name",
+    "mention_enabled",
+    "mention_cooldown",
+    "mention_media_enabled",
+    "mention_category",
+    "mention_window_days",
+    "mention_exclude_admins",
+    "mention_exclude_bots",
+    "mention_exclude_blacklist",
+    "mention_respect_optout",
+    "mention_max_people",
+    "mention_interval",
+    "mention_allowed_ids",
 }
 
 
@@ -101,10 +121,15 @@ class Repository:
         async with self._sm() as s, s.begin():
             group = await s.get(Group, chat_id)
             if group is None:
+                pending = await s.get(BotJoinEvent, chat_id)
                 group = Group(chat_id=chat_id, title=title, owner_bot_id=owner_bot_id,
                               added_by=added_by, added_by_name=(added_by_name or "")[:128] or None,
+                              bot_added_by=(pending.user_id if pending else None),
+                              bot_added_by_name=((pending.user_name or "")[:128] or None) if pending else None,
                               created_at=self.now())
                 s.add(group)
+                if pending is not None:
+                    await s.delete(pending)
             else:
                 group.title = title
                 if owner_bot_id is not None and group.owner_bot_id is None:
@@ -144,6 +169,11 @@ class Repository:
             (Mute, Mute.group_id),
             (AdMark, AdMark.group_id),
             (GroupMember, GroupMember.group_id),
+            (BotJoinEvent, BotJoinEvent.chat_id),
+            (MentionTemplate, MentionTemplate.group_id),
+            (MentionOptOut, MentionOptOut.group_id),
+            (MentionExclusion, MentionExclusion.group_id),
+            (MentionLog, MentionLog.group_id),
             (BotGroup, BotGroup.group_id),
         )
 
@@ -162,6 +192,17 @@ class Repository:
         self._invalidate_all()
 
     # ---------- обязательные ресурсы ----------
+    async def remember_bot_adder(self, chat_id: int, user_id: int, name: str) -> None:
+        """Store Telegram's my_chat_member initiator, even before owner connects group."""
+        async with self._sm() as s, s.begin():
+            row = await s.get(BotJoinEvent, chat_id)
+            if row is None:
+                s.add(BotJoinEvent(
+                    chat_id=chat_id, user_id=user_id, user_name=(name or "")[:128], created_at=self.now()
+                ))
+            else:
+                row.user_id, row.user_name, row.created_at = user_id, (name or "")[:128], self.now()
+
     async def list_resources(self, group_id: int) -> list[Resource]:
         if group_id not in self._resources:
             async with self._sm() as s:
@@ -250,16 +291,75 @@ class Repository:
             )
 
     # ---------- пользователи, запустившие бота ----------
-    async def mark_started(self, user_id: int) -> bool:
+    async def mark_started(self, user_id: int, first_name: str | None = None,
+                           username: str | None = None) -> bool:
         """True — пользователь запустил бота впервые."""
         async with self._sm() as s, s.begin():
-            if await s.get(BotUser, user_id) is not None:
+            row = await s.get(BotUser, user_id)
+            if row is not None:
+                if first_name:
+                    row.first_name = first_name[:128]
+                if username is not None:
+                    row.username = username.lstrip("@").lower()[:64] or None
                 self._started.add(user_id)
                 return False
-            s.add(BotUser(user_id=user_id, started_at=self.now()))
+            s.add(BotUser(
+                user_id=user_id, started_at=self.now(),
+                first_name=(first_name or "")[:128] or None,
+                username=(username or "").lstrip("@").lower()[:64] or None,
+            ))
         self._started.add(user_id)
         self._not_started.discard(user_id)
         return True
+
+    async def user_started_at(self, user_id: int) -> int | None:
+        """Дата первого /start; None — пользователь ещё не открывал бота."""
+        async with self._sm() as s:
+            row = await s.get(BotUser, user_id)
+            return int(row.started_at) if row is not None else None
+
+    async def list_bot_users(self, query: str | None = None, limit: int = 20,
+                             offset: int = 0) -> list[BotUser]:
+        stmt = select(BotUser)
+        q = (query or "").strip().lstrip("@").lower()
+        if q:
+            if q.isdigit():
+                stmt = stmt.where(BotUser.user_id == int(q))
+            else:
+                stmt = stmt.where(func.lower(BotUser.username).contains(q))
+        stmt = stmt.order_by(BotUser.started_at.desc(), BotUser.user_id).offset(max(0, offset))
+        if limit > 0:
+            stmt = stmt.limit(limit)
+        async with self._sm() as s:
+            return list((await s.scalars(stmt)).all())
+
+    async def count_bot_users(self, query: str | None = None) -> int:
+        stmt = select(func.count()).select_from(BotUser)
+        q = (query or "").strip().lstrip("@").lower()
+        if q:
+            if q.isdigit():
+                stmt = stmt.where(BotUser.user_id == int(q))
+            else:
+                stmt = stmt.where(func.lower(BotUser.username).contains(q))
+        async with self._sm() as s:
+            return int(await s.scalar(stmt) or 0)
+
+    async def user_group_count(self, user_id: int) -> int:
+        """Число групп, где пользователь известен из сообщений/chat_member."""
+        async with self._sm() as s:
+            return int(await s.scalar(
+                select(func.count()).select_from(GroupMember).where(GroupMember.user_id == user_id)
+            ) or 0)
+
+    async def user_punishment_history(self, user_id: int, limit: int = 10,
+                                      offset: int = 0) -> list[PunishmentHistory]:
+        async with self._sm() as s:
+            rows = await s.scalars(
+                select(PunishmentHistory).where(PunishmentHistory.user_id == user_id)
+                .order_by(PunishmentHistory.created_at.desc())
+                .offset(max(0, offset)).limit(max(1, min(50, limit)))
+            )
+            return list(rows.all())
 
     # ---------- Luna ----------
     async def luna_balance(self, user_id: int) -> int:
@@ -507,12 +607,23 @@ class Repository:
                 out = {
                     "groups": int(await s.scalar(select(func.count()).select_from(Group)) or 0),
                     "users": int(await s.scalar(select(func.count()).select_from(BotUser)) or 0),
+                    "bots": int(await s.scalar(select(func.count()).select_from(PersonalBot)) or 0),
                     "active": int(await s.scalar(
                         select(func.count(func.distinct(GroupMember.user_id)))
                         .where(GroupMember.last_seen >= active_since)
                     ) or 0),
                     "warns": int(await s.scalar(
                         select(func.count()).select_from(Warn).where(Warn.created_at >= since)
+                    ) or 0),
+                    "punishments": int(await s.scalar(
+                        select(func.count()).select_from(Punishment)
+                    ) or 0),
+                    "purchases": int(await s.scalar(
+                        select(func.count()).select_from(LunaTx).where(LunaTx.kind == "purchase")
+                    ) or 0),
+                    "luna_turnover": int(await s.scalar(
+                        select(func.coalesce(func.sum(LunaTx.amount), 0))
+                        .where(LunaTx.kind == "purchase", LunaTx.amount > 0)
                     ) or 0),
                 }
                 rows = await s.execute(
@@ -526,6 +637,7 @@ class Repository:
                     "groups": int(await s.scalar(
                         select(func.count()).select_from(Group).where(Group.owner_bot_id == bot_id)
                     ) or 0),
+                    "bots": 1,
                     "users": int(await s.scalar(
                         select(func.count(func.distinct(GroupMember.user_id)))
                         .where(GroupMember.group_id.in_(groups))
@@ -539,6 +651,11 @@ class Repository:
                         select(func.count()).select_from(Warn)
                         .where(Warn.group_id.in_(groups), Warn.created_at >= since)
                     ) or 0),
+                    "punishments": int(await s.scalar(
+                        select(func.count()).select_from(Punishment).where(Punishment.group_id.in_(groups))
+                    ) or 0),
+                    "purchases": 0,
+                    "luna_turnover": 0,
                 }
                 rows = await s.execute(
                     select(Punishment.kind, func.count())
@@ -549,9 +666,11 @@ class Repository:
                 out[kind] = int(n)
         return out
 
-    # ---------- кто писал в группе (для /all) ----------
-    async def note_member(self, group_id: int, user_id: int, name: str) -> None:
-        """Запомнить, что человек писал. В БД — не чаще раза в SEEN_EVERY на человека."""
+    # ---------- база участников (для /all) ----------
+    async def note_member(self, group_id: int, user_id: int, name: str,
+                          username: str | None = None, is_bot: bool = False) -> None:
+        """Запомнить участника (писал, вступил, повышён). В БД — не чаще раза
+        в SEEN_EVERY на человека; username храним без @ в нижнем регистре."""
         now = self.now()
         key = (group_id, user_id)
         if now - self._seen.get(key, -SEEN_EVERY) < SEEN_EVERY:
@@ -559,12 +678,15 @@ class Repository:
         if len(self._seen) > 200_000:
             self._seen.clear()
         self._seen[key] = now
+        uname = (username or "").lstrip("@").lower()[:64] or None
         async with self._sm() as s, s.begin():
             row = await s.get(GroupMember, key)
             if row is None:
-                s.add(GroupMember(group_id=group_id, user_id=user_id, name=name[:128], last_seen=now))
+                s.add(GroupMember(group_id=group_id, user_id=user_id, name=name[:128],
+                                  username=uname, is_bot=bool(is_bot), last_seen=now))
             else:
                 row.name, row.last_seen = name[:128], now
+                row.username, row.is_bot = uname, bool(is_bot)
 
     async def forget_member(self, group_id: int, user_id: int) -> None:
         self._seen.pop((group_id, user_id), None)
@@ -573,14 +695,181 @@ class Repository:
                                                       GroupMember.user_id == user_id))
 
     async def recent_members(self, group_id: int, since: int, limit: int) -> list[tuple[int, str]]:
-        """(id, имя) писавших с момента since, недавние первыми."""
+        """(id, имя) писавших с момента since, недавние первыми (совместимость)."""
+        rows = await self.mention_members(group_id, since, limit)
+        return [(uid, name) for uid, name, _, _, _ in rows]
+
+    async def mention_members(self, group_id: int, since: int | None,
+                              limit: int = 0) -> list[tuple[int, str, str | None, bool, int]]:
+        """Участники из накопленной базы: (id, имя, username, is_bot, last_seen).
+        since=None — все известные; иначе только активные с момента since."""
+        q = select(GroupMember.user_id, GroupMember.name, GroupMember.username,
+                   GroupMember.is_bot, GroupMember.last_seen).where(GroupMember.group_id == group_id)
+        if since is not None:
+            q = q.where(GroupMember.last_seen >= since)
+        q = q.order_by(GroupMember.last_seen.desc())
+        if limit and limit > 0:
+            q = q.limit(limit)
         async with self._sm() as s:
-            rows = await s.execute(
-                select(GroupMember.user_id, GroupMember.name)
-                .where(GroupMember.group_id == group_id, GroupMember.last_seen >= since)
-                .order_by(GroupMember.last_seen.desc()).limit(limit)
+            rows = await s.execute(q)
+            return [(int(uid), name or "", uname, bool(bot), int(seen))
+                    for uid, name, uname, bot, seen in rows.all()]
+
+    async def count_group_members(self, group_id: int, since: int | None = None) -> int:
+        q = select(func.count()).select_from(GroupMember).where(GroupMember.group_id == group_id)
+        if since is not None:
+            q = q.where(GroupMember.last_seen >= since)
+        async with self._sm() as s:
+            return int(await s.scalar(q) or 0)
+
+    # ---------- отказ участника от призывов ----------
+    async def set_mention_optout(self, group_id: int, user_id: int, opted_out: bool) -> bool:
+        """True — состояние изменилось."""
+        async with self._sm() as s, s.begin():
+            row = await s.get(MentionOptOut, (group_id, user_id))
+            if opted_out:
+                if row is not None:
+                    return False
+                s.add(MentionOptOut(group_id=group_id, user_id=user_id, created_at=self.now()))
+                return True
+            if row is None:
+                return False
+            await s.execute(delete(MentionOptOut).where(MentionOptOut.group_id == group_id,
+                                                        MentionOptOut.user_id == user_id))
+            return True
+
+    async def is_mention_opted_out(self, group_id: int, user_id: int) -> bool:
+        async with self._sm() as s:
+            return await s.get(MentionOptOut, (group_id, user_id)) is not None
+
+    async def mention_optout_ids(self, group_id: int) -> set[int]:
+        async with self._sm() as s:
+            rows = await s.scalars(select(MentionOptOut.user_id).where(MentionOptOut.group_id == group_id))
+            return set(rows.all())
+
+    async def count_mention_optouts(self, group_id: int) -> int:
+        async with self._sm() as s:
+            return int(await s.scalar(
+                select(func.count()).select_from(MentionOptOut).where(MentionOptOut.group_id == group_id)
+            ) or 0)
+
+    # ---------- ручные исключения из призывов ----------
+    async def add_mention_exclusion(self, group_id: int, user_id: int, name: str | None,
+                                    added_by: int) -> bool:
+        """False — уже был в исключениях."""
+        async with self._sm() as s, s.begin():
+            if await s.get(MentionExclusion, (group_id, user_id)) is not None:
+                return False
+            s.add(MentionExclusion(group_id=group_id, user_id=user_id, name=(name or "")[:128] or None,
+                                   added_by=added_by, created_at=self.now()))
+        return True
+
+    async def remove_mention_exclusion(self, group_id: int, user_id: int) -> bool:
+        async with self._sm() as s, s.begin():
+            result = await s.execute(delete(MentionExclusion).where(
+                MentionExclusion.group_id == group_id, MentionExclusion.user_id == user_id
+            ))
+        return (result.rowcount or 0) > 0
+
+    async def list_mention_exclusions(self, group_id: int) -> list[MentionExclusion]:
+        async with self._sm() as s:
+            rows = await s.scalars(
+                select(MentionExclusion).where(MentionExclusion.group_id == group_id)
+                .order_by(MentionExclusion.created_at.desc())
             )
-            return [(uid, name) for uid, name in rows.all()]
+            return list(rows.all())
+
+    async def mention_exclusion_ids(self, group_id: int) -> set[int]:
+        async with self._sm() as s:
+            rows = await s.scalars(select(MentionExclusion.user_id).where(MentionExclusion.group_id == group_id))
+            return set(rows.all())
+
+    # ---------- шаблоны призыва ----------
+    async def save_mention_template(
+        self, group_id: int, name: str, title: str, body: str, *, emoji: str = "📢",
+        style: str = "banner", mention_mode: str = "auto", layout: str = "inline",
+        media_kind: str | None = None, media_file_id: str | None = None,
+        created_by: int = 0,
+    ) -> MentionTemplate:
+        """Создать или заменить шаблон с тем же именем в группе."""
+        key = name.strip().lower()[:64]
+        now = self.now()
+        async with self._sm() as s, s.begin():
+            row = await s.scalar(select(MentionTemplate).where(
+                MentionTemplate.group_id == group_id, MentionTemplate.name == key
+            ))
+            if row is None:
+                row = MentionTemplate(group_id=group_id, name=key, created_by=created_by, created_at=now)
+                s.add(row)
+            row.title = title[:200]
+            row.body = body[:4000]
+            row.emoji = (emoji or "📢")[:32]
+            row.style = style
+            row.mention_mode = mention_mode
+            row.layout = layout
+            row.media_kind = media_kind
+            row.media_file_id = media_file_id
+            row.updated_at = now
+            await s.flush()
+            return row
+
+    async def get_mention_template(self, group_id: int, name: str) -> MentionTemplate | None:
+        key = name.strip().lstrip("@").lower()[:64]
+        async with self._sm() as s:
+            return await s.scalar(select(MentionTemplate).where(
+                MentionTemplate.group_id == group_id, MentionTemplate.name == key
+            ))
+
+    async def get_mention_template_by_id(self, group_id: int, template_id: int) -> MentionTemplate | None:
+        async with self._sm() as s:
+            row = await s.get(MentionTemplate, template_id)
+            return row if row is not None and row.group_id == group_id else None
+
+    async def list_mention_templates(self, group_id: int) -> list[MentionTemplate]:
+        async with self._sm() as s:
+            rows = await s.scalars(
+                select(MentionTemplate).where(MentionTemplate.group_id == group_id)
+                .order_by(MentionTemplate.name)
+            )
+            return list(rows.all())
+
+    async def delete_mention_template(self, group_id: int, template_id: int) -> bool:
+        async with self._sm() as s, s.begin():
+            result = await s.execute(delete(MentionTemplate).where(
+                MentionTemplate.group_id == group_id, MentionTemplate.id == template_id
+            ))
+        return (result.rowcount or 0) > 0
+
+    # ---------- история призывов ----------
+    async def add_mention_log(
+        self, group_id: int, actor_id: int, actor_name: str, found_count: int,
+        sent_count: int, message_count: int, error_count: int, *,
+        template_name: str | None = None, media_kind: str | None = None,
+        text_preview: str | None = None, coverage_known: int = 0,
+        coverage_total: int | None = None,
+    ) -> int:
+        async with self._sm() as s, s.begin():
+            row = MentionLog(
+                group_id=group_id, actor_id=actor_id, actor_name=(actor_name or "")[:128],
+                template_name=(template_name or "")[:64] or None,
+                found_count=int(found_count), sent_count=int(sent_count),
+                message_count=int(message_count), error_count=int(error_count),
+                media_kind=media_kind,
+                text_preview=(text_preview or "")[:255] or None,
+                coverage_known=int(coverage_known), coverage_total=coverage_total,
+                created_at=self.now(),
+            )
+            s.add(row)
+            await s.flush()
+            return int(row.id)
+
+    async def list_mention_logs(self, group_id: int, limit: int = 10) -> list[MentionLog]:
+        async with self._sm() as s:
+            rows = await s.scalars(
+                select(MentionLog).where(MentionLog.group_id == group_id)
+                .order_by(MentionLog.id.desc()).limit(limit)
+            )
+            return list(rows.all())
 
     # ---------- @username -> ID ----------
     async def remember_username(self, username: str | None, user_id: int) -> None:
@@ -983,7 +1272,12 @@ class Repository:
         bot_id: int,
         **fields,
     ) -> PersonalBot | None:
-        allowed = {"bot_name", "bot_username", "encrypted_token", "description", "is_active", "updated_at"}
+        allowed = {
+            "bot_name", "bot_username", "encrypted_token", "bot_token_hash",
+            "telegram_bot_id", "description", "is_active", "updated_at",
+            "runtime_status", "last_error", "last_started_at", "last_stopped_at",
+            "restart_count",
+        }
         unknown = set(fields) - allowed
         if unknown:
             raise ValueError(f"Неизвестные поля: {unknown}")
@@ -998,6 +1292,63 @@ class Repository:
         async with self._sm() as s, s.begin():
             result = await s.execute(delete(PersonalBot).where(PersonalBot.id == bot_id))
         return (result.rowcount or 0) > 0
+
+    async def set_bot_runtime(
+        self,
+        bot_id: int,
+        status: str,
+        *,
+        error: str | None = None,
+        started: bool = False,
+        stopped: bool = False,
+        increment_restart: bool = False,
+        clear_error: bool = False,
+    ) -> None:
+        """Обновить состояние рантайма, не трогая токен и настройки владельца."""
+        now = self.now()
+        values: dict = {"runtime_status": status, "updated_at": now}
+        if error is not None:
+            values["last_error"] = error[:1000]
+        if started:
+            values["last_started_at"] = now
+            values["last_error"] = None
+        if clear_error:
+            values["last_error"] = None
+        if stopped:
+            values["last_stopped_at"] = now
+        async with self._sm() as s, s.begin():
+            if increment_restart:
+                await s.execute(
+                    update(PersonalBot).where(PersonalBot.id == bot_id).values(
+                        restart_count=PersonalBot.restart_count + 1
+                    )
+                )
+            await s.execute(update(PersonalBot).where(PersonalBot.id == bot_id).values(**values))
+
+    async def add_bot_error(self, bot_id: int, error: str) -> BotError:
+        entry = BotError(bot_id=bot_id, error=(error or "")[:1000], created_at=self.now())
+        async with self._sm() as s, s.begin():
+            s.add(entry)
+        return entry
+
+    async def list_bot_errors(self, bot_id: int, limit: int = 10) -> list[BotError]:
+        async with self._sm() as s:
+            rows = await s.scalars(
+                select(BotError).where(BotError.bot_id == bot_id)
+                .order_by(BotError.id.desc()).limit(limit)
+            )
+            return list(rows)
+
+    async def count_bot_errors(self, bot_id: int) -> int:
+        async with self._sm() as s:
+            return int(await s.scalar(
+                select(func.count()).select_from(BotError).where(BotError.bot_id == bot_id)
+            ) or 0)
+
+    async def delete_bot_errors(self, bot_id: int) -> int:
+        async with self._sm() as s, s.begin():
+            result = await s.execute(delete(BotError).where(BotError.bot_id == bot_id))
+        return int(result.rowcount or 0)
 
     async def count_bot_groups(self, bot_id: int) -> int:
         async with self._sm() as s:
@@ -1015,7 +1366,6 @@ class Repository:
         settings: str | None = None,
     ) -> BotGroup | None:
         """None — уже добавлен."""
-        now = self.now()
         async with self._sm() as s, s.begin():
             exists = await s.scalar(
                 select(BotGroup.id).where(BotGroup.bot_id == bot_id, BotGroup.group_id == group_id)
@@ -1028,7 +1378,6 @@ class Repository:
                 telegram_group_id=telegram_group_id,
                 group_title=group_title,
                 settings=settings,
-                added_at=now,
             )
             s.add(bg)
         return bg

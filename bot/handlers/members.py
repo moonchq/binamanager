@@ -59,6 +59,8 @@ async def on_my_chat_member(event: ChatMemberUpdated, app: AppContext) -> None:
         if not just_added:
             return
         adder = event.from_user
+        if adder is not None:
+            await app.repo.remember_bot_adder(chat_id, adder.id, adder.full_name)
         if adder and await is_group_owner(app, chat_id, adder.id):
             # Добавил владелец — подключаем сразу, без команд.
             group = await connect_group(app, chat_id, event.chat.title or str(chat_id), adder.id, adder.full_name)
@@ -69,6 +71,15 @@ async def on_my_chat_member(event: ChatMemberUpdated, app: AppContext) -> None:
         else:
             await ask_owner_to_connect(app, chat_id)
         return
+
+    # Фиксируем Telegram-инициатора добавления бота отдельно от пользователя,
+    # который позже нажал «Подключить группу» в личке. Не угадываем неизвестного.
+    just_added = old.status in ("left", "kicked") and info.status in ("member", "administrator", "restricted")
+    if just_added and event.from_user is not None:
+        await app.repo.update_group(
+            chat_id, bot_added_by=event.from_user.id,
+            bot_added_by_name=(event.from_user.full_name or "")[:128] or None,
+        )
 
     if info.status in ("left", "kicked"):
         # Обычная группа, ставшая супергруппой, тоже «теряет» бота — её данные переносим.
@@ -91,6 +102,14 @@ async def _track_ban(app: AppContext, event: ChatMemberUpdated) -> None:
     попадают в списки, снятие (в том числе вручную) — убирает."""
     new, old = event.new_chat_member, event.old_chat_member
     user = new.user
+    if new.status in ("member", "administrator", "creator", "restricted"):
+        # Пополняем базу для /all: chat_member приходит и для тех, кто ещё
+        # ничего не писал (бот должен быть администратором группы).
+        await app.repo.remember_username(user.username, user.id)
+        await app.repo.note_member(
+            event.chat.id, user.id, user.full_name or (f"@{user.username}" if user.username else str(user.id)),
+            username=user.username, is_bot=user.is_bot,
+        )
     if new.status in ("left", "kicked"):
         await app.repo.forget_member(event.chat.id, user.id)  # для /all
     if new.status == "kicked":

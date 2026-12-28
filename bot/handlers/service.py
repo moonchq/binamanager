@@ -24,7 +24,7 @@ from ..context import AppContext
 from ..rich import mention
 from ..services.cache import TTLCache
 from ..services.ranks import Rank
-from .common import group_invite, is_main_bot, owns_group
+from .common import group_invite, is_developer, is_main_bot, owns_group
 
 log = logging.getLogger(__name__)
 router = Router(name="service")
@@ -75,7 +75,7 @@ class BackupFilter(Filter):
         if message.chat.type != "private" or message.from_user is None:
             return False
         words, _ = _normalize(message.text, app.bot_username)
-        return words in BACKUP_WORDS and is_main_bot(app) and app.perms.is_owner(message.from_user.id)
+        return words in BACKUP_WORDS and is_developer(app, message.from_user.id)
 
 
 @router.message(PingFilter())
@@ -87,7 +87,7 @@ async def ping(message: Message, bot: Bot, app: AppContext) -> None:
         if group is not None and not owns_group(app, group):
             raise SkipHandler()
     staff = private or await app.ranks.of(chat_id, uid) > Rank.NONE
-    if not private and not app.perms.is_owner(uid):
+    if not private and not is_developer(app, uid):
         if _pauses.get(chat_id):
             if staff:
                 return
@@ -104,7 +104,7 @@ async def ping(message: Message, bot: Bot, app: AppContext) -> None:
 
 @router.message(BackupFilter())
 async def backup_now(message: Message, bot: Bot, app: AppContext) -> None:
-    if not is_main_bot(app):
+    if not is_developer(app, message.from_user.id):
         return
     if app.db_path is None or not app.db_path.exists():
         await app.gw.send_message(message.chat.id, texts.BACKUP_NO_DB)

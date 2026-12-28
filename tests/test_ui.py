@@ -151,12 +151,14 @@ async def test_simple_panel(world):
 
     group = await app.repo.get_group(GROUP)
     actions = [b.callback_data.split(":")[-1] for row in kb.panel(group).inline_keyboard for b in row]
-    assert {"home", "mod", "spam", "people", "stats", "settings"} <= set(actions)
+    assert {"home", "mod", "spam", "people", "settings"} <= set(actions)
     assert not {"mute", "warns", "cth", "tsub", "flood", "tads", "list"} & set(actions)
+    assert sum(len(row) for row in kb.panel(group).inline_keyboard) <= 7
 
     await feed(_cb(ADMIN, f"pa:{GROUP}:spam"))
     shown = session.of(EditMessageText)[-1]
     assert "Антиспам" in (shown.text or shown.rich_message.html)
+    assert "OPENAI_API_KEY" not in (shown.text or shown.rich_message.html)
     await feed(_cb(ADMIN, f"pa:{GROUP}:flood"))
     edit = session.of(EditMessageText)[-1]
     shown = edit.text or edit.rich_message.html

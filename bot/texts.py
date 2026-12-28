@@ -18,7 +18,7 @@ from .keyboards import (
     BTN_CONNECT, BTN_GROUPS, BTN_HELP, BTN_LOG_CHANNEL, BTN_LOG_GROUP, BTN_PICK_CHANNEL, BTN_PICK_GROUP,
     BTN_PICK_USER, BTN_STATUS, add_to_group_url,
 )
-from .models import Group, Resource
+from .models import Group, MentionLog, MentionTemplate, Resource
 from .rich import esc, mention
 from .services.moderation import format_duration as fmt_duration
 
@@ -201,7 +201,8 @@ def welcome_generic(bot_username: str) -> str:
         "<li>Если слать слишком много сообщений подряд, я попрошу пройти короткую проверку здесь.</li>"
         "</ul>"
         + _button_rows([_button(add_to_group_url(bot_username), "Добавить меня в группу", "success", ce.PLUS)])
-        + f"<footer>Управление — кнопками внизу: «{ce.GEAR} {BTN_GROUPS}», «{ce.GAUGE} {BTN_STATUS}», «{ce.INFO} {BTN_HELP}».</footer>"
+        + f"<footer>Главные разделы — кнопками внизу: «{ce.SHIELD} {BTN_GROUPS}», "
+        f"«{ce.PERSON} Мой профиль», «{ce.BADGE} Купить Luna», «{ce.INFO} {BTN_HELP}».</footer>"
     )
 
 
@@ -753,8 +754,6 @@ def spam_view(group: Group) -> str:
         f"<tr><td>{ce.LOCK} Анти-18+</td><td>{_on(group.nsfw_enabled)}</td></tr>"
         f"<tr><td>{ce.MIC} Голосовые → текст</td><td>{_on(group.voice_text_enabled)}</td></tr>"
         "</table>"
-        "<footer>Флуд — CAPTCHA в личке, затем мут. Реклама, мат и 18+ удаляются по тексту и "
-        "метаданным; картинки — при заданном OPENAI_API_KEY, голосовые — при ключе распознавания.</footer>"
     )
 
 
@@ -794,23 +793,32 @@ def me_home(*, name: str, username: str | None, user_id: int, groups: int, owner
     )
 
 
-def me_profile(name: str, username: str | None, user_id: int, groups: int) -> str:
+def me_profile(name: str, username: str | None, user_id: int, groups: int,
+               registered_at: int | None, balance: int, bots: int, owner: bool) -> str:
     who = f"@{username}" if username else "—"
+    registered = datetime.fromtimestamp(registered_at).strftime("%d.%m.%Y") if registered_at else "неизвестно"
+    role = "владелец бота (основного)" if owner else "пользователь"
     return (
-        f"<h4>{ce.PERSON} Профиль</h4>"
+        f"<h3>{ce.PERSON} Мой профиль</h3>"
         "<table bordered compact>"
         f"<tr><td>Имя</td><td>{esc(name)}</td></tr>"
         f"<tr><td>ID</td><td><code>{user_id}</code></td></tr>"
         f"<tr><td>Username</td><td>{esc(who)}</td></tr>"
+        f"<tr><td>Регистрация</td><td>{registered}</td></tr>"
         f"<tr><td>Групп с доступом</td><td>{groups}</td></tr>"
+        f"<tr><td>Мультиботов</td><td>{bots}</td></tr>"
+        f"<tr><td>Баланс Luna</td><td><b>{balance}</b></td></tr>"
+        f"<tr><td>Роль</td><td>{role}</td></tr>"
         "</table>"
+        "<footer>История платежей и транзакций доступна в разделе Luna.</footer>"
     )
 
 
 def me_help(bot_username: str) -> str:
     return (
         f"<h4>{ce.INFO} Помощь</h4>"
-        "<p><code>/a</code> — настройки группы, <code>/me</code> — профиль, "
+        "<p><code>/a</code> — закрытая панель разработчика; <code>/settings</code> — настройки группы, "
+        "<code>/me</code> — профиль, "
         "<code>/help</code> — справка.</p>"
         f"<footer>В группе: мут, бан, варн — ответом на сообщение. "
         f"Полная справка: @{esc(bot_username)} /help.</footer>"
@@ -818,7 +826,7 @@ def me_help(bot_username: str) -> str:
 
 
 # ---------- Luna ----------
-LUNA_LABEL = {"purchase": "Покупка"}
+LUNA_LABEL = {"purchase": "Покупка", "admin_grant": "Начисление"}
 
 
 def luna_home(balance: int) -> str:
@@ -1102,11 +1110,167 @@ def all_call(who: str, text: str, mentions: list[str]) -> str:
     return head + ("\n" + ", ".join(mentions) if mentions else "")
 
 
-ALL_NOBODY = "Пока некого звать: бот знает только тех, кто писал в группе при нём."
+ALL_NOBODY = ("Пока некого звать: бот ещё не накопил участников этой группы "
+              "(они появляются из сообщений и событий вступления).")
 
 
 def all_wait(minutes: int) -> str:
     return f"Всех уже звали недавно. Ещё раз — через {minutes} мин."
+
+
+ALL_OFF = "Призывы (/all) выключены в этой группе. Включить можно в панели: Призывы."
+ALL_TEMPLATE_MISSING = "Шаблон не найден. Список шаблонов — в панели: Призывы → Шаблоны."
+ALL_OPTOUT_ON = "Готово: массовые призывы больше не будут вас упоминать в этой группе."
+ALL_OPTOUT_OFF = "Готово: массовые призывы снова могут вас упоминать в этой группе."
+ALL_OPTOUT_NONE = "Сейчас вы и так не получаете массовые призывы в этой группе."
+
+
+def all_coverage(known: int, total: int | None) -> str:
+    """Честная индикация охвата: Telegram не отдаёт полный список участников."""
+    if total is not None:
+        return f"в базе {known} из {total}"
+    return f"в базе {known} (полный список Telegram ботам не отдаёт)"
+
+
+# ---------- панель: система призывов ----------
+def _delay_label(seconds: int) -> str:
+    seconds = max(0, int(seconds or 0))
+    if seconds == 0:
+        return "без паузы"
+    if seconds % 3600 == 0:
+        return f"{seconds // 3600} ч"
+    if seconds % 60 == 0:
+        return f"{seconds // 60} мин"
+    return f"{seconds} с"
+
+
+def mentions_view(group: Group, *, known: int, total: int | None, templates: int,
+                  exclusions: int, optouts: int, allowed: int, rank_title: str) -> str:
+    cat = ("все известные" if group.mention_category == "all"
+           else f"активные за {group.mention_window_days} дн.")
+    coverage = (f"{known} из {total}" if total is not None
+                else f"{known} (всего в группе Telegram не сообщает)")
+    return (
+        "<h4>📢 Система призывов</h4>"
+        "<table bordered compact>"
+        f"<tr><td>Призывы /all</td><td>{_on(group.mention_enabled)}</td></tr>"
+        f"<tr><td>База участников</td><td>{esc(coverage)}</td></tr>"
+        f"<tr><td>Категория</td><td>{esc(cat)}</td></tr>"
+        f"<tr><td>Медиа в призывах</td><td>{_on(group.mention_media_enabled)}</td></tr>"
+        f"<tr><td>Пауза между призывами</td><td>{_delay_label(group.mention_cooldown)}</td></tr>"
+        f"<tr><td>Интервал между сообщениями</td><td>{group.mention_interval} с</td></tr>"
+        f"<tr><td>Исключения</td><td>шаблоны: {templates} · чёрный список: {exclusions} · "
+        f"отказы: {optouts}</td></tr>"
+        f"<tr><td>Доступ</td><td>ранг «{esc(rank_title)}» и выше"
+        + (f" · лично разрешено: {allowed}" if allowed else "") + "</td></tr>"
+        "</table>"
+        "<footer>В группе: <code>/all текст</code>, <code>/all шаблон имя</code>. "
+        "Участник может отказаться: <code>/all off</code> / <code>/all on</code>.</footer>"
+    )
+
+
+def mentions_templates_view(group: Group, items: Sequence[MentionTemplate]) -> str:
+    head = (f"<h4>{ce.LIST} Шаблоны призывов</h4>"
+            "<p>Шаблон хранит заголовок, текст, эмодзи, оформление, способ упоминаний и медиа.</p>")
+    if not items:
+        return head + "<p>Пока нет шаблонов. Нажмите «Добавить шаблон».</p>"
+    rows = "".join(
+        f"<tr><td>{i}</td><td><b>{esc(t.name)}</b></td><td>{esc(t.title)}</td>"
+        f"<td>{'медиа: ' + esc(t.media_kind) if t.media_kind else 'без медиа'}</td>"
+        f"<td>{esc(t.layout)} · {esc(t.mention_mode)}</td></tr>"
+        for i, t in enumerate(items, 1)
+    )
+    return head + (
+        "<table bordered striped compact><tr><th>#</th><th>Имя</th><th>Заголовок</th>"
+        f"<th>Медиа</th><th>Показ</th></tr>{rows}</table>"
+        "<footer>Вызов в группе: <code>/all шаблон имя</code> (можно дописать текст после имени).</footer>"
+    )
+
+
+MENTION_TEMPLATE_PROMPT = (
+    f"{ce.LIST} Пришлите шаблон одним из способов:\n"
+    "<b>1)</b> одной строкой:\n"
+    "<code>Название | Заголовок | Текст | 📢 | auto | inline | banner</code>\n"
+    "<b>2)</b> строками:\n"
+    "<code>название: игра\nзаголовок: Начинаем игру!\nтекст: Все в голосовой чат\n"
+    "эмодзи: 🎮\nрежим: auto\nпоказ: inline\nстиль: banner</code>\n"
+    "<b>3)</b> медиа с такой подписью — файл сохранится в шаблоне.\n"
+    "режим: auto (username, иначе ссылка) или links (всегда ссылка); "
+    "показ: inline (вместе) или separate (отдельно); стиль: banner, plain, compact.\n"
+    "Примеры заголовков: «🔔 Все сюда!», «🚨 Срочный сбор участников!»."
+)
+
+
+def mentions_exclusions_view(group: Group, exclusions: Sequence, optouts: int) -> str:
+    rows = "".join(
+        f"<tr><td><code>{e.user_id}</code></td><td>{esc(e.name or '—')}</td></tr>"
+        for e in exclusions[:30]
+    )
+    table = (
+        "<table bordered striped compact><tr><th>ID</th><th>Имя</th></tr>" + rows + "</table>"
+        if exclusions else "<p>Ручной чёрный список пуст.</p>"
+    )
+    return (
+        f"<h4>{ce.STOP} Исключения из призывов</h4>"
+        "<table bordered compact>"
+        f"<tr><td>Администраторы</td><td>{'исключаются' if group.mention_exclude_admins else 'призываются'}</td></tr>"
+        f"<tr><td>Боты</td><td>{'исключаются' if group.mention_exclude_bots else 'призываются'}</td></tr>"
+        f"<tr><td>Чёрный список (ручной и баны)</td><td>{'исключается' if group.mention_exclude_blacklist else 'не исключается'}</td></tr>"
+        f"<tr><td>Отказавшиеся (<code>/all off</code>)</td><td>"
+        f"{'не призываются' if group.mention_respect_optout else 'не учитываются'} · {optouts} чел.</td></tr>"
+        "</table>" + table
+    )
+
+
+def mentions_allowed_view(group: Group, ids: Sequence[int], rank_title: str) -> str:
+    rows = "".join(f"<tr><td><code>{uid}</code></td></tr>" for uid in ids)
+    table = (
+        "<table bordered striped compact><tr><th>ID администратора</th></tr>" + rows + "</table>"
+        if ids else "<p>Личного списка нет — работают ранги.</p>"
+    )
+    return (
+        f"<h4>{ce.LOCK} Кто может звать всех</h4>"
+        f"<p>По умолчанию — ранг «{esc(rank_title)}» и выше. Меняется командой "
+        f"<code>доступ все 1–5</code> или кнопкой ниже для отдельных администраторов.</p>"
+        + table +
+        "<footer>Лично разрешённые администраторы могут вызывать /all, даже если их ранг ниже.</footer>"
+    )
+
+
+def mentions_delays_view(group: Group) -> str:
+    return (
+        f"<h4>{ce.TIMER} Задержки призывов</h4>"
+        "<table bordered compact>"
+        f"<tr><td>Пауза между призывами</td><td>{_delay_label(group.mention_cooldown)}</td></tr>"
+        f"<tr><td>Интервал между сообщениями</td><td>{group.mention_interval} с</td></tr>"
+        "</table>"
+        "<footer>Пауза защищает группу от спама призывами. Интервал снижает риск FloodWait "
+        "при отправке нескольких сообщений в большой группе.</footer>"
+    )
+
+
+def mentions_history_view(group: Group, logs: Sequence[MentionLog]) -> str:
+    head = f"<h4>{ce.LIST} История призывов</h4>"
+    if not logs:
+        return head + "<p>Призывов ещё не было.</p>"
+    rows = []
+    for item in logs:
+        stamp = datetime.fromtimestamp(item.created_at).strftime("%d.%m %H:%M") if item.created_at else "—"
+        who = esc(item.actor_name or str(item.actor_id))
+        coverage = (f"{item.coverage_known}/{item.coverage_total}" if item.coverage_total is not None
+                    else str(item.coverage_known))
+        tpl = f" · шаблон {esc(item.template_name)}" if item.template_name else ""
+        media = f" · медиа {esc(item.media_kind)}" if item.media_kind else ""
+        rows.append(
+            f"<tr><td>{stamp}</td><td>{who}</td><td>{item.found_count}</td>"
+            f"<td>{item.sent_count}</td><td>{item.message_count}</td>"
+            f"<td>{item.error_count}</td><td>{esc(coverage)}{tpl}{media}</td></tr>"
+        )
+    return head + (
+        "<table bordered striped compact><tr><th>Когда</th><th>Кто</th><th>Найдено</th>"
+        "<th>Упомянуто</th><th>Сообщений</th><th>Ошибок</th><th>Охват</th></tr>"
+        + "".join(rows) + "</table>"
+    )
 
 
 # ---------- админ-меню владельца бота ----------
@@ -1152,10 +1316,13 @@ def owner_home(name: str, groups: int, bots: int, balance: int,
         f"<p>{esc(name)}, управление ботом <b>{target}</b>.</p>"
         "<table bordered compact>"
         f"<tr><td>{ce.PEOPLE} Групп</td><td>{groups}</td></tr>"
-        f"<tr><td>{ce.SHIELD} Ботов</td><td>{bots}</td></tr>"
+        f"<tr><td>{ce.SHIELD} Мультиботов</td><td>{bots}</td></tr>"
         f"<tr><td>{ce.BADGE} Luna</td><td><b>{balance}</b></td></tr>"
         f"<tr><td>{ce.PERSON} Пользователей</td><td>{stats.get('users', 0)}</td></tr>"
         f"<tr><td>{ce.GAUGE} Активных за 30 дней</td><td>{stats.get('active', 0)}</td></tr>"
+        f"<tr><td>Наказаний в истории</td><td>{stats.get('punishments', 0)}</td></tr>"
+        f"<tr><td>Покупок Luna</td><td>{stats.get('purchases', 0)}</td></tr>"
+        f"<tr><td>Оборот Luna</td><td>{stats.get('luna_turnover', 0)}</td></tr>"
         f"<tr><td>{ce.WARN} Предупреждений за 24 ч</td><td>{stats.get('warns', 0)}</td></tr>"
         "</table>"
         "<footer>Выберите раздел. Все действия выполняются сразу и сохраняются.</footer>"
@@ -1169,16 +1336,27 @@ def _added_by(group: Group) -> str:
     return mention(group.added_by, name)
 
 
-def owner_groups_list(groups) -> str:
+def _bot_added_by(group: Group) -> str:
+    if group.bot_added_by is None:
+        return "Неизвестно"
+    return mention(group.bot_added_by, group.bot_added_by_name or str(group.bot_added_by))
+
+
+def owner_groups_list(groups, page: int = 0, page_size: int = 8) -> str:
     if not groups:
         return (f"<h4>{ce.PEOPLE} Группы</h4><p>Пока нет групп, где вам доступны настройки.</p>"
                 "<footer>Добавьте бота в группу администратором и нажмите «Подключить группу».</footer>")
+    total = len(groups)
+    page = max(0, min(page, (total - 1) // page_size))
+    start = page * page_size
     items = [
-        f"<li>{ce.BADGE} {esc(g.title) or g.chat_id}<br>Добавил: {_added_by(g)}</li>"
-        for g in groups
+        f"<li>{ce.BADGE} {esc(g.title) or g.chat_id} · <code>{g.chat_id}</code>"
+        f"<br>Добавил в систему: {_added_by(g)} · добавил бота в Telegram: {_bot_added_by(g)}</li>"
+        for g in groups[start:start + page_size]
     ]
     return (f"<h4>{ce.PEOPLE} Группы</h4>"
             f"<ul>{''.join(items)}</ul>"
+            f"<p>Страница {page + 1} из {(total + page_size - 1) // page_size} · всего {total}</p>"
             "<footer>Нажмите группу, чтобы открыть её настройки.</footer>")
 
 
@@ -1194,6 +1372,7 @@ def owner_group_hub(group: Group, trusted: int, bots: int, log_on: bool) -> str:
         f"<tr><td>{ce.LIST} Журнал</td><td>{_on(log_on)}</td></tr>"
         f"<tr><td>{ce.PEOPLE} Ботов в группе</td><td>{bots}</td></tr>"
         f"<tr><td>{ce.PERSON} Добавил</td><td>{_added_by(group)}</td></tr>"
+        f"<tr><td>Добавил бота в Telegram</td><td>{_bot_added_by(group)}</td></tr>"
         "</table>"
         "<footer>Переключайте модули и настройте наказания для каждого нарушения.</footer>"
     )
@@ -1235,27 +1414,54 @@ def owner_punish_saved() -> str:
     return f"{ce.BADGE} Настройки наказаний сохранены."
 
 
-def my_bots(balance: int, bots, price: int, group_counts: dict[int, int] | None = None) -> str:
+_RUNTIME_LABEL = {
+    "running": "работает", "stopped": "остановлен", "starting": "запускается",
+    "restarting": "перезапускается", "error": "ошибка",
+}
+
+
+def runtime_label(bot) -> str:
+    if not getattr(bot, "is_active", True):
+        return "выключен"
+    return _RUNTIME_LABEL.get(getattr(bot, "runtime_status", "stopped") or "stopped", "остановлен")
+
+
+def my_bots(balance: int, bots, price: int, group_counts: dict[int, int] | None = None,
+            *, query: str | None = None, page: int = 0, pages: int = 1,
+            total: int | None = None) -> str:
     counts = group_counts or {}
-    if not bots:
+    shown_total = len(bots) if total is None else total
+    if not bots and not query:
         return (
             f"<h3>{ce.SHIELD} Мультиботы</h3>"
             f"<p>Пока нет персональных ботов.</p>"
             f"<p>Создание одного бота стоит <b>{price} Luna</b>. Баланс: <b>{balance}</b>.</p>"
+            "<p>Нажмите «Создать бота» — откроется @BotFather. Готовый токен "
+            "добавьте кнопкой «Добавить бота».</p>"
             "<footer>Бот получит свой токен, группы и отдельную панель управления.</footer>"
         )
+    if not bots:
+        return (
+            f"<h3>{ce.SHIELD} Мультиботы</h3>"
+            f"<p>По запросу «{esc(query or '')}» ботов не найдено.</p>"
+            f"<p>Баланс: <b>{balance}</b> · создание нового бота: <b>{price} Luna</b>.</p>"
+            "<footer>Измените запрос или сбросьте поиск кнопкой «Сбросить поиск».</footer>"
+        )
     items = "".join(
-        f"<li>{ce.BADGE if b.is_active else ce.STOP} <b>@{esc(b.bot_username)}</b> · {esc(b.bot_name)}"
+        f"<li>{ce.BADGE if (b.is_active and (b.runtime_status or 'stopped') == 'running') else ce.STOP} "
+        f"<b>@{esc(b.bot_username)}</b> · {esc(b.bot_name)}"
         f" · групп: {counts.get(b.id, 0)}"
-        f" · владелец: {mention(b.owner_id, str(b.owner_id))}"
-        f"{'' if b.is_active else ' · выключен'}</li>"
+        f" · статус: {esc(runtime_label(b))}</li>"
         for b in bots
     )
+    filter_line = f"<p>Поиск: <code>{esc(query)}</code> · найдено: {shown_total}.</p>" if query else ""
+    page_line = f"<p>Страница {page + 1} из {max(1, pages)}.</p>" if pages > 1 else ""
     return (
         f"<h3>{ce.SHIELD} Мультиботы</h3>"
         f"<p>Баланс: <b>{balance}</b> · создание нового бота: <b>{price} Luna</b>.</p>"
+        f"{filter_line}{page_line}"
         f"<ul>{items}</ul>"
-        "<footer>У каждого бота свои настройки и группы.</footer>"
+        "<footer>Нажмите @username, чтобы открыть панель бота.</footer>"
     )
 
 
@@ -1273,7 +1479,11 @@ def owner_stats(stats: dict[str, int], uptime: float, memory_mb: float | None,
     rows = [
         ("Групп подключено", n("groups")),
         ("Пользователей", n("users")),
+        ("Мультиботов", n("bots")),
         ("Писали за 30 дней", n("active")),
+        ("Наказаний всего", n("punishments")),
+        ("Покупок Luna", n("purchases")),
+        ("Оборот Luna", n("luna_turnover")),
         ("Предупреждений за 24 ч", n("warns")),
     ]
     day = [
@@ -1301,7 +1511,8 @@ def bot_create_instruction(price: int, balance: int) -> str:
         "<li>Откройте в Telegram <b>@BotFather</b>.</li>"
         "<li>Отправьте <code>/newbot</code> и придумайте имя и username.</li>"
         "<li>BotFather пришлёт токен вида <code>123456789:AA…</code>.</li>"
-        "<li>Пришлите этот токен сюда — я проверю его через Telegram.</li>"
+        "<li>Вернитесь сюда и нажмите «Добавить созданного бота».</li>"
+        "<li>Пришлите токен — я проверю его через getMe и покажу подтверждение.</li>"
         "</ol>"
         f"<p>Стоимость: <b>{price} Luna</b>. Баланс: <b>{balance}</b>. "
         "Списание произойдёт только после проверки и подтверждения.</p>"
@@ -1346,16 +1557,20 @@ def bot_create_error(error: str, balance: int) -> str:
 
 
 def bot_panel(bot, groups: int, price: int) -> str:
-    status = f"{ce.BADGE} включён" if bot.is_active else f"{ce.STOP} выключен"
+    status = f"{ce.BADGE if bot.is_active else ce.STOP} {runtime_label(bot)}"
     desc = f"<tr><td>Описание</td><td>{esc(bot.description)}</td></tr>" if bot.description else ""
+    err = (f"<p>{ce.WARN} Последняя ошибка: <code>{esc((bot.last_error or '')[:300])}</code></p>"
+           if getattr(bot, "last_error", None) else "")
     return (
         f"<h3>{ce.SHIELD} @{esc(bot.bot_username)}</h3>"
         "<table bordered compact>"
         f"<tr><td>Имя</td><td>{esc(bot.bot_name)}</td></tr>"
         f"<tr><td>Состояние</td><td>{status}</td></tr>"
         f"<tr><td>Групп</td><td>{groups}</td></tr>"
+        f"<tr><td>Запусков после сбоев</td><td>{getattr(bot, 'restart_count', 0) or 0}</td></tr>"
         f"{desc}"
         "</table>"
+        f"{err}"
         "<footer>Токен скрыт. Действия применяются сразу.</footer>"
     )
 
@@ -1366,7 +1581,7 @@ def bot_groups_view(bot, groups) -> str:
     else:
         body = "<ul>" + "".join(
             f"<li>{esc(g.group_title) or g.group_id}"
-            f"{' · <i>ошибка: ' + esc(g.last_error) + '</i>' if g.last_error else ''}</li>"
+            f"{' · <i>ошибка: ' + esc(getattr(g, 'last_error', None)) + '</i>' if getattr(g, 'last_error', None) else ''}</li>"
             for g in groups
         ) + "</ul>"
     return (f"<h4>{ce.PEOPLE} Группы @{esc(bot.bot_username)}</h4>{body}"
@@ -1383,6 +1598,120 @@ def bot_delete_ask(bot) -> str:
 
 def bot_deleted(username: str) -> str:
     return f"{ce.BADGE} Бот @{esc(username)} удалён."
+
+
+def bot_token_wait() -> str:
+    return (
+        f"<h3>{ce.CLOCK} Добавление бота</h3>"
+        "<p>Пришлите токен от @BotFather одним сообщением. Я проверю его через "
+        "<code>getMe</code>, не показывая токен в чате.</p>"
+        "<footer>Сообщение с токеном будет удалено автоматически.</footer>"
+    )
+
+
+def bot_retoken_wait(bot) -> str:
+    return (
+        f"<h3>{ce.CLOCK} Смена токена @{esc(bot.bot_username)}</h3>"
+        "<p>Пришлите новый токен от @BotFather. Текущий бот будет остановлен, "
+        "новый токен проверен через <code>getMe</code> и сохранён только после подтверждения.</p>"
+        "<footer>Сообщение с токеном будет удалено автоматически.</footer>"
+    )
+
+
+def bot_retoken_confirm(bot, info, active: bool) -> str:
+    state = "Будет перезапущен с новым токеном." if active else "Бот выключен — новый токен сохранится без запуска."
+    return (
+        f"<h4>{ce.BADGE} Новый токен для @{esc(bot.bot_username)}</h4>"
+        "<table bordered compact>"
+        f"<tr><td>Новый бот</td><td><b>@{esc(info.username)}</b></td></tr>"
+        f"<tr><td>Имя</td><td>{esc(info.name)}</td></tr>"
+        f"<tr><td>ID</td><td><code>{info.id}</code></td></tr>"
+        "</table>"
+        f"<p>{esc(state)}</p>"
+        "<footer>Подтвердите замену токена.</footer>"
+    )
+
+
+def bot_settings_view(bot) -> str:
+    return (
+        f"<h4>{ce.GEAR} Настройки @{esc(bot.bot_username)}</h4>"
+        "<table bordered compact>"
+        f"<tr><td>Включён</td><td>{_on(bool(bot.is_active))}</td></tr>"
+        f"<tr><td>Рантайм</td><td>{esc(runtime_label(bot))}</td></tr>"
+        f"<tr><td>Последний запуск</td><td>{_dt(getattr(bot, 'last_started_at', 0) or 0)}</td></tr>"
+        "</table>"
+        "<p>Смена токена останавливает бота, проверяет новый токен и перезапускает его. "
+        "Удаление необратимо.</p>"
+        "<footer>Токен никогда не показывается в сообщениях и журналах.</footer>"
+    )
+
+
+def bot_commands_view(bot, commands) -> str:
+    lines = "".join(
+        f"<tr><td>/{esc(getattr(c, 'command', ''))}</td><td>{esc(getattr(c, 'description', ''))}</td></tr>"
+        for c in commands
+    ) or '<tr><td colspan="2">Команды не заданы</td></tr>'
+    return (
+        f"<h4>{ce.LIST} Команды @{esc(bot.bot_username)}</h4>"
+        "<p>Меню команд (setMyCommands) для личных чатов и групп. "
+        "Служебные команды разработчика не публикуются.</p>"
+        f"<table bordered striped compact><tr><th>Команда</th><th>Описание</th></tr>{lines}</table>"
+        "<footer>Кнопки ниже вызывают Telegram Bot API для запущенного бота.</footer>"
+    )
+
+
+def bot_profile_view(bot, profile: dict | None) -> str:
+    if profile:
+        body = (
+            "<table bordered compact>"
+            f"<tr><td>Имя</td><td>{esc(profile.get('name') or '—')}</td></tr>"
+            f"<tr><td>Описание</td><td>{esc(profile.get('description') or '—')}</td></tr>"
+            f"<tr><td>Короткое описание</td><td>{esc(profile.get('short_description') or '—')}</td></tr>"
+            "</table>"
+        )
+        note = "<p>Данные получены через getMyName / getMyDescription / getMyShortDescription.</p>"
+    else:
+        body = (
+            "<table bordered compact>"
+            f"<tr><td>Имя</td><td>{esc(bot.bot_name)}</td></tr>"
+            f"<tr><td>Описание</td><td>{esc(bot.description or '—')}</td></tr>"
+            "</table>"
+        )
+        note = "<p>Бот не запущен: показаны сохранённые в Bina данные.</p>"
+    return (
+        f"<h4>{ce.PERSON} Профиль @{esc(bot.bot_username)}</h4>{body}{note}"
+        "<footer>Telegram Bot API: setMyName, setMyDescription, setMyShortDescription.</footer>"
+    )
+
+
+def bot_stats_view(bot, groups: int, errors: int) -> str:
+    return (
+        f"<h4>{ce.GAUGE} Статистика @{esc(bot.bot_username)}</h4>"
+        "<table bordered compact>"
+        f"<tr><td>Telegram ID</td><td><code>{bot.telegram_bot_id}</code></td></tr>"
+        f"<tr><td>Владелец</td><td>{mention(bot.owner_id, str(bot.owner_id))}</td></tr>"
+        f"<tr><td>Создан</td><td>{_dt(bot.created_at)}</td></tr>"
+        f"<tr><td>Состояние</td><td>{esc(runtime_label(bot))}</td></tr>"
+        f"<tr><td>Групп</td><td>{groups}</td></tr>"
+        f"<tr><td>Ошибок в журнале</td><td>{errors}</td></tr>"
+        f"<tr><td>Перезапусков</td><td>{getattr(bot, 'restart_count', 0) or 0}</td></tr>"
+        "</table>"
+        "<footer>Данные изолированы владельцем бота.</footer>"
+    )
+
+
+def bot_errors_view(bot, errors) -> str:
+    if not errors:
+        body = "<p>Ошибок пока нет.</p>"
+    else:
+        body = "<ul>" + "".join(
+            f"<li><b>{_dt(e.created_at)}</b> · <code>{esc((e.error or '')[:300])}</code></li>"
+            for e in errors
+        ) + "</ul>"
+    return (
+        f"<h4>{ce.WARN} Журнал ошибок @{esc(bot.bot_username)}</h4>{body}"
+        "<footer>Токены и секреты не записываются. Показаны последние записи.</footer>"
+    )
 
 
 def economy_view(balance: int, price: int, txs) -> str:

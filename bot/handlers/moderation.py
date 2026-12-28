@@ -37,7 +37,7 @@ from ..services.moderation import (
 )
 from ..services.ranks import MODERATOR_MAX_MUTE, TITLES, Rank, can_act_on, can_assign, parse_rank
 from ..services.reports import MAX_RECIPIENTS, Report, message_link
-from .common import owns_group
+from .common import is_developer, owns_group
 
 log = logging.getLogger(__name__)
 router = Router(name="moderation")
@@ -257,7 +257,7 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
         if rank == Rank.NONE:
             raise SkipHandler()
         return
-    if action in SELF_ACTIONS and rank < Rank.OWNER and app.perms.is_owner(actor.id):
+    if action in SELF_ACTIONS and rank < Rank.OWNER and is_developer(app, actor.id):
         # Владелец бота сам себе: снять варн, поменять ранг, доверие — без проверки ранга.
         own = await _resolve_target(app, message, cmd)
         if isinstance(own, tuple) and own[0] == actor.id:

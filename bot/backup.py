@@ -108,9 +108,12 @@ def main() -> None:
     keep = int(os.getenv("BACKUP_KEEP", "7"))
     path = make_backup(db, keep)
     log.info("Копия: %s (%.0f КБ)", path, path.stat().st_size / 1024)
-    if os.getenv("BACKUP_TO_TELEGRAM", "1") != "0" and cfg.owner_ids:
-        sent = asyncio.run(send_to_owners(cfg.bot_token, cfg.owner_ids, path))
-        log.info("Отправлено владельцам: %s из %s", sent, len(cfg.owner_ids))
+    # Копия содержит чувствительные данные: получатель только фиксированный
+    # разработчик из DEV_ID, а не произвольный список OWNER_IDS.
+    recipients = frozenset({cfg.dev_id})
+    if os.getenv("BACKUP_TO_TELEGRAM", "1") != "0" and recipients:
+        sent = asyncio.run(send_to_owners(cfg.bot_token, recipients, path))
+        log.info("Отправлено разработчику: %s из %s", sent, len(recipients))
 
 
 if __name__ == "__main__":

@@ -30,6 +30,24 @@ class BotInfo:
     name: str
 
 
+def main_bot_id(app) -> int:
+    """ID основного бота Bina: main_bot_id, иначе ID текущего (тестовый контекст)."""
+    main = getattr(app, "main_bot_id", None)
+    if main is not None:
+        return int(main)
+    return int(getattr(app.gw, "bot_id", 0) or 0)
+
+
+def is_main_bot_token(app, telegram_bot_id: int) -> bool:
+    """Запрет добавлять/подменять токен основного бота как мультибота."""
+    main = main_bot_id(app)
+    if main and int(telegram_bot_id) == main:
+        return True
+    if getattr(app, "main_bot_id", None) is None:
+        return int(telegram_bot_id) == int(getattr(app.gw, "bot_id", 0) or 0)
+    return False
+
+
 @dataclass
 class CreateResult:
     ok: bool = False
@@ -87,6 +105,9 @@ async def create_personal_bot(
         result.error = error
         return result
     result.info = info
+    if is_main_bot_token(app, info.id):
+        result.error = "Это токен основного бота Bina — его нельзя добавить как мультибота."
+        return result
 
     token = token.strip()
     digest = app.cipher.fingerprint(token)
@@ -94,6 +115,11 @@ async def create_personal_bot(
     if existing is not None:
         result.duplicate = True
         result.error = "Этот токен уже добавлен в Bina."
+        return result
+    existing_tg = await app.repo.get_personal_bot_by_telegram_id(info.id)
+    if existing_tg is not None:
+        result.duplicate = True
+        result.error = "Этот бот уже добавлен в Bina."
         return result
 
     external_base = f"botcreate:{owner_id}:{digest}"
@@ -151,12 +177,15 @@ async def create_personal_bot(
     await app.repo.update_bot_transaction(tx.id, status="completed", bot_id=bot.id)
     # Пробуем сразу поднять бота; ошибка не отменяет регистрацию.
     if app.multibots is not None:
+        started = False
         try:
-            await app.multibots.start_by_id(bot.id)
+            started = await app.multibots.start_by_id(bot.id)
         except Exception as e:  # noqa: BLE001
             log.warning("Не удалось запустить персонального бота %s: %s", bot.id, type(e).__name__)
+        if not started:
+            log.warning("Персональный бот %s создан, но не запущен", bot.id)
             await _notify(app, owner_id, f"Бот @{info.username} создан, но не запустился. "
-                                         "Владелец Bina увидит ошибку в журнале.")
+                                         "Откройте панель бота и журнал ошибок.")
     result.ok = True
     result.bot_id = bot.id
     log.info("Создан персональный бот %s (@%s) для %s за %s Luna", bot.id, info.username, owner_id, BOT_PRICE)
@@ -174,6 +203,13 @@ async def delete_personal_bot(app, owner_id: int, bot_id: int) -> tuple[bool, st
             pass
     await app.repo.delete_personal_bot(bot_id)
     await app.repo.delete_bot_groups(bot_id)
+    await app.repo.delete_bot_errors(bot_id)
+    # Группы, которыми управлял только удалённый бот, освобождаем: иначе их
+    # owner_bot_id навсегда указывал бы на несуществующего бота и ни основной,
+    # ни новый персональный бот не смог бы подключить их заново.
+    for group in await app.repo.list_groups():
+        if group.owner_bot_id == bot.telegram_bot_id:
+            await app.repo.delete_group(group.chat_id)
     log.info("Персональный бот %s удалён владельцем %s", bot_id, owner_id)
     return True, "Бот удалён из Bina и остановлен."
 
@@ -182,17 +218,104 @@ async def set_bot_active(app, owner_id: int, bot_id: int, active: bool) -> tuple
     bot = await app.repo.get_personal_bot(bot_id)
     if bot is None or bot.owner_id != owner_id:
         return False, "Бот не найден."
-    await app.repo.update_personal_bot(bot_id, is_active=active)
+    if not active:
+        await app.repo.update_personal_bot(bot_id, is_active=False)
+        if app.multibots is not None:
+            try:
+                await app.multibots.stop_by_id(bot_id)
+            except Exception as e:  # noqa: BLE001
+                log.warning("Остановка персонального бота %s: %s", bot_id, type(e).__name__)
+        else:
+            await app.repo.set_bot_runtime(bot_id, "stopped", stopped=True)
+        return True, "Бот выключен."
+    await app.repo.update_personal_bot(bot_id, is_active=True)
     if app.multibots is not None:
         try:
-            if active:
-                await app.multibots.start_by_id(bot_id)
-            else:
-                await app.multibots.stop_by_id(bot_id)
+            started = await app.multibots.start_by_id(bot_id)
         except Exception as e:  # noqa: BLE001
-            log.warning("Переключение персонального бота %s: %s", bot_id, type(e).__name__)
-            return False, "Бот сохранён, но не удалось изменить состояние запуска. Проверьте токен."
-    return True, "Бот включён." if active else "Бот выключен."
+            log.warning("Запуск персонального бота %s: %s", bot_id, type(e).__name__)
+            started = False
+        if not started:
+            await app.repo.update_personal_bot(bot_id, is_active=False)
+            fresh = await app.repo.get_personal_bot(bot_id)
+            error = ((fresh.last_error if fresh is not None else None)
+                     or "Не удалось запустить бота. Проверьте токен и журнал ошибок.")
+            await app.repo.set_bot_runtime(bot_id, "error", error=error)
+            return False, "Не удалось запустить бота. Проверьте токен и журнал ошибок."
+    return True, "Бот включён."
+
+
+async def change_personal_bot_token(app, owner_id: int, bot_id: int,
+                                    new_token: str) -> tuple[bool, str]:
+    """Безопасно заменить токен: проверка getMe → остановка → сохранение → запуск.
+
+    Новый токен проверяется до остановки и записи. При сбое запуска старый
+    токен не удаляется из БД, а новый остаётся сохранённым только если он
+    прошёл проверку и успешно записан (повторный ввод поможет восстановить)."""
+    bot = await app.repo.get_personal_bot(bot_id)
+    if bot is None or bot.owner_id != owner_id:
+        return False, "Бот не найден."
+    if app.cipher is None:
+        return False, "Шифрование токенов не настроено: задайте BOT_TOKEN_CIPHER_KEY в .env."
+    new_token = (new_token or "").strip()
+    info, error = await validate_token(new_token)
+    if info is None:
+        return False, error
+    if is_main_bot_token(app, info.id):
+        return False, "Это токен основного бота Bina."
+    digest = app.cipher.fingerprint(new_token)
+    duplicate = await app.repo.get_personal_bot_by_token_hash(digest)
+    if duplicate is not None and duplicate.id != bot_id:
+        return False, "Этот токен уже добавлен в Bina."
+    by_tg = await app.repo.get_personal_bot_by_telegram_id(info.id)
+    if by_tg is not None and by_tg.id != bot_id:
+        return False, "Этот бот уже добавлен в Bina."
+    if duplicate is not None and duplicate.id == bot_id and bot.bot_token_hash == digest:
+        return False, "Этот токен уже установлен у бота."
+
+    old = {
+        "bot_token_hash": bot.bot_token_hash,
+        "encrypted_token": bot.encrypted_token,
+        "telegram_bot_id": bot.telegram_bot_id,
+        "bot_username": bot.bot_username,
+        "bot_name": bot.bot_name,
+        "runtime_status": bot.runtime_status,
+        "last_error": bot.last_error,
+    }
+    if app.multibots is not None:
+        try:
+            await app.multibots.stop_by_id(bot_id)
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        await app.repo.update_personal_bot(
+            bot_id,
+            bot_token_hash=digest,
+            encrypted_token=app.cipher.encrypt(new_token),
+            telegram_bot_id=info.id,
+            bot_username=info.username,
+            bot_name=info.name,
+            last_error=None,
+        )
+        started = True
+        if bot.is_active and app.multibots is not None:
+            started = await app.multibots.start_by_id(bot_id)
+        if not started:
+            raise RuntimeError("не удалось запустить бота с новым токеном")
+    except Exception as e:  # noqa: BLE001
+        log.warning("Смена токена бота %s не удалась: %s", bot_id, type(e).__name__)
+        # Возвращаем прежние данные, чтобы бот не остался с нерабочим токеном.
+        try:
+            await app.repo.update_personal_bot(bot_id, **old)
+            if bot.is_active and app.multibots is not None:
+                await app.multibots.start_by_id(bot_id)
+        except Exception:  # noqa: BLE001
+            pass
+        return False, "Не удалось применить новый токен. Оставлен прежний токен."
+    log.info("Токен персонального бота %s заменён владельцем %s", bot_id, owner_id)
+    if bot.is_active:
+        return True, "Токен заменён. Бот перезапущен с новым токеном."
+    return True, "Токен заменён. Бот остаётся выключенным."
 
 
 async def _notify(app, user_id: int, text: str) -> None:

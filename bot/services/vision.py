@@ -28,6 +28,8 @@ URL = "https://api.openai.com/v1/moderations"
 TIMEOUT = 8
 CACHE_TTL = 7 * 86400
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
+MAX_VIDEO_BYTES = 20 * 1024 * 1024
+VIDEO_TIMEOUT = 10
 FRAME_WIDTH = 640
 CONCURRENCY = 2
 
@@ -53,8 +55,9 @@ class VisionModerator:
         self._session: aiohttp.ClientSession | None = None
 
     async def nsfw(self, key: str, data: bytes, kind: str, mime: str = "image/jpeg",
-                   duration: int | None = None) -> bool:
-        """True — 18+. Ошибки и отсутствие ffmpeg дают False, сообщение не удаляется."""
+                   duration: int | None = None) -> bool | None:
+        """True — 18+, False — чисто, None — проверить не удалось
+        (нет ffmpeg, битый файл, ошибка API). None не кэшируется."""
         cached = self._cache.get(key)
         if cached is not None:
             return cached
@@ -62,10 +65,12 @@ class VisionModerator:
             result = await self._check(data, kind, mime, duration)
         if result is not None:
             self._cache.set(key, result, CACHE_TTL)
-        return bool(result)
+        return result
 
     async def _check(self, data: bytes, kind: str, mime: str, duration: int | None) -> bool | None:
         if kind == "video":
+            if len(data) > MAX_VIDEO_BYTES:
+                return None
             frames = await _video_frames(data, duration)
             if not frames:
                 return None
@@ -109,7 +114,8 @@ class VisionModerator:
 
 async def _video_frames(data: bytes, duration: int | None) -> list[bytes]:
     """2–3 кадра из видео (10%, 50%, 90%). Пусто — ffmpeg недоступен или файл битый."""
-    if not data or shutil.which("ffmpeg") is None:
+    ffmpeg = shutil.which("ffmpeg")
+    if not data or ffmpeg is None:
         return []
     seconds = max(1, int(duration or 3))
     points = sorted({max(0.0, seconds * p) for p in (0.1, 0.5, 0.9)})
@@ -119,12 +125,18 @@ async def _video_frames(data: bytes, duration: int | None) -> list[bytes]:
         src.write_bytes(data)
         for i, point in enumerate(points):
             out = Path(tmp) / f"frame{i}.jpg"
-            cmd = ["ffmpeg", "-v", "error", "-ss", f"{point:.2f}", "-i", str(src),
+            cmd = [ffmpeg, "-nostdin", "-v", "error", "-ss", f"{point:.2f}", "-i", str(src),
                    "-frames:v", "1", "-vf", f"scale={FRAME_WIDTH}:-2", "-q:v", "3", str(out)]
             try:
                 proc = await asyncio.create_subprocess_exec(
-                    *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-                await proc.communicate()
+                    *cmd, stdin=asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=VIDEO_TIMEOUT)
+                except asyncio.TimeoutError:
+                    proc.kill()
+                    await proc.wait()
+                    continue
             except OSError:
                 return frames
             if out.exists():

@@ -74,9 +74,10 @@ async def test_start_shows_reply_menu_and_rich_buttons(world):
     welcome = session.of(SendRichMessage)[0]
     assert isinstance(welcome.reply_markup, ReplyKeyboardMarkup)
     labels = [b.text for b in _buttons(welcome.reply_markup)]
-    assert kbm.BTN_GROUPS in labels and kbm.BTN_CONNECT in labels
-    connect = next(b for b in _buttons(welcome.reply_markup) if b.text == kbm.BTN_CONNECT)
-    assert connect.request_chat.bot_administrator_rights.can_delete_messages
+    assert labels == [
+        kbm.BTN_GROUPS, kbm.BTN_MULTIBOT, kbm.BTN_PROFILE, kbm.BTN_BUY, kbm.BTN_HELP
+    ]
+    assert labels == ["Мои группы", "Мультибот", "Профиль", "Купить Luna", "Помощь"]
     # Кнопка внутри rich-сообщения: «добавить в группу» сразу с правами.
     html = welcome.rich_message.html
     assert "<tg-button" in html

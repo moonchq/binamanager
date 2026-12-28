@@ -9,7 +9,7 @@ from aiogram.methods import AnswerCallbackQuery, DeleteMessage, SendMessage
 from aiogram.types import CallbackQuery, Chat, Message, PhotoSize, Sticker, User, Video, Voice
 
 from bot.handlers import group as group_handlers
-from bot.services.content import mask_mat, mat_word, media_info, message_text, nsfw_reason
+from bot.services.content import mask_mat, mat_word, media_info, media_thumbnail, message_text, nsfw_reason
 from bot.services.guard import Verdict
 from bot.services.ranks import Rank
 
@@ -74,6 +74,26 @@ def test_video_sticker_has_no_duration_field():
     # У Sticker в Bot API нет duration: не должно быть AttributeError.
     assert media_info(msg) == ("s", "su", "video", "video/webm", None)
     assert nsfw_reason(message_text(msg)).startswith("porn")
+
+
+def test_animated_sticker_uses_thumbnail_and_media_has_fallback():
+    thumb = PhotoSize(file_id="th", file_unique_id="thu", width=32, height=32)
+    msg = Message(
+        message_id=4, date=dt.datetime.now(), chat=Chat(id=GROUP, type="supergroup"),
+        from_user=User(id=USER, is_bot=False, first_name="u"),
+        sticker=Sticker(file_id="a", file_unique_id="au", type="regular", width=512, height=512,
+                        is_animated=True, is_video=False, thumbnail=thumb))
+    # .tgs-анимацию ffmpeg не читает — проверяем статичное превью Telegram.
+    assert media_info(msg) == ("th", "thu", "image", "image/webp", None)
+    assert media_thumbnail(msg) == ("th", "thu")
+
+    video = Video(file_id="v", file_unique_id="vu", width=10, height=10, duration=2,
+                  mime_type="video/mp4", thumbnail=thumb)
+    video_msg = Message(
+        message_id=5, date=dt.datetime.now(), chat=Chat(id=GROUP, type="supergroup"),
+        from_user=User(id=USER, is_bot=False, first_name="u"), video=video)
+    assert media_info(video_msg) == ("v", "vu", "video", "video/mp4", 2)
+    assert media_thumbnail(video_msg) == ("th", "thu")
 
 
 # ---------- защита в группе ----------
@@ -294,14 +314,25 @@ async def test_nsfw_photo_and_video_captions_are_deleted(world):
 
 # ---------- проверка картинок через OpenAI Moderation ----------
 class FakeVision:
-    def __init__(self, verdict: bool) -> None:
+    def __init__(self, verdict: bool | None) -> None:
         self.verdict = verdict
         self.calls: list[tuple[str, str]] = []
 
     async def nsfw(self, key: str, data: bytes, kind: str, mime: str = "image/jpeg",
-                   duration: int | None = None) -> bool:
+                   duration: int | None = None) -> bool | None:
         self.calls.append((key, kind))
         return self.verdict
+
+
+class SequenceVision(FakeVision):
+    def __init__(self, verdicts: list[bool | None]) -> None:
+        super().__init__(None)
+        self.verdicts = list(verdicts)
+
+    async def nsfw(self, key: str, data: bytes, kind: str, mime: str = "image/jpeg",
+                   duration: int | None = None) -> bool | None:
+        self.calls.append((key, kind))
+        return self.verdicts[min(len(self.calls) - 1, len(self.verdicts) - 1)]
 
 
 async def test_nsfw_image_is_checked_by_vision(env):
@@ -330,6 +361,52 @@ async def test_clean_image_passes_and_no_key_means_no_download(env):
     assert env.gw.deleted == []
 
 
+async def test_nsfw_video_is_checked_by_vision(env):
+    await _subscribed(env)
+    await env.app.repo.update_group(GROUP, nsfw_enabled=True)
+    env.gw.files["video1"] = b"mp4-bytes"
+    vision = FakeVision(True)
+    env.app.guard.vision = vision
+
+    verdict = await env.send(file_id="video1", file_unique_id="vu1", media_kind="video",
+                             media_mime="video/mp4", media_duration=2)
+
+    assert verdict is Verdict.BLOCKED_NSFW
+    assert vision.calls == [("vu1", "video")]
+    assert env.gw.deleted == [(GROUP, 1)]
+
+
+async def test_nsfw_video_falls_back_to_thumbnail(env):
+    await _subscribed(env)
+    await env.app.repo.update_group(GROUP, nsfw_enabled=True)
+    env.gw.files["thumb1"] = b"webp-bytes"
+    vision = FakeVision(True)
+    env.app.guard.vision = vision
+
+    verdict = await env.send(file_id="missing-video", file_unique_id="vu2", media_kind="video",
+                             thumb_file_id="thumb1", thumb_unique_id="tu1")
+
+    assert verdict is Verdict.BLOCKED_NSFW
+    # Видео скачать не удалось — проверяется превью как картинка.
+    assert vision.calls == [("tu1", "image")]
+    assert env.gw.deleted == [(GROUP, 1)]
+
+
+async def test_nsfw_video_failure_then_thumbnail_nsfw(env):
+    await _subscribed(env)
+    await env.app.repo.update_group(GROUP, nsfw_enabled=True)
+    env.gw.files["video2"] = b"broken-video"
+    env.gw.files["thumb2"] = b"webp-bytes"
+    vision = SequenceVision([None, True])
+    env.app.guard.vision = vision
+
+    verdict = await env.send(file_id="video2", file_unique_id="vu3", media_kind="video",
+                             thumb_file_id="thumb2", thumb_unique_id="tu2")
+
+    assert verdict is Verdict.BLOCKED_NSFW
+    assert vision.calls == [("vu3", "video"), ("tu2", "image")]
+
+
 def test_vision_scores_thresholds():
     from bot.services.vision import is_nsfw_scores
 
@@ -355,6 +432,22 @@ async def test_vision_cache_avoids_repeat_requests():
     assert len(calls) == 1
 
 
+async def test_vision_failure_is_not_cached():
+    from bot.services.vision import VisionModerator
+
+    calls = []
+
+    async def failing_image(data, mime="image/jpeg"):
+        calls.append(data)
+        return None
+
+    vision = VisionModerator("key")
+    vision._image = failing_image  # type: ignore[method-assign]
+    assert await vision.nsfw("retry", b"x", "image") is None
+    assert await vision.nsfw("retry", b"x", "image") is None
+    assert len(calls) == 2
+
+
 async def test_video_frames_are_extracted(tmp_path):
     import shutil
     import subprocess
@@ -371,6 +464,33 @@ async def test_video_frames_are_extracted(tmp_path):
     )
     frames = await _video_frames(src.read_bytes(), 2)
     assert frames and frames[0][:2] == b"\xff\xd8"
+
+
+async def test_vision_video_checks_extracted_frames(tmp_path):
+    import shutil
+    import subprocess
+
+    from bot.services.vision import VisionModerator
+
+    if not shutil.which("ffmpeg"):
+        return
+    src = tmp_path / "sample.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=64x64:d=2",
+         "-pix_fmt", "yuv420p", "-y", str(src)],
+        check=True,
+    )
+    calls = []
+
+    async def fake_image(data, mime="image/jpeg"):
+        calls.append((data[:2], mime))
+        return True
+
+    vision = VisionModerator("key")
+    vision._image = fake_image  # type: ignore[method-assign]
+    result = await vision.nsfw("vid", src.read_bytes(), "video", "video/mp4", 2)
+    assert result is True
+    assert calls and all(prefix == b"\xff\xd8" and mime == "image/jpeg" for prefix, mime in calls)
 
 
 async def test_photo_without_caption_is_checked_when_vision_on(world):
@@ -390,3 +510,30 @@ async def test_photo_without_caption_is_checked_when_vision_on(world):
 
     assert len(session.of(DeleteMessage)) == before + 1
     assert app.vision.calls == [("pu2", "image")]
+
+
+async def test_video_and_animated_sticker_are_checked_from_message(world):
+    session, app, feed, message = world
+    session.statuses[(CHANNEL, USER)] = "member"
+    await app.repo.update_group(GROUP, nsfw_enabled=True)
+    app.vision = FakeVision(True)
+    app.guard.vision = app.vision
+
+    async def download(file_id: str) -> bytes:
+        return b"media-bytes"
+
+    app.gw.download_file = download  # type: ignore[method-assign]
+    before = len(session.of(DeleteMessage))
+
+    video = Video(file_id="v3", file_unique_id="vu4", width=10, height=10, duration=2,
+                  mime_type="video/mp4")
+    await feed(_media(USER, video=video))
+    assert len(session.of(DeleteMessage)) == before + 1
+    assert app.vision.calls[-1] == ("vu4", "video")
+
+    thumb = PhotoSize(file_id="th3", file_unique_id="thu3", width=32, height=32)
+    sticker = Sticker(file_id="a3", file_unique_id="au3", type="regular", width=512, height=512,
+                      is_animated=True, is_video=False, thumbnail=thumb)
+    await feed(_media(USER, sticker=sticker))
+    assert len(session.of(DeleteMessage)) == before + 2
+    assert app.vision.calls[-1] == ("thu3", "image")

@@ -3,10 +3,10 @@
 Разделы: группы, антимат, анти-18+, антиспам, антиреклама, система наказаний,
 доверенные, журнал, мультиботы, экономика, настройки.
 
-Все кнопки выполняют реальные действия. Доступ к настройкам группы проверяется
-через ranks (владелец/заместитель), поэтому владелец видит только то, что может
-менять. Панель открывается только создателю основного бота (OWNER_IDS) — в
-основном боте и в персональных мультиботах.
+Все кнопки выполняют реальные действия. Доступ к панели — только фиксированному
+DEV_ID основного бота (is_developer); OWNER_IDS, ранг группы и персональный
+мультибот доступа не дают. Действия с группой ограничены принадлежностью этой
+группы текущему боту.
 """
 
 from __future__ import annotations
@@ -16,11 +16,13 @@ import time
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 
 from .. import keyboards as kb
 from .. import texts
 from ..context import AppContext
+from ..rich import esc
 from ..services.punishments import (
     ACTIONS,
     MUTE_ACTIONS,
@@ -33,10 +35,15 @@ from ..services.punishments import (
     rules_from_setting,
     VIOLATIONS,
 )
-from .common import admin_groups, can_configure, is_main_bot
+from .common import owns_group, is_developer, is_main_bot
 
 log = logging.getLogger(__name__)
 router = Router(name="owner_panel")
+
+
+class OwnerSearch(StatesGroup):
+    query = State()
+
 
 FIELDS = {
     "mat": ("mat_enabled", "Антимат"),
@@ -51,8 +58,8 @@ async def _authorized(cb: CallbackQuery, app: AppContext) -> bool:
     if cb.message is None or cb.message.chat.type != "private":
         await cb.answer("Панель работает только в личке с ботом.", show_alert=True)
         return False
-    if not app.perms.is_owner(cb.from_user.id):
-        await cb.answer("Панель создателя доступна только создателю основного бота.", show_alert=True)
+    if not is_developer(app, cb.from_user.id):
+        await cb.answer("Панель разработчика доступна только владельцу основного бота.", show_alert=True)
         return False
     return True
 
@@ -61,8 +68,17 @@ async def _edit(cb: CallbackQuery, app: AppContext, text: str, markup) -> None:
     await app.gw.edit_message(cb.message.chat.id, cb.message.message_id, text, markup)
 
 
-def _groups(app: AppContext, user_id: int):
-    return admin_groups(app, user_id)
+async def _groups(app: AppContext, user_id: int):
+    return [group for group in await app.repo.list_groups() if owns_group(app, group)]
+
+
+async def can_configure(app: AppContext, gid: int, user_id: int) -> bool:
+    """В dev-панели group-rank не нужен: callback уже проверил owner ID.
+
+    Ограничиваемся принадлежностью группы текущему боту, чтобы даже владелец
+    не мог адресовать действие группе персонального/соседнего бота.
+    """
+    return owns_group(app, await app.repo.get_group(gid))
 
 
 async def _home_data(app: AppContext, user_id: int):
@@ -93,9 +109,12 @@ async def _render_home(cb: CallbackQuery, app: AppContext) -> None:
                 kb.owner_home_kb())
 
 
-async def _render_groups(cb: CallbackQuery, app: AppContext) -> None:
+async def _render_groups(cb: CallbackQuery, app: AppContext, page: int = 0) -> None:
     groups = await _groups(app, cb.from_user.id)
-    await _edit(cb, app, texts.owner_groups_list(groups), kb.owner_groups_kb(groups))
+    page = max(0, min(page, max(0, (len(groups) - 1) // 8)))
+    await _edit(
+        cb, app, texts.owner_groups_list(groups, page), kb.owner_groups_kb(groups, page)
+    )
 
 
 async def _render_group(cb: CallbackQuery, app: AppContext, gid: int) -> bool:
@@ -242,11 +261,19 @@ async def ow_home(cb: CallbackQuery, app: AppContext, state: FSMContext) -> None
 
 
 @router.callback_query(F.data == "ow:g")
+@router.callback_query(F.data.startswith("ow:g:"))
 async def ow_groups(cb: CallbackQuery, app: AppContext, state: FSMContext) -> None:
     if not await _authorized(cb, app):
         return
     await state.clear()
-    await _render_groups(cb, app)
+    page = 0
+    if cb.data != "ow:g":
+        try:
+            page = max(0, int(cb.data.rsplit(":", 1)[1]))
+        except ValueError:
+            await cb.answer("Неверная страница.", show_alert=True)
+            return
+    await _render_groups(cb, app, page)
     await cb.answer()
 
 
@@ -537,9 +564,131 @@ async def ow_settings(cb: CallbackQuery, app: AppContext) -> None:
     await cb.answer()
 
 
+def _users_markup(rows, page: int, total: int):
+    buttons = []
+    for row in rows:
+        name = row.first_name or str(row.user_id)
+        handle = f"@{row.username}" if row.username else "без username"
+        buttons.append([kb._btn(f"{name[:28]} · {handle[:20]}", ce_icon("other"),
+                                callback_data=f"ow:usr:{row.user_id}")])
+    nav = []
+    if page:
+        nav.append(kb._btn("← Назад", callback_data=f"ow:users:{page - 1}"))
+    if (page + 1) * 10 < total:
+        nav.append(kb._btn("Далее →", callback_data=f"ow:users:{page + 1}"))
+    if nav:
+        buttons.append(nav)
+    buttons.append([kb._btn("Найти по ID/username", callback_data="ow:users:search")])
+    buttons.append([kb._btn("Назад", callback_data="ow:home")])
+    return kb._kb(buttons)
+
+
+async def _render_users(cb: CallbackQuery, app: AppContext, state: FSMContext, page: int = 0) -> None:
+    data = await state.get_data()
+    query = data.get("owner_user_query")
+    total = await app.repo.count_bot_users(query)
+    page = max(0, min(page, max(0, (total - 1) // 10)))
+    rows = await app.repo.list_bot_users(query, limit=10, offset=page * 10)
+    title = f"<h4>Пользователи · {total}</h4>"
+    if query:
+        title += f"<p>Фильтр: <code>{esc(query)}</code></p>"
+    if not rows:
+        title += "<p>Пользователи не найдены.</p>"
+    else:
+        title += f"<p>Страница {page + 1} из {(total + 9) // 10}</p>"
+    await _edit(cb, app, title, _users_markup(rows, page, total))
+
+
+@router.callback_query(F.data == "ow:users")
+@router.callback_query(F.data.startswith("ow:users:"))
+async def ow_users(cb: CallbackQuery, app: AppContext, state: FSMContext) -> None:
+    if not await _authorized(cb, app):
+        return
+    parts = cb.data.split(":")
+    if len(parts) == 3 and parts[2] == "search":
+        await state.set_state(OwnerSearch.query)
+        await state.update_data(owner_user_query=None)
+        await _edit(cb, app, "<h4>Поиск пользователя</h4><p>Введите Telegram ID или часть username.</p>",
+                    kb._kb([[kb._btn("Отмена", callback_data="ow:users")]]))
+        await cb.answer()
+        return
+    try:
+        page = int(parts[2]) if len(parts) == 3 else 0
+    except ValueError:
+        await cb.answer("Неверная страница.", show_alert=True)
+        return
+    if len(parts) == 2:
+        await state.clear()
+        await state.update_data(owner_user_query=None)
+    await _render_users(cb, app, state, page)
+    await cb.answer()
+
+
+@router.message(OwnerSearch.query, F.chat.type == "private")
+async def owner_user_search(message: Message, app: AppContext, state: FSMContext) -> None:
+    if not is_developer(app, message.from_user.id):
+        await state.clear()
+        await app.tidy.transient(
+            message.chat.id, "Панель разработчика доступна только владельцу основного бота."
+        )
+        return
+    query = (message.text or "").strip()
+    if not query or len(query) > 64:
+        await app.gw.send_message(message.chat.id, "Введите ID или username длиной до 64 символов.")
+        return
+    await state.clear()
+    await state.update_data(owner_user_query=query)
+    total = await app.repo.count_bot_users(query)
+    rows = await app.repo.list_bot_users(query, limit=10)
+    heading = f"<h4>Результаты поиска · {total}</h4><p>Фильтр: <code>{esc(query)}</code></p>"
+    if not rows:
+        heading += "<p>Совпадений нет.</p>"
+    await app.gw.send_message(message.chat.id, heading, _users_markup(rows, 0, total))
+
+
+@router.callback_query(F.data.startswith("ow:usr:"))
+async def ow_user_detail(cb: CallbackQuery, app: AppContext) -> None:
+    if not await _authorized(cb, app):
+        return
+    try:
+        user_id = int(cb.data.split(":")[2])
+    except (IndexError, ValueError):
+        await cb.answer("Неверный пользователь.", show_alert=True)
+        return
+    rows = await app.repo.list_bot_users(str(user_id), limit=1)
+    if not rows:
+        await cb.answer("Пользователь не найден.", show_alert=True)
+        return
+    user = rows[0]
+    history = await app.repo.user_punishment_history(user_id, limit=8)
+    started = time.strftime("%d.%m.%Y", time.localtime(user.started_at)) if user.started_at else "неизвестно"
+    recent = []
+    for item in history:
+        group = await app.repo.get_group(item.group_id)
+        group_name = group.title if group else str(item.group_id)
+        kind = VIOLATIONS.get(item.violation_kind, item.violation_kind)
+        recent.append(f"<li>{esc(group_name)} · {esc(kind)} · #{item.violation_number} · {esc(item.reason)}</li>")
+    html = (
+        f"<h4>Пользователь · <code>{user.user_id}</code></h4>"
+        f"<p>Имя: {esc(user.first_name or 'неизвестно')}<br>"
+        f"Username: {('@' + esc(user.username)) if user.username else '—'}<br>"
+        f"Регистрация: {started}<br>"
+        f"Известен в группах: {await app.repo.user_group_count(user_id)}<br>"
+        f"Luna: {await app.repo.luna_balance(user_id)}</p>"
+        "<h5>Последние нарушения</h5>"
+        + (f"<ul>{''.join(recent)}</ul>" if recent else "<p>Записей нет.</p>")
+    )
+    await _edit(cb, app, html, kb._kb([[kb._btn("← К пользователям", callback_data="ow:users")],
+                                      [kb._btn("В панель", callback_data="ow:home")]]))
+    await cb.answer()
+
+
 @router.message(F.chat.type == "private",
                 F.text.func(lambda t: isinstance(t, str) and t.strip().lower() in {"владелец", "панель владельца"}))
 async def owner_word(message: Message, app: AppContext) -> None:
-    if not app.perms.is_owner(message.from_user.id):
+    if not is_developer(app, message.from_user.id):
+        await app.tidy.transient(
+            message.chat.id, "Панель разработчика доступна только владельцу основного бота."
+        )
         return
     await open_owner_hub(app, message.chat.id, message.from_user.id, message.from_user.full_name)

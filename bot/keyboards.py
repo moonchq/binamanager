@@ -23,16 +23,20 @@ from aiogram.types import InlineKeyboardButton as Btn
 from aiogram.types import InlineKeyboardMarkup, ReplyKeyboardMarkup
 
 from . import emoji as ce
+from . import navigation as nav
 from .models import Group, Resource
 from .services.moderation import format_duration
 
 # ---------- подписи кнопок главного меню ----------
 # Иконки — премиум-эмодзи через icon_custom_emoji_id, в тексте кнопки эмодзи нет.
-BTN_GROUPS = "Мои группы"
+BTN_GROUPS = nav.MAIN_GROUPS
 BTN_STATUS = "Статус"
 BTN_CONNECT = "Подключить группу"
-BTN_HELP = "Помощь"
+BTN_HELP = nav.MAIN_HELP
 BTN_ADMIN = "Админ-меню"
+BTN_PROFILE = nav.MAIN_PROFILE
+BTN_MULTIBOT = nav.MAIN_MULTIBOT
+BTN_BUY = nav.MAIN_BUY
 BTN_CANCEL = "Отмена"
 BTN_PICK_CHANNEL = "Выбрать канал"
 BTN_PICK_GROUP = "Выбрать группу"
@@ -43,11 +47,17 @@ BTN_LOG_GROUP = "Группа для журнала"
 # Подписи прошлых версий (у пользователей может остаться старая клавиатура)
 # и текстовые алиасы: вместо кнопки можно написать слово или /команду.
 _ALIASES: dict[str, str] = {
-    "⚙️ мои группы": BTN_GROUPS, "📊 статус": BTN_STATUS, "➕ подключить группу": BTN_CONNECT,
-    "ℹ️ помощь": BTN_HELP, "❌ отмена": BTN_CANCEL,
-    "группы": BTN_GROUPS, "мои группы": BTN_GROUPS, "настройки": BTN_GROUPS, "панель": BTN_GROUPS,
-    "меню": BTN_GROUPS, "статус": BTN_STATUS, "помощь": BTN_HELP, "справка": BTN_HELP,
-    "отмена": BTN_CANCEL, "отменить": BTN_CANCEL, "стоп": BTN_CANCEL, "назад": BTN_CANCEL,
+    "⚙️ мои группы": BTN_GROUPS, "мои группы": BTN_GROUPS,
+    "управление группами": BTN_GROUPS, "группы": BTN_GROUPS,
+    "настройки": BTN_GROUPS, "панель": BTN_GROUPS, "меню": BTN_GROUPS,
+    "📊 статус": BTN_STATUS, "статус": BTN_STATUS,
+    "➕ подключить группу": BTN_CONNECT,
+    "профиль": BTN_PROFILE, "мой профиль": BTN_PROFILE, "я": BTN_PROFILE,
+    "мультибот": BTN_MULTIBOT, "мои боты": BTN_MULTIBOT,
+    "купить luna": BTN_BUY, "купить луну": BTN_BUY,
+    "помощь": BTN_HELP, "справка": BTN_HELP, "ℹ️ помощь": BTN_HELP,
+    "отмена": BTN_CANCEL, "отменить": BTN_CANCEL, "стоп": BTN_CANCEL,
+    "назад": BTN_CANCEL, "❌ отмена": BTN_CANCEL,
 }
 
 
@@ -106,22 +116,14 @@ def _reply(rows: list[list[KeyboardButton]], placeholder: str) -> ReplyKeyboardM
     )
 
 
-def main_menu(owner: bool = False) -> ReplyKeyboardMarkup:
-    """Главное меню в личке. Кнопки «Админ-меню» здесь больше нет:
-    глобальная админка владельца открывается командой /admin."""
+def main_menu() -> ReplyKeyboardMarkup:
+    """Пять пользовательских разделов в едином порядке. Dev-инструменты сюда не входят."""
     rows = [
-        [_key(BTN_GROUPS, ce.GEAR), _key(BTN_STATUS, ce.GAUGE)],
-        [_key(
-            BTN_CONNECT, ce.PLUS,
-            request_chat=KeyboardButtonRequestChat(
-                request_id=REQ_CONNECT_GROUP, chat_is_channel=False,
-                user_administrator_rights=GROUP_RIGHTS, bot_administrator_rights=GROUP_RIGHTS,
-                request_title=True,
-            ),
-        )],
+        [_key(BTN_GROUPS, ce.SHIELD), _key(BTN_MULTIBOT, ce.GEAR)],
+        [_key(BTN_PROFILE, ce.PERSON), _key(BTN_BUY, ce.BADGE)],
         [_key(BTN_HELP, ce.INFO)],
     ]
-    return _reply(rows, "Выберите действие")
+    return _reply(rows, "Откройте нужный раздел")
 
 
 def pick_resource() -> ReplyKeyboardMarkup:
@@ -234,7 +236,7 @@ def panel(group: Group) -> InlineKeyboardMarkup:
              _btn("Модерация", ce.HAND, callback_data=f"pa:{g}:mod")],
             [_btn("Антиспам", ce.SHIELD, callback_data=f"pa:{g}:spam"),
              _btn("Участники", ce.PEOPLE, callback_data=f"pa:{g}:people")],
-            [_btn("Статистика", ce.LIST, callback_data=f"pa:{g}:stats"),
+            [_btn("Призывы", ce.MEGAPHONE, callback_data=f"pa:{g}:al"),
              _btn("Настройки", ce.GEAR, callback_data=f"pa:{g}:settings")],
             [_btn("Мои группы", ce.BACK, callback_data="pg")],
         ]
@@ -244,6 +246,7 @@ def panel(group: Group) -> InlineKeyboardMarkup:
 def panel_moderation(group: Group) -> InlineKeyboardMarkup:
     g = group.chat_id
     return _kb([
+        [_btn("Правила наказаний", ce.WARN, callback_data=f"pa:{g}:penalties")],
         [_btn("Предупреждения", ce.WARN, callback_data=f"pa:{g}:warns")],
         [_btn("Мут", ce.MUTE, callback_data=f"pa:{g}:mute")],
         [_back_home(g)],
@@ -411,17 +414,102 @@ def panel_back(group_id: int, target: str, label: str = "Назад") -> InlineK
     return _kb([[_btn(label, ce.BACK, callback_data=f"pa:{group_id}:{target}")]])
 
 
-def me_menu(is_owner: bool = False) -> InlineKeyboardMarkup:
-    """Личный кабинет: профиль, Luna, группы, помощь; владельцу — его инструменты."""
+# ---------- панель: система призывов ----------
+def mention_menu(group: Group) -> InlineKeyboardMarkup:
+    g = group.chat_id
+    on = (ce.BADGE, "success") if group.mention_enabled else (ce.STOP, "danger")
+    media = (ce.BADGE, "success") if group.mention_media_enabled else (ce.STOP, "danger")
+    cat = "все известные" if group.mention_category == "all" else f"активные {group.mention_window_days} дн."
+    return _kb([
+        [_btn("Призывы: вкл" if group.mention_enabled else "Призывы: выкл", on[0],
+              callback_data=f"pa:{g}:al_toggle", style=on[1])],
+        [_btn(f"Категория: {cat}", ce.PEOPLE, callback_data=f"pa:{g}:al_cat"),
+         _btn("Медиа: вкл" if group.mention_media_enabled else "Медиа: выкл", media[0],
+              callback_data=f"pa:{g}:al_media", style=media[1])],
+        [_btn("Шаблоны", ce.LIST, callback_data=f"pa:{g}:al_tpls"),
+         _btn("Исключения", ce.STOP, callback_data=f"pa:{g}:al_excs")],
+        [_btn("Задержки", ce.TIMER, callback_data=f"pa:{g}:al_delays"),
+         _btn("Доступ", ce.LOCK, callback_data=f"pa:{g}:al_allow")],
+        [_btn("История призывов", ce.CLOCK, callback_data=f"pa:{g}:al_hist")],
+        [_btn("Назад", ce.BACK, callback_data=f"pa:{g}:home")],
+    ])
+
+
+def mention_templates_kb(group_id: int, templates) -> InlineKeyboardMarkup:
+    g = group_id
     rows = [
-        [_btn("Профиль", ce.PERSON, callback_data="me:profile"),
-         _btn("Luna", ce.BADGE, callback_data="luna:home")],
-        [_btn("Мои группы", ce.SHIELD, callback_data="pg"),
-         _btn("Помощь", ce.INFO, callback_data="me:help")],
+        [_btn(f"Удалить: {t.name}"[:50], ce.TRASH, callback_data=f"pa:{g}:al_tpldel:{t.id}",
+              style="danger")]
+        for t in templates
     ]
+    rows.append([_btn("Добавить шаблон", ce.PLUS, callback_data=f"pa:{g}:al_tpladd", style="primary")])
+    rows.append([_btn("Назад", ce.BACK, callback_data=f"pa:{g}:al_tpls_back")])
+    return _kb(rows)
+
+
+def mention_exclusions_kb(group: Group, exclusions) -> InlineKeyboardMarkup:
+    g = group.chat_id
+    admins = (ce.BADGE, "success") if group.mention_exclude_admins else (ce.STOP, "danger")
+    bots = (ce.BADGE, "success") if group.mention_exclude_bots else (ce.STOP, "danger")
+    black = (ce.BADGE, "success") if group.mention_exclude_blacklist else (ce.STOP, "danger")
+    opt = (ce.BADGE, "success") if group.mention_respect_optout else (ce.STOP, "danger")
+    rows = [
+        [_btn("Администраторы " + ("искл." if group.mention_exclude_admins else "зовём"), admins[0],
+              callback_data=f"pa:{g}:al_admins", style=admins[1]),
+         _btn("Боты " + ("искл." if group.mention_exclude_bots else "зовём"), bots[0],
+              callback_data=f"pa:{g}:al_bots", style=bots[1])],
+        [_btn("Чёрный список " + ("искл." if group.mention_exclude_blacklist else "нет"), black[0],
+              callback_data=f"pa:{g}:al_black", style=black[1]),
+         _btn("Отказы " + ("учитыв." if group.mention_respect_optout else "нет"), opt[0],
+              callback_data=f"pa:{g}:al_opt", style=opt[1])],
+    ]
+    for e in exclusions[:20]:
+        name = (e.name or str(e.user_id))[:28]
+        rows.append([_btn(f"Убрать: {name}", ce.MINUS,
+                          callback_data=f"pa:{g}:al_excdel:{e.user_id}")])
+    rows.append([_btn("Добавить в чёрный список", ce.PLUS, callback_data=f"pa:{g}:al_excadd",
+                      style="primary")])
+    rows.append([_btn("Назад", ce.BACK, callback_data=f"pa:{g}:al")])
+    return _kb(rows)
+
+
+def mention_allowed_kb(group_id: int, ids: Sequence[int]) -> InlineKeyboardMarkup:
+    g = group_id
+    rows = [[_btn(f"Убрать доступ: {uid}", ce.MINUS, callback_data=f"pa:{g}:al_allowdel:{uid}")]
+            for uid in ids[:20]]
+    rows.append([_btn("Разрешить администратору", ce.PLUS, callback_data=f"pa:{g}:al_allowadd",
+                      style="primary")])
+    rows.append([_btn("Назад", ce.BACK, callback_data=f"pa:{g}:al")])
+    return _kb(rows)
+
+
+def mention_delays_kb(group: Group) -> InlineKeyboardMarkup:
+    g = group.chat_id
+    rows = []
+    cool = [_btn(("без паузы" if sec == 0 else f"{sec // 60} мин"), ce.TIMER,
+                 callback_data=f"pa:{g}:al_cd:{sec}",
+                 style="primary" if group.mention_cooldown == sec else None)
+            for sec in (0, 60, 300, 900)]
+    rows.append(cool)
+    rows.append([_btn("Пауза 30 мин", ce.TIMER, callback_data=f"pa:{g}:al_cd:1800",
+                      style="primary" if group.mention_cooldown == 1800 else None)])
+    interval = [_btn(f"интервал {sec} с", ce.CLOCK, callback_data=f"pa:{g}:al_int:{sec}",
+                     style="primary" if group.mention_interval == sec else None)
+                for sec in (0, 1, 2, 3)]
+    rows.append(interval)
+    rows.append([_btn("Назад", ce.BACK, callback_data=f"pa:{g}:al_delays_back")])
+    return _kb(rows)
+
+
+def me_menu(is_owner: bool = False) -> InlineKeyboardMarkup:
+    """Профиль — только данные пользователя. Без дублей разделов и dev-кнопок.
+
+    Разработчику доступна отдельная кнопка самообслуживания (только в основном
+    боте и только при точном DEV_ID; проверка повторяется в обработчике)."""
+    rows = [[_btn("Обновить", ce.GAUGE, callback_data="me:profile")]]
     if is_owner:
-        rows.append([_btn("Самообслуживание", ce.PERSON, callback_data="me"),
-                     _btn("Владелец бота", ce.LOCK, callback_data="ad:menu")])
+        rows[0].append(_btn("Самообслуживание", ce.PERSON, callback_data="me"))
+    rows.append([_btn("Главное меню", ce.BACK, callback_data="home:show")])
     return _kb(rows)
 
 
@@ -429,7 +517,7 @@ def luna_menu() -> InlineKeyboardMarkup:
     return _kb([
         [_btn("Купить Luna", ce.PLUS, callback_data="luna:buy", style="primary"),
          _btn("История", ce.LIST, callback_data="luna:history")],
-        [_btn("Назад", ce.BACK, callback_data="me:home")],
+        [_btn("Главное меню", ce.BACK, callback_data="home:show")],
     ])
 
 
@@ -443,7 +531,10 @@ def luna_packs(packs) -> InlineKeyboardMarkup:
 
 
 def luna_back() -> InlineKeyboardMarkup:
-    return _kb([[_btn("Назад", ce.BACK, callback_data="luna:home")]])
+    return _kb([
+        [_btn("Назад", ce.BACK, callback_data="luna:home")],
+        [_btn("Главное меню", ce.BACK, callback_data="home:show")],
+    ])
 
 
 def open_group_panel(bot_username: str, group_id: int) -> InlineKeyboardMarkup:
@@ -490,25 +581,29 @@ def help_links(guide_url: str | None, bot_username: str) -> InlineKeyboardMarkup
 # Панель владельца (/a) и мультиботы
 # =====================================================================
 def owner_home_kb() -> InlineKeyboardMarkup:
+    """Хаб разработчика: 6 кнопок, без дублей пользовательских разделов."""
     return _kb([
         [_btn("Группы", ce.PEOPLE, callback_data="ow:g"),
-         _btn("Наказания", ce.WARN, callback_data="ow:punish")],
-        [_btn("Антимат", ce.STOP, callback_data="ow:sec:mat"),
-         _btn("Анти-18+", ce.LOCK, callback_data="ow:sec:nsfw")],
-        [_btn("Антиспам", ce.SHIELD, callback_data="ow:sec:flood"),
-         _btn("Антиреклама", ce.TRASH, callback_data="ow:sec:ads")],
-        [_btn("Доверенные", ce.PERSON, callback_data="ow:trusted"),
-         _btn("Журнал", ce.LIST, callback_data="ow:journal")],
-        [_btn("Мультиботы", ce.SHIELD, callback_data="mb:home"),
+         _btn("Пользователи", ce.PERSON, callback_data="ow:users")],
+        [_btn("Наказания", ce.WARN, callback_data="ow:punish"),
          _btn("Экономика", ce.BADGE, callback_data="ow:eco")],
-        [_btn("Статистика", ce.GAUGE, callback_data="ow:set"),
-         _btn("Мои группы", ce.BACK, callback_data="pg")],
+        [_btn("Статистика", ce.GAUGE, callback_data="ow:set")],
+        [_btn("Главное меню", ce.BACK, callback_data="home:show")],
     ])
 
 
-def owner_groups_kb(groups) -> InlineKeyboardMarkup:
-    rows = [[_btn(g.title[:50] or str(g.chat_id), ce.SHIELD, callback_data=f"ow:o:{g.chat_id}")]
-            for g in groups]
+def owner_groups_kb(groups, page: int = 0, page_size: int = 8) -> InlineKeyboardMarkup:
+    start = max(0, page) * page_size
+    page_items = groups[start:start + page_size]
+    rows = [[_btn(g.title[:45] or str(g.chat_id), ce.SHIELD, callback_data=f"ow:o:{g.chat_id}")]
+            for g in page_items]
+    nav = []
+    if page > 0:
+        nav.append(_btn("← Назад", ce.BACK, callback_data=f"ow:g:{page - 1}"))
+    if start + page_size < len(groups):
+        nav.append(_btn("Далее →", callback_data=f"ow:g:{page + 1}"))
+    if nav:
+        rows.append(nav)
     rows.append([_btn("Назад", ce.BACK, callback_data="ow:home")])
     return _kb(rows)
 
@@ -525,11 +620,9 @@ def owner_group_kb(group: Group) -> InlineKeyboardMarkup:
          _btn("Анти-18+", nsfw[0], callback_data=f"ow:t:{g}:nsfw", style=nsfw[1])],
         [_btn("Антиреклама", ads[0], callback_data=f"ow:t:{g}:ads", style=ads[1]),
          _btn("Антиспам", flood[0], callback_data=f"ow:t:{g}:flood", style=flood[1])],
-        [_btn("Система наказаний", ce.WARN, callback_data=f"ow:p:{g}")],
-        [_btn("Доверенные", ce.PERSON, callback_data=f"ow:tr:{g}"),
+        [_btn("Система наказаний", ce.WARN, callback_data=f"ow:p:{g}"),
          _btn("Журнал", log_[0], callback_data=f"ow:jl:{g}", style=log_[1])],
-        [_btn("Настройки группы", ce.GEAR, callback_data=f"pn:{g}"),
-         _btn("Назад", ce.BACK, callback_data="ow:g")],
+        [_btn("Назад", ce.BACK, callback_data="ow:g")],
     ])
 
 
@@ -625,12 +718,46 @@ def punish_level_kb(group_id: int, kind: str, number: int, current: str,
     return _kb(rows)
 
 
-def bots_list_kb(bots) -> InlineKeyboardMarkup:
-    rows = [[_btn(f"@{b.bot_username}"[:60], ce.BADGE if b.is_active else ce.STOP,
-                  callback_data=f"mb:b:{b.id}")] for b in bots]
-    rows.append([_btn("Создать бота", ce.PLUS, callback_data="mb:new", style="primary")])
-    rows.append([_btn("Назад", ce.BACK, callback_data="ow:home")])
+def bots_list_kb(bots, page: int = 0, pages: int = 1, query: str | None = None) -> InlineKeyboardMarkup:
+    rows = []
+    for b in bots:
+        running = b.is_active and getattr(b, "runtime_status", "stopped") in ("running", "starting")
+        rows.append([_btn(f"@{b.bot_username}"[:52] + (" · ошибка" if getattr(b, "last_error", None) and b.is_active else ""),
+                          ce.BADGE if running else ce.STOP,
+                          callback_data=f"mb:b:{b.id}")])
+    if pages > 1:
+        nav = []
+        if page > 0:
+            nav.append(_btn("← Назад", ce.BACK, callback_data=f"mb:list:{page - 1}"))
+        if page + 1 < pages:
+            nav.append(_btn("Далее →", ce.BACK, callback_data=f"mb:list:{page + 1}"))
+        if nav:
+            rows.append(nav)
+    rows.append([
+        _btn("Создать бота", ce.PLUS, callback_data="mb:new", style="primary"),
+        _btn("Добавить бота", ce.PLUS, callback_data="mb:add", style="primary"),
+    ])
+    if query:
+        rows.append([
+            _btn("Найти", ce.LIST, callback_data="mb:search"),
+            _btn("Сбросить поиск", ce.CROSS, callback_data="mb:home"),
+        ])
+    else:
+        rows.append([_btn("Найти", ce.LIST, callback_data="mb:search")])
+    rows.append([_btn("Главное меню", ce.BACK, callback_data="home:show")])
     return _kb(rows)
+
+
+def bot_new_kb() -> InlineKeyboardMarkup:
+    return _kb([
+        [_btn("Открыть @BotFather", ce.PLUS, url="https://t.me/BotFather", style="primary")],
+        [_btn("Добавить созданного бота", ce.SHIELD_CHECK, callback_data="mb:add", style="success")],
+        [_btn("Назад", ce.BACK, callback_data="mb:home")],
+    ])
+
+
+def bot_cancel_kb(target: str = "mb:home", label: str = "Отмена") -> InlineKeyboardMarkup:
+    return _kb([[_btn(label, ce.CROSS, callback_data=target)]])
 
 
 def bot_confirm_kb() -> InlineKeyboardMarkup:
@@ -640,13 +767,66 @@ def bot_confirm_kb() -> InlineKeyboardMarkup:
     ])
 
 
-def bot_panel_kb(bot_id: int, active: bool) -> InlineKeyboardMarkup:
+def bot_retoken_confirm_kb(bot_id: int) -> InlineKeyboardMarkup:
+    return _kb([
+        [_btn("Подтвердить замену", ce.BADGE, callback_data=f"mb:rtc:{bot_id}", style="success")],
+        [_btn("Отмена", ce.CROSS, callback_data=f"mb:set:{bot_id}")],
+    ])
+
+
+def bot_panel_kb(bot) -> InlineKeyboardMarkup:
+    """Панель бота: 7 основных кнопок. Управление токеном — в «Настройках»."""
+    bot_id = bot.id if hasattr(bot, "id") else int(bot)
+    return _kb([
+        [_btn("Группы", ce.PEOPLE, callback_data=f"mb:g:{bot_id}"),
+         _btn("Настройки", ce.GEAR, callback_data=f"mb:set:{bot_id}")],
+        [_btn("Команды", ce.LIST, callback_data=f"mb:cmds:{bot_id}"),
+         _btn("Профиль", ce.PERSON, callback_data=f"mb:prof:{bot_id}")],
+        [_btn("Статистика", ce.GAUGE, callback_data=f"mb:stat:{bot_id}"),
+         _btn("Журнал ошибок", ce.WARN, callback_data=f"mb:err:{bot_id}")],
+        [_btn("Назад", ce.BACK, callback_data="mb:home")],
+    ])
+
+
+def bot_settings_kb(bot) -> InlineKeyboardMarkup:
+    bot_id = bot.id if hasattr(bot, "id") else int(bot)
+    active = bool(getattr(bot, "is_active", True))
     return _kb([
         [_btn("Выключить" if active else "Включить", ce.STOP if active else ce.BADGE,
               callback_data=f"mb:t:{bot_id}", style="danger" if active else "success"),
-         _btn("Группы", ce.PEOPLE, callback_data=f"mb:g:{bot_id}")],
-        [_btn("Удалить бота", ce.TRASH, callback_data=f"mb:da:{bot_id}", style="danger")],
-        [_btn("Назад", ce.BACK, callback_data="mb:home")],
+         _btn("Сменить токен", ce.LOCK, callback_data=f"mb:rt:{bot_id}")],
+        [_btn("Удалить бота", ce.TRASH, callback_data=f"mb:da:{bot_id}", style="danger"),
+         _btn("Назад", ce.BACK, callback_data=f"mb:b:{bot_id}")],
+    ])
+
+
+def bot_commands_kb(bot_id: int) -> InlineKeyboardMarkup:
+    return _kb([
+        [_btn("Установить команды", ce.CHECKLIST, callback_data=f"mb:cmdapply:{bot_id}", style="success"),
+         _btn("Сбросить", ce.CROSS, callback_data=f"mb:cmdreset:{bot_id}")],
+        [_btn("Назад", ce.BACK, callback_data=f"mb:b:{bot_id}")],
+    ])
+
+
+def bot_profile_kb(bot_id: int) -> InlineKeyboardMarkup:
+    return _kb([
+        [_btn("Применить профиль", ce.BADGE, callback_data=f"mb:profapply:{bot_id}", style="success")],
+        [_btn("Обновить", ce.GAUGE, callback_data=f"mb:prof:{bot_id}"),
+         _btn("Назад", ce.BACK, callback_data=f"mb:b:{bot_id}")],
+    ])
+
+
+def bot_stats_kb(bot_id: int) -> InlineKeyboardMarkup:
+    return _kb([
+        [_btn("Обновить", ce.GAUGE, callback_data=f"mb:stat:{bot_id}"),
+         _btn("Назад", ce.BACK, callback_data=f"mb:b:{bot_id}")],
+    ])
+
+
+def bot_errors_kb(bot_id: int) -> InlineKeyboardMarkup:
+    return _kb([
+        [_btn("Обновить", ce.GAUGE, callback_data=f"mb:err:{bot_id}"),
+         _btn("Назад", ce.BACK, callback_data=f"mb:b:{bot_id}")],
     ])
 
 
@@ -675,13 +855,11 @@ def owner_economy_kb() -> InlineKeyboardMarkup:
 
 
 def owner_settings_kb(main: bool = True) -> InlineKeyboardMarkup:
-    rows = [[_btn("Обновить", ce.GAUGE, callback_data="ow:set")]]
-    if main:
-        rows.append([_btn("Общая статистика", ce.GAUGE, callback_data="ad:menu"),
-                     _btn("Копия базы", ce.LIST, callback_data="ad:backup")])
-    rows.append([_btn("Мультиботы", ce.SHIELD, callback_data="mb:home"),
-                 _btn("Назад", ce.BACK, callback_data="ow:home")])
-    return _kb(rows)
+    """Статистика без дублей: /admin и бэкап живут в своём меню ad:*."""
+    return _kb([
+        [_btn("Обновить", ce.GAUGE, callback_data="ow:set")],
+        [_btn("Назад", ce.BACK, callback_data="ow:home")],
+    ])
 
 
 def owner_pick_group_kb(prefix: str, groups) -> InlineKeyboardMarkup:
@@ -689,10 +867,6 @@ def owner_pick_group_kb(prefix: str, groups) -> InlineKeyboardMarkup:
                   callback_data=f"{prefix}:{g.chat_id}")] for g in groups]
     rows.append([_btn("Назад", ce.BACK, callback_data="ow:home")])
     return _kb(rows)
-
-
-def bot_cancel_kb() -> InlineKeyboardMarkup:
-    return _kb([[_btn("Отмена", ce.CROSS, callback_data="mb:cancel")]])
 
 
 def bot_created_kb(bot_id: int | None) -> InlineKeyboardMarkup:

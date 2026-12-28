@@ -130,7 +130,7 @@ async def test_admin_menu_with_stats(world):
     assert "Владелец бота" in html and "<tr><td>Групп подключено</td><td>1</td></tr>" in html
     assert "<tr><td>Рекламы удалено</td><td>1</td></tr>" in html
     datas = [b.callback_data for row in menu.reply_markup.inline_keyboard for b in row]
-    assert datas == ["ad:menu", "me", "ad:backup"]
+    assert datas == ["ad:menu", "ad:backup", "ow:home"]
     # Чужой не откроет.
     await feed(_cb(USER, "ad:menu"))
     assert texts.SELF_ONLY_OWNER in [a.text for a in session.of(AnswerCallbackQuery) if a.show_alert]
@@ -139,7 +139,7 @@ async def test_admin_menu_with_stats(world):
 async def test_owner_menu_button_and_group_link_in_me(world):
     session, app, feed, message = world
     from bot import keyboards as kb
-    assert kb.BTN_ADMIN not in str(kb.main_menu(True)) and kb.BTN_ADMIN not in str(kb.main_menu(False))
+    assert kb.BTN_ADMIN not in str(kb.main_menu())
     app.perms.owner_ids = frozenset({OWNER})
     await feed(_private(OWNER, text="/me"))
     cabinet = [m for m in session.of(SendRichMessage) if m.chat_id == OWNER][-1]

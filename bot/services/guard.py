@@ -48,6 +48,9 @@ class Incoming:
     media_kind: str | None = None  # image | video
     media_mime: str = "image/jpeg"
     media_duration: int | None = None
+    # Превью — если видео/анимацию не удалось скачать или декодировать.
+    thumb_file_id: str | None = None
+    thumb_unique_id: str | None = None
 
 
 class Verdict(str, Enum):
@@ -206,9 +209,18 @@ class GroupGuard:
             reason = nsfw_reason(m.text) or await self._nsfw_sticker(m.sticker_set)
             if not reason and self.vision is not None and m.file_id and m.media_kind:
                 data = await self.gw.download_file(m.file_id)
-                if data and await self.vision.nsfw(
-                    m.file_unique_id or m.file_id, data, m.media_kind, m.media_mime, m.media_duration
-                ):
+                checked = None
+                if data:
+                    checked = await self.vision.nsfw(
+                        m.file_unique_id or m.file_id, data, m.media_kind, m.media_mime, m.media_duration
+                    )
+                if checked is None and m.thumb_file_id:
+                    thumb = await self.gw.download_file(m.thumb_file_id)
+                    if thumb:
+                        checked = await self.vision.nsfw(
+                            m.thumb_unique_id or m.thumb_file_id, thumb, "image", "image/webp"
+                        )
+                if checked:
                     reason = "картинка" if m.media_kind == "image" else "видео"
             if reason:
                 await self._block(group, m, "nsfw", reason)

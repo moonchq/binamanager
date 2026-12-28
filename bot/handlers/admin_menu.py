@@ -16,12 +16,30 @@ from aiogram.types import Message
 from .. import keyboards as kb
 from .. import texts
 from ..context import AppContext
-from .common import admin_groups, can_configure
+from .common import admin_groups, can_configure, is_developer, is_main_bot
 
 log = logging.getLogger(__name__)
 router = Router(name="admin_menu")
 
-A_WORDS = {"a", "panel", "админка"}
+A_WORDS = {"settings", "настройки", "панель", "админка", "панель группы"}
+
+
+@router.message(Command("a"))
+async def developer_entry(message: Message, app: AppContext) -> None:
+    """Закрытая панель: owner ID, личка, основной бот."""
+    if (message.chat.type != "private" or message.from_user is None
+            or not is_developer(app, message.from_user.id)):
+        if message.chat.type == "private":
+            await app.tidy.transient(
+                message.chat.id, "Панель разработчика доступна только владельцу основного бота."
+            )
+        elif message.chat.type in ("group", "supergroup"):
+            await app.tidy.transient(
+                message.chat.id, "Панель разработчика закрыта. Настройки группы: /settings.", delay=8
+            )
+        return
+    from .owner_panel import open_owner_hub
+    await open_owner_hub(app, message.chat.id, message.from_user.id, message.from_user.full_name)
 
 
 def _a_filter(text: str) -> bool:
@@ -33,7 +51,7 @@ def _a_filter(text: str) -> bool:
     return head in A_WORDS
 
 
-@router.message(Command("a", "panel"))
+@router.message(Command("settings"))
 @router.message(F.text.func(_a_filter))
 async def open_admin_menu(message: Message, app: AppContext) -> None:
     if message.from_user is None or message.sender_chat is not None:
@@ -66,15 +84,11 @@ async def _from_group(message: Message, app: AppContext) -> None:
 
 
 async def _from_private(message: Message, app: AppContext) -> None:
-    # Создатель бота (в основном Bina или в персональном мультиботе) получает
-    # панель управления. Данные панели ограничены группами этого бота.
-    if app.perms.is_owner(message.from_user.id):
-        from .owner_panel import open_owner_hub
-        await open_owner_hub(app, message.chat.id, message.from_user.id, message.from_user.full_name)
-        return
+    # /settings — только пользовательская панель групп. Панель разработчика
+    # открывается исключительно через /a в личке основного бота.
     groups = await admin_groups(app, message.from_user.id)
     if not groups:
-        await app.tidy.anchor(message.chat.id, texts.NO_GROUPS, kb.main_menu(app.perms.is_owner(message.from_user.id)))
+        await app.tidy.anchor(message.chat.id, texts.NO_GROUPS, kb.main_menu())
         return
     if len(groups) == 1:
         from .private import send_panel

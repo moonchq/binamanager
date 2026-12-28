@@ -6,6 +6,7 @@ import asyncio
 import copy
 import gc
 import logging
+import shutil
 import sys
 
 from aiogram import Bot, Dispatcher
@@ -21,7 +22,8 @@ from .context import build_context
 from .database import create_engine, make_sessionmaker, optimize
 from . import texts
 from .backup import db_path
-from .handlers import (admin_menu, captcha, group, inline, luna, members, mention_all, moderation, multibots,
+from .handlers import (admin_menu, captcha, group, inline, luna, members, mention_all, moderation,
+                       multibots, punishment_panel,
                        owner_panel, panel, perms, private, reports, selfcare, service)
 from .help_docs import SECTIONS
 from .repository import Repository
@@ -78,7 +80,8 @@ async def _configure_bot(bot: Bot) -> None:
 def _module_routers():
     return (
         service.router, luna.router, selfcare.router, perms.router, mention_all.router, moderation.router,
-        admin_menu.router, owner_panel.router, multibots.router, group.router, private.router, panel.router,
+        admin_menu.router, owner_panel.router, multibots.router, group.router, private.router,
+        punishment_panel.router, panel.router,
         reports.router, captcha.router, members.router, inline.router,
     )
 
@@ -150,13 +153,17 @@ async def main() -> None:
     bot.session.middleware(RateLimitMiddleware(cfg.api_rps))
     me = await bot.get_me()
     gw = AiogramGateway(bot, me.id, me.username or "")
-    app = build_context(repo, gw, cfg.sub_cache_ttl, cfg.sub_negative_ttl, cfg.owner_ids, LinkInspector())
+    app = build_context(repo, gw, cfg.sub_cache_ttl, cfg.sub_negative_ttl, cfg.owner_ids, LinkInspector(),
+                        dev_id=cfg.dev_id)
     if cfg.openai_api_key:
         app.vision = VisionModerator(cfg.openai_api_key, cfg.vision_model, cfg.nsfw_threshold)
         app.guard.vision = app.vision
         log.info("Проверка 18+ по картинкам: %s", cfg.vision_model)
-    if cfg.owner_ids:
-        log.info("Владельцы бота: %s", ", ".join(map(str, sorted(cfg.owner_ids))))
+        if shutil.which("ffmpeg") is None:
+            log.warning("ffmpeg не найден: видео и видео-стикеры проверяются только по превью")
+        else:
+            log.info("Проверка 18+ по видео: кадры через ffmpeg")
+    log.info("Разработчик (DEV_ID): %s", cfg.dev_id)
 
     await bot.set_my_commands(PRIVATE_BOT_COMMANDS, scope=BotCommandScopeAllPrivateChats())
     await bot.set_my_commands(GROUP_BOT_COMMANDS, scope=BotCommandScopeAllGroupChats())
@@ -170,13 +177,12 @@ async def main() -> None:
     dp = build_dispatcher()
 
     # Мультиботы: один процесс обслуживает основной и персональные боты.
-    # Права владельца везде одни и те же — OWNER_IDS из .env. Покупатель
-    # персонального бота не получает панель создателя (/a): он управляет
-    # только своей группой через обычные админские настройки.
+    # Панель разработчика привязана к фиксированному DEV_ID основного бота;
+    # в контексте персонального бота dev_id намеренно не передаётся.
     def _context_for(gw):
         return build_context(
             repo, gw, cfg.sub_cache_ttl, cfg.sub_negative_ttl,
-            cfg.owner_ids, app.ads.inspector, app.vision,
+            cfg.owner_ids, app.ads.inspector, app.vision, dev_id=None,
         )
 
     app.main_bot_id = me.id

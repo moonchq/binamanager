@@ -87,6 +87,9 @@ class Gateway(Protocol):
     async def migrated_to(self, chat_id: int) -> int | None: ...
     async def sticker_set_title(self, name: str) -> str | None: ...
     async def download_file(self, file_id: str) -> bytes | None: ...
+    async def send_media(self, chat_id: int, kind: str, file_id: str,
+                         caption: str | None = None) -> int | None: ...
+    async def get_member_count(self, chat_id: int) -> int | None: ...
 
 
 # Все права участника: так Telegram снимает ограничения (мут) полностью,
@@ -226,6 +229,37 @@ class AiogramGateway:
         except (TelegramBadRequest, TelegramForbiddenError) as e:
             log.warning("unbanChatMember %s/%s: %s", chat_id, user_id, e.message)
             return False
+
+    async def send_media(self, chat_id: int, kind: str, file_id: str,
+                         caption: str | None = None) -> int | None:
+        """Отправить одно медиа по file_id (фото, видео, gif, голосовое, аудио,
+        документ, стикер, кружок). Для стикера и кружка подпись не передаётся:
+        Bot API не поддерживает caption у этих типов."""
+        method_name = f"send_{kind}"
+        method = getattr(self.bot, method_name, None)
+        if method is None:
+            raise ChatUnavailable(f"Неизвестный тип медиа: {kind}")
+        kwargs: dict = {"chat_id": chat_id, kind: file_id}
+        if caption and kind not in ("sticker", "video_note"):
+            kwargs["caption"] = caption
+            kwargs["parse_mode"] = "HTML"
+        try:
+            msg = await method(**kwargs)
+            return msg.message_id
+        except TelegramForbiddenError:
+            log.info("send_%s %s: forbidden", kind, chat_id)
+            return None
+        except TelegramBadRequest as e:
+            log.warning("send_%s %s: %s", kind, chat_id, e.message)
+            return None
+
+    async def get_member_count(self, chat_id: int) -> int | None:
+        """Сколько всего участников в группе (для честной оценки охвата базы)."""
+        try:
+            return int(await self.bot.get_chat_member_count(chat_id))
+        except (TelegramBadRequest, TelegramForbiddenError) as e:
+            log.debug("getChatMemberCount %s: %s", chat_id, e.message)
+            return None
 
     async def send_ephemeral(self, chat_id: int, user_id: int, text: str,
                              keyboard: InlineKeyboardMarkup | None = None) -> bool:

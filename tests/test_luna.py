@@ -46,10 +46,17 @@ def _payment(user_id: int, payload: str, charge: str, amount: int = 50) -> dict:
     }
 
 
-async def test_me_has_luna_button(world):
+async def test_profile_has_no_economy_buttons_but_buy_opens_luna(world):
     session, app, feed, message = world
     await feed(message(USER, USER, "/me"))
-    assert "luna:home" in _datas(session.of(SendRichMessage)[-1].reply_markup)
+    profile = session.of(SendRichMessage)[-1]
+    assert "luna:home" not in _datas(profile.reply_markup)
+    assert "me:profile" in [b.callback_data for row in profile.reply_markup.inline_keyboard for b in row]
+    await feed(message(USER, USER, "Купить Luna"))
+    store = session.of(SendRichMessage)[-1]
+    luna_datas = [b.callback_data for row in store.reply_markup.inline_keyboard for b in row]
+    assert "luna:buy" in luna_datas
+    assert "me:profile" not in luna_datas
 
 
 async def test_luna_home_and_history_are_private(world):

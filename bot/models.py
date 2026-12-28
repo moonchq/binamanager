@@ -47,7 +47,28 @@ class Group(Base):
     # Кто подключил группу (ID и имя на момент подключения).
     added_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     added_by_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # Кто добавил именно этого бота в группу (из my_chat_member; может быть неизвестен).
+    bot_added_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    bot_added_by_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[int] = mapped_column(BigInteger, default=0)
+    # ---------- система призывов (ALL Mention) ----------
+    mention_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    # Пауза между призывами одной группы, секунды (0 — без паузы).
+    mention_cooldown: Mapped[int] = mapped_column(Integer, default=300, server_default="300")
+    mention_media_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    # Категория участников: active — писавшие за mention_window_days; all — все известные.
+    mention_category: Mapped[str] = mapped_column(String(16), default="active", server_default="'active'")
+    mention_window_days: Mapped[int] = mapped_column(Integer, default=30, server_default="30")
+    mention_exclude_admins: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    mention_exclude_bots: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    mention_exclude_blacklist: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    mention_respect_optout: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    # 0 — без искусственного ограничения (режут только лимиты Telegram).
+    mention_max_people: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # Интервал между сообщениями призыва, секунды.
+    mention_interval: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    # JSON-список ID администраторов, которым лично разрешён призыв.
+    mention_allowed_ids: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class Resource(Base):
@@ -83,6 +104,8 @@ class BotUser(Base):
 
     user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     started_at: Mapped[int] = mapped_column(BigInteger, default=0)
+    first_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    username: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
 
 
 class MemberState(Base):
@@ -200,7 +223,78 @@ class GroupMember(Base):
     group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     name: Mapped[str] = mapped_column(String(128), default="")
+    username: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    is_bot: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     last_seen: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class MentionTemplate(Base):
+    """Шаблон призыва: отдельный для каждой группы."""
+
+    __tablename__ = "mention_templates"
+    __table_args__ = (UniqueConstraint("group_id", "name", name="uq_mention_template_name"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    group_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    name: Mapped[str] = mapped_column(String(64))
+    title: Mapped[str] = mapped_column(String(200), default="")
+    body: Mapped[str] = mapped_column(Text, default="")
+    emoji: Mapped[str] = mapped_column(String(32), default="📢")
+    # Оформление: banner (эмодзи + жирный заголовок + текст) | plain | compact.
+    style: Mapped[str] = mapped_column(String(16), default="banner")
+    # Как показывать упоминания: auto (username, иначе HTML-ссылка) | links (всегда ссылка).
+    mention_mode: Mapped[str] = mapped_column(String(16), default="auto")
+    # inline — заголовок и упоминания вместе; separate — заголовок отдельно.
+    layout: Mapped[str] = mapped_column(String(16), default="inline")
+    media_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    media_file_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    created_by: Mapped[int] = mapped_column(BigInteger, default=0)
+    created_at: Mapped[int] = mapped_column(BigInteger, default=0)
+    updated_at: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class MentionOptOut(Base):
+    """Участник сам отказался от массовых призывов в группе."""
+
+    __tablename__ = "mention_optouts"
+
+    group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    created_at: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class MentionExclusion(Base):
+    """Ручной чёрный список призывов (не звать этого участника)."""
+
+    __tablename__ = "mention_exclusions"
+
+    group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    added_by: Mapped[int] = mapped_column(BigInteger, default=0)
+    created_at: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class MentionLog(Base):
+    """История призывов: кто, сколько нашёл, сколько отправил, ошибки."""
+
+    __tablename__ = "mention_logs"
+    __table_args__ = (Index("ix_mention_logs_group", "group_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    group_id: Mapped[int] = mapped_column(BigInteger)
+    actor_id: Mapped[int] = mapped_column(BigInteger)
+    actor_name: Mapped[str] = mapped_column(String(128), default="")
+    template_name: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    found_count: Mapped[int] = mapped_column(Integer, default=0)
+    sent_count: Mapped[int] = mapped_column(Integer, default=0)
+    message_count: Mapped[int] = mapped_column(Integer, default=0)
+    error_count: Mapped[int] = mapped_column(Integer, default=0)
+    media_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    text_preview: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    coverage_known: Mapped[int] = mapped_column(Integer, default=0)
+    coverage_total: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at: Mapped[int] = mapped_column(BigInteger, default=0)
 
 
 class _Sanction:
@@ -331,6 +425,24 @@ class PersonalBot(Base):
     description: Mapped[str | None] = mapped_column(String(512), nullable=True)
     created_at: Mapped[int] = mapped_column(BigInteger, default=0)
     updated_at: Mapped[int] = mapped_column(BigInteger, default=0)
+    # Состояние рантайма: stopped | starting | running | restarting | error
+    runtime_status: Mapped[str] = mapped_column(String(24), default="stopped", server_default="stopped")
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_started_at: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    last_stopped_at: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    restart_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+
+class BotError(Base):
+    """Журнал ошибок персонального бота (без секретов и токенов)."""
+
+    __tablename__ = "bot_errors"
+    __table_args__ = (Index("ix_bot_errors_bot", "bot_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    bot_id: Mapped[int] = mapped_column(BigInteger)
+    error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[int] = mapped_column(BigInteger, default=0)
 
 
 class BotGroup(Base):
@@ -352,6 +464,17 @@ class BotGroup(Base):
     group_title: Mapped[str] = mapped_column(String(255))
     # Настройки для этой группы (JSON)
     settings: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class BotJoinEvent(Base):
+    """Pending/last Telegram event that added a bot before a group was connected."""
+
+    __tablename__ = "bot_join_events"
+
+    chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger)
+    user_name: Mapped[str] = mapped_column(String(128), default="")
+    created_at: Mapped[int] = mapped_column(BigInteger, default=0)
     # Время добавления
     added_at: Mapped[int] = mapped_column(BigInteger, default=0)
     # Последняя ошибка

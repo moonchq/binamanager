@@ -16,6 +16,7 @@ from ..services.permissions import missing_group_rights
 from ..services.ranks import TITLES
 from .common import admin_groups, can_configure, connect_group, is_group_owner, menu, render_status
 from .private import PICKER_STATES, PanelInput, validate_captcha, validate_mute
+from .punishment_panel import overview as punishment_overview
 
 log = logging.getLogger(__name__)
 router = Router(name="panel")
@@ -135,6 +136,11 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
         return
     if action == "mod":
         await _edit(cb, app, texts.moderation_view(group), kb.panel_moderation(group))
+        await cb.answer()
+        return
+    if action == "penalties":
+        text, markup = await punishment_overview(app, gid)
+        await _edit(cb, app, text, markup)
         await cb.answer()
         return
     if action == "spam":

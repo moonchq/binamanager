@@ -24,6 +24,8 @@ class Config:
     api_rps: float
     # Владельцы бота: полный доступ ко всем группам и функциям, никаких проверок.
     owner_ids: frozenset[int]
+    # Фиксированный Telegram ID разработчика — единственный доступ к dev-панели.
+    dev_id: int = 0
     # Расшифровка голосовых: OpenAI-совместимый API распознавания речи. Пустой ключ — выключено.
     stt_api_key: str = ""
     stt_base_url: str = "https://api.groq.com/openai/v1"
@@ -48,6 +50,7 @@ def load_config() -> Config:
         sub_negative_ttl=int(os.getenv("SUB_NEGATIVE_TTL", "3")),
         api_rps=float(os.getenv("API_RPS", "25")),
         owner_ids=_parse_ids(os.getenv("OWNER_IDS", "")),
+        dev_id=_parse_dev_id(os.getenv("DEV_ID", "")),
         stt_api_key=os.getenv("STT_API_KEY", "").strip(),
         stt_base_url=os.getenv("STT_BASE_URL", "").strip() or "https://api.groq.com/openai/v1",
         stt_model=os.getenv("STT_MODEL", "").strip() or "whisper-large-v3-turbo",
@@ -56,6 +59,14 @@ def load_config() -> Config:
         vision_model=os.getenv("OPENAI_MODERATION_MODEL", "").strip() or "omni-moderation-latest",
         nsfw_threshold=float(os.getenv("NSFW_THRESHOLD", "0.5")),
     )
+
+
+def _parse_dev_id(raw: str) -> int:
+    """Строгий разбор DEV_ID: отсутствие или нечисловое значение — ошибка запуска."""
+    value = (raw or "").strip()
+    if not value or not value.isdigit() or int(value) <= 0:
+        raise RuntimeError("DEV_ID не задан или не является числовым Telegram ID в .env.")
+    return int(value)
 
 
 def _parse_ids(raw: str) -> frozenset[int]:

@@ -1,13 +1,13 @@
-"""Владелец бота (OWNER_IDS): админ-меню (статистика, «я в группах», бэкап)
-и самообслуживание.
+"""Самообслуживание разработчика и dev-меню /admin.
 
-В группах владелец бота — обычный участник: его проверяет защита, его можно
-замьютить, забанить, предупредить и понизить. Но он может сам с себя всё
-снять и сам поменять себе ранг — в личке: /me (или «я») → группа → кнопки.
-Каждое такое действие записывается в журнал группы, владелец группы может
-вернуть всё обратно.
+Доступ к /admin, ad:* и самообслуживанию — только фиксированный DEV_ID
+основного бота (is_developer), а не OWNER_IDS и не группа.
 
-Владелец бота — /admin (скрытая команда; в меню кнопки нет)."""
+В группах разработчик — обычный участник: его можно замьютить, забанить,
+предупредить и понизить. Но он может сам с себя всё снять и сам поменять
+себе ранг — в личке: /me (или «я») → Самообслуживание → группа → кнопки.
+Каждое действие записывается в журнал группы, владелец группы может вернуть
+всё обратно."""
 
 from __future__ import annotations
 
@@ -27,12 +27,12 @@ from ..backup import caption, make_backup
 from ..context import AppContext
 from ..rich import mention
 from ..services.ranks import TITLES, Rank
-from .common import admin_groups, group_invite, is_main_bot, owns_group
+from .common import admin_groups, group_invite, is_developer, is_main_bot, owns_group
 
 log = logging.getLogger(__name__)
 router = Router(name="selfcare")
 
-ME_WORDS = frozenset({"я", "/я", "me", "профиль", "profile"})
+ME_WORDS = frozenset({"я", "/я", "me", "профиль", "/профиль", "profile"})
 RANKS = {"r1": Rank.MODERATOR, "r2": Rank.ADMIN, "r3": Rank.HEAD, "r4": Rank.DEPUTY, "r0": Rank.NONE}
 INVITE_TTL = 86400
 
@@ -40,7 +40,7 @@ INVITE_TTL = 86400
 class OwnerDM(Filter):
     async def __call__(self, message: Message, app: AppContext) -> bool:
         return (message.chat.type == "private" and message.from_user is not None
-                and is_main_bot(app) and app.perms.is_owner(message.from_user.id))
+                and is_developer(app, message.from_user.id))
 
 
 def _groups_kb(groups) -> InlineKeyboardMarkup:
@@ -114,17 +114,25 @@ def _me_text(app: AppContext, user, groups: int) -> str:
         username=user.username,
         user_id=user.id,
         groups=groups,
-        owner=is_main_bot(app) and app.perms.is_owner(user.id),
+        owner=is_developer(app, user.id),
     )
 
 
 async def _show_me(app: AppContext, chat_id: int, message_id: int | None, user, profile: bool = False) -> None:
+    await app.repo.mark_started(user.id, user.full_name, user.username)
     groups = await admin_groups(app, user.id)
+    if profile:
+        registered = await app.repo.user_started_at(user.id)
+        balance = await app.repo.luna_balance(user.id)
+        bots = await app.repo.list_personal_bots(user.id)
     text = (
-        texts.me_profile(user.full_name, user.username, user.id, len(groups))
+        texts.me_profile(
+            user.full_name, user.username, user.id, len(groups), registered, balance, len(bots),
+            is_developer(app, user.id),
+        )
         if profile else _me_text(app, user, len(groups))
     )
-    markup = kb.me_back() if profile else kb.me_menu(is_main_bot(app) and app.perms.is_owner(user.id))
+    markup = kb.me_menu(is_developer(app, user.id))
     if message_id is None:
         await app.gw.send_message(chat_id, text, markup)
     else:
@@ -133,9 +141,9 @@ async def _show_me(app: AppContext, chat_id: int, message_id: int | None, user, 
 
 @router.message(F.chat.type == "private", Command("me", "profile"))
 @router.message(F.chat.type == "private", F.text.func(
-    lambda t: isinstance(t, str) and t.strip().lower() in ME_WORDS))
+    lambda t: isinstance(t, str) and t.strip().lower() in ME_WORDS | {"мой профиль"}))
 async def me(message: Message, app: AppContext) -> None:
-    await _show_me(app, message.chat.id, None, message.from_user)
+    await _show_me(app, message.chat.id, None, message.from_user, profile=True)
 
 
 @router.callback_query(F.data == "me")
@@ -156,7 +164,7 @@ async def me_button(cb: CallbackQuery, app: AppContext) -> None:
             await app.gw.edit_message(chat_id, mid, texts.me_help(app.bot_username), kb.me_back())
         await cb.answer()
         return
-    if not app.perms.is_owner(uid):
+    if not is_developer(app, uid):
         await cb.answer(texts.SELF_ONLY_OWNER, show_alert=True)
         return
     if len(parts) == 1:
@@ -233,8 +241,9 @@ ADMIN_WORDS = frozenset({"админ меню", "админка бота"})
 def _admin_kb() -> InlineKeyboardMarkup:
     b = kb._btn
     return kb._kb([
-        [b("Обновить", ce.GAUGE, callback_data="ad:menu")],
-        [b("Я в группах", ce.PERSON, callback_data="me"), b("Копия базы", ce.LIST, callback_data="ad:backup")],
+        [b("Обновить", ce.GAUGE, callback_data="ad:menu"),
+         b("Копия базы", ce.LIST, callback_data="ad:backup")],
+        [b("Панель разработчика", ce.SHIELD, callback_data="ow:home")],
     ])
 
 
@@ -263,7 +272,7 @@ async def admin_menu(message: Message, app: AppContext) -> None:
 
 @router.callback_query(F.data.startswith("ad:"))
 async def admin_button(cb: CallbackQuery, app: AppContext, bot: Bot) -> None:
-    if (not is_main_bot(app) or not app.perms.is_owner(cb.from_user.id)
+    if (not is_developer(app, cb.from_user.id)
             or cb.message is None or cb.message.chat.type != "private"):
         await cb.answer(texts.SELF_ONLY_OWNER, show_alert=True)
         return

@@ -24,7 +24,7 @@ from ..services.captcha import Issue
 from ..services.permissions import missing_group_rights
 from ..services.resources import ResourceError, parse_identifier, resolve
 from ..services.moderation import parse as parse_command
-from .common import admin_groups, can_configure, connect_group, is_group_owner, menu, render_status
+from .common import admin_groups, can_configure, connect_group, is_developer, is_group_owner, menu, render_status
 
 log = logging.getLogger(__name__)
 router = Router(name="private")
@@ -74,7 +74,7 @@ async def _back_to_panel(message: Message, app: AppContext, state: FSMContext, g
 async def start(message: Message, command: CommandObject, app: AppContext, state: FSMContext) -> None:
     await state.clear()
     user_id = message.from_user.id
-    await app.repo.mark_started(user_id)
+    await app.repo.mark_started(user_id, message.from_user.full_name, message.from_user.username)
     payload = command.args or ""
 
     if (gid := _group_id_from(payload, "cap_")) is not None:
@@ -143,11 +143,40 @@ async def cancel(message: Message, app: AppContext, state: FSMContext) -> None:
 
 
 @router.message(F.text.func(kb.menu_text(kb.BTN_HELP)))
-@router.message(Command("help"), F.text.func(lambda t: len(t.split()) == 1))
+@router.message(Command("help", "помощь"), F.text.func(lambda t: len(t.split()) == 1))
 async def help_cmd(message: Message, app: AppContext, state: FSMContext) -> None:
     await state.clear()
     await app.gw.send_message(
         message.chat.id, texts.help_private(app.bot_username, app.help_url), kb.help_links(app.help_url, app.bot_username)
+    )
+
+
+@router.callback_query(F.data == "home:show")
+async def home_button(cb, app: AppContext, state: FSMContext) -> None:
+    if cb.message is None or cb.message.chat.type != "private":
+        await cb.answer()
+        return
+    await state.clear()
+    chat_id = cb.message.chat.id
+    # Reply-клавиатуру нельзя прикрепить к editMessageText (Telegram разрешает
+    # только inline). Убираем старое inline-сообщение и присылаем новое с меню.
+    try:
+        await app.gw.delete_message(chat_id, cb.message.message_id)
+    except Exception:  # noqa: BLE001
+        pass
+    await app.gw.send_message(chat_id, texts.welcome_generic(app.bot_username), menu(app, cb.from_user.id))
+    await cb.answer()
+
+
+@router.message(Command("buy"))
+@router.message(F.text.func(kb.menu_text(kb.BTN_BUY)))
+async def buy_luna(message: Message, app: AppContext, state: FSMContext) -> None:
+    await state.clear()
+    await app.repo.mark_started(
+        message.from_user.id, message.from_user.full_name, message.from_user.username
+    )
+    await app.gw.send_message(
+        message.chat.id, texts.luna_home(await app.repo.luna_balance(message.from_user.id)), kb.luna_menu()
     )
 
 
@@ -195,9 +224,11 @@ async def help_search(message: Message, app: AppContext) -> None:
 @router.message(Command("setup"))
 async def my_groups(message: Message, app: AppContext, state: FSMContext) -> None:
     await state.clear()
-    await app.repo.mark_started(message.from_user.id)
+    await app.repo.mark_started(
+        message.from_user.id, message.from_user.full_name, message.from_user.username
+    )
     groups = await admin_groups(app, message.from_user.id)
-    if app.perms.is_owner(message.from_user.id) and len(groups) < len(await app.repo.list_groups()):
+    if is_developer(app, message.from_user.id) and len(groups) < len(await app.repo.list_groups()):
         # Владелец бота — обычный участник: в части групп у него нет ранга для настроек.
         await app.gw.send_message(message.chat.id, texts.SELF_SETUP_HINT)
     if not groups:

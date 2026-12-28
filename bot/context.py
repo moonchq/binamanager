@@ -12,6 +12,7 @@ from .services.antiflood import FloodTracker
 from .services.captcha import CaptchaService
 from .services.guard import GroupGuard
 from .services.journal import Journal
+from .services.mentions import MentionService
 from .services.permissions import Permissions
 from .services.punishments import PunishmentEngine
 from .services.ranks import Ranks
@@ -39,13 +40,15 @@ class AppContext:
     reports: Reports = field(default=None)  # type: ignore[assignment]
     ads: AdFilter = field(default=None)  # type: ignore[assignment]
     punishments: PunishmentEngine = field(default=None)  # type: ignore[assignment]
+    mentions: MentionService = field(default=None)  # type: ignore[assignment]
     cipher: TokenCipher | None = None  # шифрование токенов персональных ботов
     main_bot_id: int | None = None  # ID основного бота (для изоляции групп)
+    dev_id: int | None = None  # фиксированный ID разработчика (только основной бот)
     multibots: object | None = None  # services.multibots.MultiBotManager
     help_url: str | None = None  # полная справка в Telegraph
     db_path: Path | None = None  # файл SQLite — для «бэкап»
     speech: SpeechToText | None = None  # расшифровка голосовых; None — нет ключа STT_API_KEY
-    vision: VisionModerator | None = None  # проверка картинок на 18+; None — нет ключа OPENAI_API_KEY
+    vision: VisionModerator | None = None  # проверка картинок и видео на 18+; None — нет ключа OPENAI_API_KEY
     started: float = field(default_factory=time.monotonic)  # для «пинг»: сколько работаю
 
     def __post_init__(self) -> None:
@@ -61,6 +64,8 @@ class AppContext:
             self.ads = AdFilter(self.repo)
         if self.punishments is None:
             self.punishments = PunishmentEngine(self.repo, self.gw, self.perms)
+        if self.mentions is None:
+            self.mentions = MentionService(self.repo)
         if self.cipher is None:
             try:
                 self.cipher = build_cipher()
@@ -83,6 +88,7 @@ def build_context(
     owner_ids: frozenset[int] = frozenset(),
     inspector=None,
     vision=None,
+    dev_id: int | None = None,
 ) -> AppContext:
     perms = Permissions(gw, owner_ids=owner_ids)
     subs = SubscriptionService(repo, gw, positive_ttl=sub_ttl, negative_ttl=sub_negative_ttl)
@@ -90,4 +96,4 @@ def build_context(
     captcha = CaptchaService(repo, gw)
     guard = GroupGuard(repo, gw, subs, perms, flood, captcha, vision=vision)
     return AppContext(repo=repo, gw=gw, perms=perms, subs=subs, flood=flood, captcha=captcha, guard=guard,
-                      ads=AdFilter(repo, inspector), vision=vision)
+                      ads=AdFilter(repo, inspector), vision=vision, dev_id=dev_id)

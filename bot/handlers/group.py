@@ -13,7 +13,7 @@ from aiogram.types import Message, ReplyParameters
 
 from .. import keyboards, texts
 from ..context import AppContext
-from ..services.content import mask_mat, media_info, message_text
+from ..services.content import mask_mat, media_info, media_thumbnail, message_text
 from ..services.guard import Incoming, Verdict
 from ..services.permissions import missing_group_rights
 from .common import ask_owner_to_connect, can_configure, connect_group, is_group_owner, owns_group, render_status
@@ -120,10 +120,14 @@ async def group_message(message: Message, app: AppContext) -> None:
         return
     # Для команд вида «мут @username»: Telegram не ищет людей по username.
     await app.repo.remember_username(message.from_user.username, message.from_user.id)
-    await app.repo.note_member(message.chat.id, message.from_user.id, _user_name(message))
+    await app.repo.note_member(
+        message.chat.id, message.from_user.id, _user_name(message),
+        username=message.from_user.username, is_bot=message.from_user.is_bot,
+    )
     if message.content_type not in CHECKED:
         return
     media = media_info(message)
+    thumb = media_thumbnail(message)
     verdict = await app.guard.handle(
         Incoming(
             group_id=message.chat.id,
@@ -139,6 +143,8 @@ async def group_message(message: Message, app: AppContext) -> None:
             media_kind=media[2] if media else None,
             media_mime=media[3] if media else "image/jpeg",
             media_duration=media[4] if media else None,
+            thumb_file_id=thumb[0] if thumb else None,
+            thumb_unique_id=thumb[1] if thumb else None,
         )
     )
     if message.content_type in VOICE_TYPES and verdict in (Verdict.OK, Verdict.EXEMPT) and app.speech is not None:

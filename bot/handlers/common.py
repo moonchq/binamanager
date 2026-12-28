@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .. import keyboards, texts
+from .. import keyboards, navigation, texts
 from ..context import AppContext
 from ..models import Group
 from ..services.permissions import missing_group_rights
@@ -11,8 +11,8 @@ from ..services.ranks import REQUIRED, Rank
 
 
 def menu(app: AppContext, user_id: int):
-    """Главное меню под полем ввода. Владельческие инструменты — /admin."""
-    return keyboards.main_menu(app.perms.is_owner(user_id))
+    """Главное меню под полем ввода: ровно пять пользовательских разделов."""
+    return keyboards.main_menu()
 
 
 async def render_status(app: AppContext, group: Group) -> str:
@@ -52,8 +52,9 @@ async def connect_group(app: AppContext, chat_id: int, title: str, user_id: int,
     if is_new and await app.ranks.of(chat_id, user_id, fresh=True) < REQUIRED["settings"]:
         await app.repo.set_rank(chat_id, user_id, Rank.DEPUTY, user_id, name=name)
     # Группа, подключённая персональным ботом, привязывается к нему в bot_groups.
+    # Чужую группу (owner_bot_id другого бота) не привязываем и не перехватываем.
     main = getattr(app, "main_bot_id", None)
-    if main is not None and app.gw.bot_id != main:
+    if main is not None and app.gw.bot_id != main and owns_group(app, group):
         personal = await app.repo.get_personal_bot_by_telegram_id(app.gw.bot_id)
         if personal is not None:
             await app.repo.add_bot_group(personal.id, chat_id, chat_id, title)
@@ -113,10 +114,20 @@ def owns_group(app: AppContext, group: Group | None) -> bool:
 def is_main_bot(app: AppContext) -> bool:
     """Это основной бот Bina, а не персональный мультибот.
 
-    Глобальные инструменты — /admin, общая статистика Bina и копия базы —
-    доступны только основному боту. Панель создателя (/a) при этом
-    открывается в любом боте, но только владельцам из OWNER_IDS.
-    Для тестов и старых запусков, где main_bot_id не задан, бот считается
-    основным."""
+    Глобальные инструменты — /a, /admin, /backup, ad:* и общая статистика —
+    доступны только основному боту. В тестовых контекстах, где main_bot_id
+    не задан, бот считается основным."""
     main = getattr(app, "main_bot_id", None)
     return main is None or app.gw.bot_id == main
+
+
+def is_developer(app: AppContext, user_id: int | None) -> bool:
+    """Единственная проверка доступа к панели разработчика.
+
+    Требует основной бот и точное совпадение с фиксированным DEV_ID из
+    конфигурации. OWNER_IDS и роли групп здесь намеренно не учитываются.
+    """
+    if user_id is None or not is_main_bot(app):
+        return False
+    dev_id = getattr(app, "dev_id", None)
+    return dev_id is not None and int(dev_id) == int(user_id)

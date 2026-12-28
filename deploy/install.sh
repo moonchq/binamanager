@@ -19,7 +19,7 @@ SERVICE="bina"
 echo "==> Пакеты"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq git python3 python3-venv >/dev/null
+apt-get install -y -qq git python3 python3-venv ffmpeg >/dev/null
 
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))' || {
   echo "Нужен Python 3.12+, а здесь $(python3 -V). Переустановите сервер на Ubuntu 24.04."; exit 1; }
