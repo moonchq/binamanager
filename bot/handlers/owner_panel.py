@@ -46,20 +46,20 @@ class OwnerSearch(StatesGroup):
 
 
 FIELDS = {
-    "mat": ("mat_enabled", "Антимат"),
-    "nsfw": ("nsfw_enabled", "Анти-18+"),
-    "ads": ("ads_enabled", "Антиреклама"),
-    "flood": ("flood_enabled", "Антиспам"),
+    "mat": ("mat_enabled", texts.MODULE_MAT),
+    "nsfw": ("nsfw_enabled", texts.MODULE_NSFW),
+    "ads": ("ads_enabled", texts.MODULE_ANTIADS),
+    "flood": ("flood_enabled", texts.MODULE_ANTIFLOOD),
 }
 KINDS_ORDER = ("mat", "nsfw", "flood", "ad", "other")
 
 
 async def _authorized(cb: CallbackQuery, app: AppContext) -> bool:
     if cb.message is None or cb.message.chat.type != "private":
-        await cb.answer("Панель работает только в личке с ботом.", show_alert=True)
+        await cb.answer(texts.DEV_PANEL_PRIVATE_ONLY, show_alert=True)
         return False
     if not is_developer(app, cb.from_user.id):
-        await cb.answer("Панель разработчика доступна только владельцу основного бота.", show_alert=True)
+        await cb.answer(texts.DEV_PANEL_ONLY_OWNER, show_alert=True)
         return False
     return True
 
@@ -123,7 +123,7 @@ async def _render_group(cb: CallbackQuery, app: AppContext, gid: int) -> bool:
         return False
     group = await app.repo.get_group(gid)
     if group is None:
-        await cb.answer("Группа не подключена.", show_alert=True)
+        await cb.answer(texts.GROUP_NOT_CONNECTED, show_alert=True)
         return False
     trusted = await app.repo.count_trusted(gid)
     bots = len(await app.repo.list_bot_groups_by_group(gid))
@@ -135,9 +135,7 @@ async def _render_group(cb: CallbackQuery, app: AppContext, gid: int) -> bool:
 async def _render_section(cb: CallbackQuery, app: AppContext, field: str) -> None:
     groups = await _groups(app, cb.from_user.id)
     label = FIELDS[field][1]
-    header = (f"<h4>{ce_icon(field)} {label}</h4>"
-              "<p>Нажмите группу, чтобы включить или выключить модуль.</p>")
-    await _edit(cb, app, header, kb.owner_section_kb(field, groups))
+    await _edit(cb, app, texts.owner_section_prompt(field, label), kb.owner_section_kb(field, groups))
 
 
 def ce_icon(field: str):
@@ -150,9 +148,7 @@ async def _render_punish_groups(cb: CallbackQuery, app: AppContext) -> None:
     if not groups:
         await _edit(cb, app, texts.owner_groups_list([]), kb.owner_punish_kb([]))
         return
-    await _edit(cb, app,
-                f"<h4>{ce_icon('other')} Система наказаний</h4><p>Выберите группу.</p>",
-                kb.owner_punish_kb(groups))
+    await _edit(cb, app, texts.owner_punish_groups_prompt(), kb.owner_punish_kb(groups))
 
 
 async def _rules(app: AppContext, gid: int, kind: str) -> Rules:
@@ -162,11 +158,11 @@ async def _rules(app: AppContext, gid: int, kind: str) -> Rules:
 
 def _summary(rules: Rules) -> str:
     if not rules.enabled:
-        return "выключено"
+        return texts.OWNER_RULE_OFF
     if len(rules.levels) <= 1:
         return describe_level(rules.levels[0] if rules.levels else Level("delete_only"))
     first = describe_level(rules.levels[0])
-    return f"{len(rules.levels)} уровня · 1-е: {first}"
+    return f"{len(rules.levels)} {texts.OWNER_RULE_LADDER}{first}"
 
 
 async def _render_punish(cb: CallbackQuery, app: AppContext, gid: int) -> bool:
@@ -182,18 +178,12 @@ async def _render_punish(cb: CallbackQuery, app: AppContext, gid: int) -> bool:
 
 
 def _reset_text(seconds: int) -> str:
-    if seconds <= 0:
-        return "нет"
-    if seconds % 86400 == 0:
-        return f"{seconds // 86400} дн."
-    if seconds % 3600 == 0:
-        return f"{seconds // 3600} ч"
-    return f"{seconds // 60} мин"
+    return texts.owner_reset_label(seconds)
 
 
 async def _render_kind(cb: CallbackQuery, app: AppContext, gid: int, kind: str) -> bool:
     if kind not in VIOLATIONS:
-        await cb.answer("Неизвестный тип нарушения.", show_alert=True)
+        await cb.answer(texts.OWNER_UNKNOWN_KIND, show_alert=True)
         return False
     if not await can_configure(app, gid, cb.from_user.id):
         await cb.answer(texts.NOT_SETTINGS_SHORT, show_alert=True)
@@ -271,7 +261,7 @@ async def ow_groups(cb: CallbackQuery, app: AppContext, state: FSMContext) -> No
         try:
             page = max(0, int(cb.data.rsplit(":", 1)[1]))
         except ValueError:
-            await cb.answer("Неверная страница.", show_alert=True)
+            await cb.answer(texts.OWNER_BAD_PAGE, show_alert=True)
             return
     await _render_groups(cb, app, page)
     await cb.answer()
@@ -293,7 +283,7 @@ async def ow_section(cb: CallbackQuery, app: AppContext) -> None:
         return
     field = cb.data.split(":")[2]
     if field not in FIELDS:
-        await cb.answer("Раздел не найден.", show_alert=True)
+        await cb.answer(texts.OWNER_SECTION_MISSING, show_alert=True)
         return
     await _render_section(cb, app, field)
     await cb.answer()
@@ -310,20 +300,20 @@ async def ow_toggle(cb: CallbackQuery, app: AppContext) -> None:
         await cb.answer()
         return
     if field not in FIELDS:
-        await cb.answer("Раздел не найден.", show_alert=True)
+        await cb.answer(texts.OWNER_SECTION_MISSING, show_alert=True)
         return
     if not await can_configure(app, gid, cb.from_user.id):
         await cb.answer(texts.NOT_SETTINGS_SHORT, show_alert=True)
         return
     group = await app.repo.get_group(gid)
     if group is None:
-        await cb.answer("Группа не подключена.", show_alert=True)
+        await cb.answer(texts.GROUP_NOT_CONNECTED, show_alert=True)
         return
     name, label = FIELDS[field]
     on = not getattr(group, name)
     await app.repo.update_group(gid, **{name: on})
     await _render_group(cb, app, gid)
-    await cb.answer(f"{label}: " + ("включено" if on else "выключено"))
+    await cb.answer(texts.toggle_full(label, on))
 
 
 @router.callback_query(F.data == "ow:punish")
@@ -374,7 +364,7 @@ async def ow_level_action(cb: CallbackQuery, app: AppContext) -> None:
         return
     action = kb.LEVEL_CODE_ACTIONS.get(code)
     if action not in ACTIONS:
-        await cb.answer("Неизвестное действие.", show_alert=True)
+        await cb.answer(texts.OWNER_UNKNOWN_ACTION, show_alert=True)
         return
     if not await can_configure(app, gid, cb.from_user.id):
         await cb.answer(texts.NOT_SETTINGS_SHORT, show_alert=True)
@@ -395,14 +385,14 @@ async def ow_level_mute(cb: CallbackQuery, app: AppContext) -> None:
         await cb.answer()
         return
     if seconds < 0 or seconds > 366 * 86400:
-        await cb.answer("Недопустимая длительность.", show_alert=True)
+        await cb.answer(texts.OWNER_BAD_DURATION, show_alert=True)
         return
     if not await can_configure(app, gid, cb.from_user.id):
         await cb.answer(texts.NOT_SETTINGS_SHORT, show_alert=True)
         return
     await _save_level(app, gid, kind, number, mute_duration=seconds)
     await _render_level(cb, app, gid, kind, number)
-    await cb.answer(f"Мут: {_reset_text(seconds)}" if seconds else "Мут: навсегда")
+    await cb.answer(texts.owner_mute_saved(seconds))
 
 
 @router.callback_query(F.data.startswith("ow:lb:"))
@@ -416,14 +406,14 @@ async def ow_level_ban(cb: CallbackQuery, app: AppContext) -> None:
         await cb.answer()
         return
     if seconds < 0 or seconds > 366 * 86400:
-        await cb.answer("Недопустимая длительность.", show_alert=True)
+        await cb.answer(texts.OWNER_BAD_DURATION, show_alert=True)
         return
     if not await can_configure(app, gid, cb.from_user.id):
         await cb.answer(texts.NOT_SETTINGS_SHORT, show_alert=True)
         return
     await _save_level(app, gid, kind, number, ban_duration=seconds)
     await _render_level(cb, app, gid, kind, number)
-    await cb.answer("Длительность бана сохранена")
+    await cb.answer(texts.OWNER_BAN_SAVED)
 
 
 @router.callback_query(F.data.startswith("ow:lw:"))
@@ -437,14 +427,14 @@ async def ow_level_warn_limit(cb: CallbackQuery, app: AppContext) -> None:
         await cb.answer()
         return
     if not 1 <= limit <= 20:
-        await cb.answer("Недопустимое число предупреждений.", show_alert=True)
+        await cb.answer(texts.OWNER_BAD_WARN_LIMIT, show_alert=True)
         return
     if not await can_configure(app, gid, cb.from_user.id):
         await cb.answer(texts.NOT_SETTINGS_SHORT, show_alert=True)
         return
     await _save_level(app, gid, kind, number, warn_limit=limit)
     await _render_level(cb, app, gid, kind, number)
-    await cb.answer(f"Предупреждений до перехода: {limit}")
+    await cb.answer(f"{texts.OWNER_WARN_LIMIT_SAVED_PREFIX}: {limit}")
 
 
 @router.callback_query(F.data.startswith("ow:rs:"))
@@ -471,7 +461,7 @@ async def ow_reset(cb: CallbackQuery, app: AppContext) -> None:
         levels=dump_levels(levels) if len(levels) > 1 else setting.levels if setting else None,
     )
     await _render_kind(cb, app, gid, kind)
-    await cb.answer("Сброс счётчика сохранён")
+    await cb.answer(texts.OWNER_RESET_SAVED)
 
 
 @router.callback_query(F.data == "ow:trusted")
@@ -479,10 +469,7 @@ async def ow_trusted_groups(cb: CallbackQuery, app: AppContext) -> None:
     if not await _authorized(cb, app):
         return
     groups = await _groups(app, cb.from_user.id)
-    await _edit(cb, app,
-                f"<h4>{ce_icon('other')} Доверенные пользователи</h4>"
-                "<p>Выберите группу, чтобы добавить или убрать доверенного.</p>",
-                kb.owner_pick_group_kb("ow:tr", groups))
+    await _edit(cb, app, texts.owner_trusted_prompt(), kb.owner_pick_group_kb("ow:tr", groups))
     await cb.answer()
 
 
@@ -491,10 +478,7 @@ async def ow_journal_groups(cb: CallbackQuery, app: AppContext) -> None:
     if not await _authorized(cb, app):
         return
     groups = await _groups(app, cb.from_user.id)
-    await _edit(cb, app,
-                f"<h4>{ce_icon('other')} Журнал модерации</h4>"
-                "<p>Выберите группу, чтобы подключить или отключить журнал.</p>",
-                kb.owner_pick_group_kb("ow:jl", groups))
+    await _edit(cb, app, texts.owner_journal_prompt(), kb.owner_pick_group_kb("ow:jl", groups))
     await cb.answer()
 
 
@@ -568,18 +552,18 @@ def _users_markup(rows, page: int, total: int):
     buttons = []
     for row in rows:
         name = row.first_name or str(row.user_id)
-        handle = f"@{row.username}" if row.username else "без username"
+        handle = f"@{row.username}" if row.username else texts.OWNER_NO_USERNAME
         buttons.append([kb._btn(f"{name[:28]} · {handle[:20]}", ce_icon("other"),
                                 callback_data=f"ow:usr:{row.user_id}")])
     nav = []
     if page:
-        nav.append(kb._btn("← Назад", callback_data=f"ow:users:{page - 1}"))
+        nav.append(kb._btn(texts.OWNER_BTN_PREV, kb.ce.BACK, callback_data=f"ow:users:{page - 1}"))
     if (page + 1) * 10 < total:
-        nav.append(kb._btn("Далее →", callback_data=f"ow:users:{page + 1}"))
+        nav.append(kb._btn(texts.OWNER_BTN_NEXT, kb.ce.BACK, callback_data=f"ow:users:{page + 1}"))
     if nav:
         buttons.append(nav)
-    buttons.append([kb._btn("Найти по ID/username", callback_data="ow:users:search")])
-    buttons.append([kb._btn("Назад", callback_data="ow:home")])
+    buttons.append([kb._btn(texts.OWNER_BTN_SEARCH, ce_icon("other"), callback_data="ow:users:search")])
+    buttons.append([kb._btn(texts.OWNER_BTN_BACK, kb.ce.BACK, callback_data="ow:home")])
     return kb._kb(buttons)
 
 
@@ -589,14 +573,8 @@ async def _render_users(cb: CallbackQuery, app: AppContext, state: FSMContext, p
     total = await app.repo.count_bot_users(query)
     page = max(0, min(page, max(0, (total - 1) // 10)))
     rows = await app.repo.list_bot_users(query, limit=10, offset=page * 10)
-    title = f"<h4>Пользователи · {total}</h4>"
-    if query:
-        title += f"<p>Фильтр: <code>{esc(query)}</code></p>"
-    if not rows:
-        title += "<p>Пользователи не найдены.</p>"
-    else:
-        title += f"<p>Страница {page + 1} из {(total + 9) // 10}</p>"
-    await _edit(cb, app, title, _users_markup(rows, page, total))
+    await _edit(cb, app, texts.owner_users_view(total, query, page, bool(rows)),
+                _users_markup(rows, page, total))
 
 
 @router.callback_query(F.data == "ow:users")
@@ -608,14 +586,14 @@ async def ow_users(cb: CallbackQuery, app: AppContext, state: FSMContext) -> Non
     if len(parts) == 3 and parts[2] == "search":
         await state.set_state(OwnerSearch.query)
         await state.update_data(owner_user_query=None)
-        await _edit(cb, app, "<h4>Поиск пользователя</h4><p>Введите Telegram ID или часть username.</p>",
-                    kb._kb([[kb._btn("Отмена", callback_data="ow:users")]]))
+        await _edit(cb, app, texts.OWNER_SEARCH_PROMPT,
+                    kb._kb([[kb._btn(texts.OWNER_BTN_CANCEL, kb.ce.CROSS, callback_data="ow:users")]]))
         await cb.answer()
         return
     try:
         page = int(parts[2]) if len(parts) == 3 else 0
     except ValueError:
-        await cb.answer("Неверная страница.", show_alert=True)
+        await cb.answer(texts.OWNER_BAD_PAGE, show_alert=True)
         return
     if len(parts) == 2:
         await state.clear()
@@ -628,22 +606,18 @@ async def ow_users(cb: CallbackQuery, app: AppContext, state: FSMContext) -> Non
 async def owner_user_search(message: Message, app: AppContext, state: FSMContext) -> None:
     if not is_developer(app, message.from_user.id):
         await state.clear()
-        await app.tidy.transient(
-            message.chat.id, "Панель разработчика доступна только владельцу основного бота."
-        )
+        await app.tidy.transient(message.chat.id, texts.DEV_PANEL_ONLY_OWNER)
         return
     query = (message.text or "").strip()
     if not query or len(query) > 64:
-        await app.gw.send_message(message.chat.id, "Введите ID или username длиной до 64 символов.")
+        await app.gw.send_message(message.chat.id, texts.OWNER_SEARCH_TOO_LONG)
         return
     await state.clear()
     await state.update_data(owner_user_query=query)
     total = await app.repo.count_bot_users(query)
     rows = await app.repo.list_bot_users(query, limit=10)
-    heading = f"<h4>Результаты поиска · {total}</h4><p>Фильтр: <code>{esc(query)}</code></p>"
-    if not rows:
-        heading += "<p>Совпадений нет.</p>"
-    await app.gw.send_message(message.chat.id, heading, _users_markup(rows, 0, total))
+    await app.gw.send_message(message.chat.id, texts.owner_search_results(query, total, bool(rows)),
+                              _users_markup(rows, 0, total))
 
 
 @router.callback_query(F.data.startswith("ow:usr:"))
@@ -653,42 +627,36 @@ async def ow_user_detail(cb: CallbackQuery, app: AppContext) -> None:
     try:
         user_id = int(cb.data.split(":")[2])
     except (IndexError, ValueError):
-        await cb.answer("Неверный пользователь.", show_alert=True)
+        await cb.answer(texts.OWNER_BAD_USER, show_alert=True)
         return
     rows = await app.repo.list_bot_users(str(user_id), limit=1)
     if not rows:
-        await cb.answer("Пользователь не найден.", show_alert=True)
+        await cb.answer(texts.OWNER_USER_NOT_FOUND, show_alert=True)
         return
     user = rows[0]
     history = await app.repo.user_punishment_history(user_id, limit=8)
-    started = time.strftime("%d.%m.%Y", time.localtime(user.started_at)) if user.started_at else "неизвестно"
+    started = time.strftime("%d.%m.%Y", time.localtime(user.started_at)) if user.started_at else texts.OWNER_ROLE_UNKNOWN
     recent = []
     for item in history:
         group = await app.repo.get_group(item.group_id)
         group_name = group.title if group else str(item.group_id)
         kind = VIOLATIONS.get(item.violation_kind, item.violation_kind)
         recent.append(f"<li>{esc(group_name)} · {esc(kind)} · #{item.violation_number} · {esc(item.reason)}</li>")
-    html = (
-        f"<h4>Пользователь · <code>{user.user_id}</code></h4>"
-        f"<p>Имя: {esc(user.first_name or 'неизвестно')}<br>"
-        f"Username: {('@' + esc(user.username)) if user.username else '—'}<br>"
-        f"Регистрация: {started}<br>"
-        f"Известен в группах: {await app.repo.user_group_count(user_id)}<br>"
-        f"Luna: {await app.repo.luna_balance(user_id)}</p>"
-        "<h5>Последние нарушения</h5>"
-        + (f"<ul>{''.join(recent)}</ul>" if recent else "<p>Записей нет.</p>")
+    html = texts.owner_user_detail(
+        user.user_id, user.first_name, user.username, started,
+        await app.repo.user_group_count(user_id), await app.repo.luna_balance(user_id), recent,
     )
-    await _edit(cb, app, html, kb._kb([[kb._btn("← К пользователям", callback_data="ow:users")],
-                                      [kb._btn("В панель", callback_data="ow:home")]]))
+    await _edit(cb, app, html, kb._kb([
+        [kb._btn(texts.OWNER_BTN_TO_USERS, kb.ce.BACK, callback_data="ow:users")],
+        [kb._btn(texts.OWNER_BTN_TO_PANEL, kb.ce.GEAR, callback_data="ow:home")],
+    ]))
     await cb.answer()
 
 
 @router.message(F.chat.type == "private",
-                F.text.func(lambda t: isinstance(t, str) and t.strip().lower() in {"владелец", "панель владельца"}))
+                F.text.func(lambda t: isinstance(t, str) and t.strip().lower() in {texts.OWNER_WORD, texts.OWNER_WORD_ALT}))
 async def owner_word(message: Message, app: AppContext) -> None:
     if not is_developer(app, message.from_user.id):
-        await app.tidy.transient(
-            message.chat.id, "Панель разработчика доступна только владельцу основного бота."
-        )
+        await app.tidy.transient(message.chat.id, texts.DEV_PANEL_ONLY_OWNER)
         return
     await open_owner_hub(app, message.chat.id, message.from_user.id, message.from_user.full_name)

@@ -21,6 +21,7 @@ from typing import Any
 from aiogram.exceptions import TelegramNetworkError, TelegramRetryAfter
 
 from .. import emoji as ce
+from .. import texts
 from ..models import Group, MentionTemplate
 from ..rich import esc, mention
 
@@ -201,7 +202,7 @@ def parse_template_input(raw: str | None) -> tuple[dict | None, str | None]:
     Возвращает (данные, ошибка)."""
     text = (raw or "").strip()
     if not text:
-        return None, "Пришлите описание шаблона."
+        return None, texts.MENTIONS_TEMPLATE_EMPTY
     fields: dict[str, str] = {}
     first = text.splitlines()[0]
     m = re.match(r"^\s*([A-Za-zА-Яа-яЁё ]{2,20})\s*:\s*(.*)$", first)
@@ -217,12 +218,11 @@ def parse_template_input(raw: str | None) -> tuple[dict | None, str | None]:
             elif current is not None:
                 fields[current] = (fields.get(current, "") + " " + line.strip()).strip()
             else:
-                return None, "Не понял строку шаблона. Формат: «название: …», «заголовок: …», «текст: …»."
+                return None, texts.MENTIONS_TEMPLATE_BAD_LINE
     else:
         parts = [p.strip() for p in text.split("|")]
         if len(parts) < 2:
-            return None, ("Формат: Название | Заголовок | Текст | эмодзи | режим (auto/links) | "
-                          "показ (inline/separate) | стиль (banner/plain/compact)")
+            return None, texts.MENTIONS_TEMPLATE_FORMAT
         fields["name"] = parts[0]
         fields["title"] = parts[1]
         fields["body"] = parts[2] if len(parts) > 2 else ""
@@ -239,25 +239,25 @@ def parse_template_input(raw: str | None) -> tuple[dict | None, str | None]:
     title = (fields.get("title") or "").strip()
     body = (fields.get("body") or "").strip()
     if not name:
-        return None, "Нужно название шаблона (по нему вызывать: /all шаблон имя)."
+        return None, texts.MENTIONS_TEMPLATE_NO_NAME
     if "|" in name or ":" in name:
-        return None, "В названии шаблона не должно быть «|» и «:»."
+        return None, texts.MENTIONS_TEMPLATE_BAD_NAME
     if not title:
-        return None, "Нужен заголовок шаблона."
+        return None, texts.MENTIONS_TEMPLATE_NO_TITLE
     if len(title) > 200:
-        return None, "Заголовок шаблона — до 200 символов."
+        return None, texts.MENTIONS_TEMPLATE_LONG_TITLE
     if len(body) > 4000:
-        return None, "Текст шаблона — до 4000 символов."
+        return None, texts.MENTIONS_TEMPLATE_LONG_BODY
     emoji = (fields.get("emoji") or "📢").strip()[:16] or "📢"
     mode = _norm_mode(fields.get("mention_mode") or "auto")
     if mode is None:
-        return None, "Режим упоминаний: auto (username, иначе ссылка) или links (всегда ссылка)."
+        return None, texts.MENTIONS_TEMPLATE_BAD_MODE
     layout = _norm_layout(fields.get("layout") or "inline")
     if layout is None:
-        return None, "Показ упоминаний: inline (вместе) или separate (отдельно)."
+        return None, texts.MENTIONS_TEMPLATE_BAD_LAYOUT
     style = _norm_style(fields.get("style") or "banner")
     if style is None:
-        return None, "Стиль: banner, plain или compact."
+        return None, texts.MENTIONS_TEMPLATE_BAD_STYLE
     return {
         "name": name, "title": title, "body": body, "emoji": emoji,
         "mention_mode": mode, "layout": layout, "style": style,
@@ -300,7 +300,7 @@ def render_header(spec: HeaderSpec) -> str:
             head += f": {_fit_escaped(spec.extra, 1200)}"
         return head
     emoji = esc(spec.emoji or "📢")
-    title = _fit_escaped(spec.title or "Призыв", 280)
+    title = _fit_escaped(spec.title or texts.MENTIONS_TEMPLATE_DEFAULT_TITLE, 280)
     body = ""
     if spec.body or spec.extra:
         body = _fit_escaped(spec.body, 1800)

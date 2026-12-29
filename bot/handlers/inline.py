@@ -13,7 +13,8 @@ from aiogram.types import (
     InputTextMessageContent,
 )
 
-from .. import help_docs
+from .. import emoji as ce
+from .. import help_docs, texts
 from ..context import AppContext
 from ..rich import esc
 from ..services.telegraph import anchor
@@ -27,7 +28,8 @@ def _article(section: help_docs.Section, guide_url: str | None) -> InlineQueryRe
     markup = None
     if guide_url:
         markup = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="Подробнее", url=f"{guide_url}#{quote(anchor(section.title))}")
+            InlineKeyboardButton(text=texts.INLINE_DETAILS_BUTTON, url=f"{guide_url}#{quote(anchor(section.title))}",
+                                 icon_custom_emoji_id=ce.LIST.id)
         ]])
     return InlineQueryResultArticle(
         id=section.key,

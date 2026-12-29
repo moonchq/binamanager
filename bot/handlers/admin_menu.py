@@ -30,12 +30,10 @@ async def developer_entry(message: Message, app: AppContext) -> None:
     if (message.chat.type != "private" or message.from_user is None
             or not is_developer(app, message.from_user.id)):
         if message.chat.type == "private":
-            await app.tidy.transient(
-                message.chat.id, "Панель разработчика доступна только владельцу основного бота."
-            )
+            await app.tidy.transient(message.chat.id, texts.DEV_PANEL_ONLY_OWNER)
         elif message.chat.type in ("group", "supergroup"):
             await app.tidy.transient(
-                message.chat.id, "Панель разработчика закрыта. Настройки группы: /settings.", delay=8
+                message.chat.id, texts.DEV_PANEL_CLOSED_GROUP, delay=8
             )
         return
     from .owner_panel import open_owner_hub
@@ -88,7 +86,7 @@ async def _from_private(message: Message, app: AppContext) -> None:
     # открывается исключительно через /a в личке основного бота.
     groups = await admin_groups(app, message.from_user.id)
     if not groups:
-        await app.tidy.anchor(message.chat.id, texts.NO_GROUPS, kb.main_menu())
+        await app.tidy.anchor(message.chat.id, texts.NO_GROUPS, kb.connect_group())
         return
     if len(groups) == 1:
         from .private import send_panel

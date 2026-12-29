@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from aiogram.methods import AnswerInlineQuery, DeleteMessage, SendMessage, SendRichMessage
+from aiogram.methods import AnswerCallbackQuery, AnswerInlineQuery, DeleteMessage, EditMessageText, SendMessage, SendRichMessage
 from aiogram.types import InlineQuery, ReplyKeyboardMarkup, User
 
 from bot import keyboards as kbm
@@ -175,3 +175,73 @@ async def test_simple_panel(world):
     await feed(_cb(ADMIN, f"pa:{GROUP}:list"))
     datas = [b.callback_data for row in session.of(EditMessageText)[-1].reply_markup.inline_keyboard for b in row]
     assert datas[:2] == [f"pa:{GROUP}:add", f"pa:{GROUP}:del"]
+
+
+async def test_help_sections_are_interactive(world):
+    session, app, feed, message = world
+    await feed(message(USER, USER, "/help"))
+    kb = session.of(SendRichMessage)[-1].reply_markup
+    datas = [b.callback_data for row in kb.inline_keyboard for b in row]
+    assert "help:menu" in datas
+
+    await feed(_cb(USER, "help:menu"))
+    menu = session.of(EditMessageText)[-1]
+    assert "Разделы справки" in (menu.text or menu.rich_message.html)
+    datas = [b.callback_data for row in menu.reply_markup.inline_keyboard for b in row]
+    assert "hs:mute" in datas and "hs:luna" in datas and "help:home" in datas
+
+    await feed(_cb(USER, "hs:mute"))
+    section = session.of(EditMessageText)[-1]
+    shown = section.text or section.rich_message.html
+    assert "<h4>Мут</h4>" in shown and "Как писать" in shown
+    datas = [b.callback_data for row in section.reply_markup.inline_keyboard for b in row]
+    assert "help:menu" in datas and "help:home" in datas
+
+    await feed(_cb(USER, "help:home"))
+    home = session.of(EditMessageText)[-1]
+    assert "Кратко" in (home.text or home.rich_message.html)
+
+
+async def test_help_section_unknown_and_group_rejected(world):
+    session, app, feed, message = world
+    await feed(_cb(USER, "hs:nope"))
+    assert any("не найден" in a.text.lower() for a in session.of(AnswerCallbackQuery) if a.show_alert)
+    await feed(_cb(USER, "help:menu", chat_id=GROUP, chat_type="supergroup"))
+    assert any("личке" in a.text.lower() for a in session.of(AnswerCallbackQuery) if a.show_alert)
+
+
+async def test_help_search_aliases_and_pagination(world):
+    session, app, feed, message = world
+    for query in ("search бан", "find бан", "/find бан", "найти бан"):
+        await feed(message(USER, USER, query))
+        shown = session.of(SendRichMessage)[-1].rich_message.html
+        assert "Поиск:" in shown and "<h4>" in shown, query
+
+    await feed(message(USER, USER, "поиск все"))
+    first = session.of(SendRichMessage)[-1]
+    datas = [b.callback_data for row in first.reply_markup.inline_keyboard for b in row]
+    assert "help:page:1" in datas
+    await feed(_cb(USER, "help:page:1"))
+    second = session.of(EditMessageText)[-1]
+    shown = second.text or second.rich_message.html
+    assert "Страница 2" in shown
+    datas = [b.callback_data for row in second.reply_markup.inline_keyboard for b in row]
+    assert "help:page:0" in datas
+
+
+async def test_help_page_without_query_explains(world):
+    session, app, feed, message = world
+    from bot.handlers import private as private_handler
+    private_handler._HELP_QUERIES.pop((USER, USER), None)
+    await feed(_cb(USER, "help:page:0"))
+    assert any("заново" in a.text.lower() for a in session.of(AnswerCallbackQuery) if a.show_alert)
+
+
+async def test_empty_groups_offers_connect_button(world):
+    session, app, feed, message = world
+    await feed(message(USER, USER, "Мои группы"))
+    sent = session.of(SendMessage)[-1]
+    assert isinstance(sent.reply_markup, ReplyKeyboardMarkup)
+    buttons = [b for row in sent.reply_markup.keyboard for b in row]
+    assert any(b.text == "Подключить группу" and b.request_chat for b in buttons)
+    assert any(b.text == "Отмена" for b in buttons)

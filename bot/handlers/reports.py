@@ -44,7 +44,7 @@ async def report_action(cb: CallbackQuery, app: AppContext) -> None:
         return
     report = app.reports.get(gid, mid)
     if report is not None and report.resolved:
-        await cb.answer("По этой жалобе уже приняли решение.", show_alert=True)
+        await cb.answer(texts.REPORT_ALREADY_RESOLVED, show_alert=True)
         await _refresh(app, cb, report.resolved)
         return
 
@@ -52,8 +52,7 @@ async def report_action(cb: CallbackQuery, app: AppContext) -> None:
         target_rank = await app.ranks.of(gid, uid, fresh=True)
         info = await app.perms.member(gid, uid, fresh=True)
         if uid == app.gw.bot_id or not can_act_on(rank, target_rank) or (info is not None and info.is_admin):
-            await cb.answer("Этого участника наказать нельзя: ранг не ниже вашего или он администратор.",
-                            show_alert=True)
+            await cb.answer(texts.REPORT_CANNOT_PUNISH, show_alert=True)
             return
         bot = await app.perms.bot_rights(gid)
         if not (bot and bot.can_restrict_members):
@@ -66,15 +65,15 @@ async def report_action(cb: CallbackQuery, app: AppContext) -> None:
     if decision == "m":
         ok = await app.gw.restrict(gid, uid, app.repo.now() + REPORT_MUTE)
         if ok:
-            await app.repo.add_punishment(gid, uid, "mod_mute", "по жалобе", REPORT_MUTE)
+            await app.repo.add_punishment(gid, uid, "mod_mute", texts.MOD_REASON_REPORT, REPORT_MUTE)
             await app.repo.add_mute(gid, uid, report.target_name if report else None,
-                                    app.repo.now() + REPORT_MUTE, "по жалобе", presser.id)
+                                    app.repo.now() + REPORT_MUTE, texts.MOD_REASON_REPORT, presser.id)
             await app.gw.send_message(gid, texts.mod_done("mute", who, "на 1 час", "по жалобе"))
     elif decision == "b":
         ok = await app.gw.ban(gid, uid, 0)
         if ok:
-            await app.repo.add_punishment(gid, uid, "mod_ban", "по жалобе")
-            await app.repo.add_ban(gid, uid, report.target_name if report else None, 0, "по жалобе", presser.id)
+            await app.repo.add_punishment(gid, uid, "mod_ban", texts.MOD_REASON_REPORT)
+            await app.repo.add_ban(gid, uid, report.target_name if report else None, 0, texts.MOD_REASON_REPORT, presser.id)
             await app.gw.send_message(gid, texts.mod_done("ban", who, "навсегда", "по жалобе"))
     if not ok:
         await cb.answer(texts.MOD_FAILED, show_alert=True)
@@ -91,12 +90,12 @@ async def report_action(cb: CallbackQuery, app: AppContext) -> None:
         await _refresh(app, cb, resolution)
     group = await app.repo.get_group(gid)
     await app.journal.write(gid, texts.log_entry("resolve", group.title if group else str(gid), [
-        f"Кто: {mention(presser.id, _name(presser))}",
-        f"Кому: {who} (ID <code>{uid}</code>)",
+        f"{texts.JOURNAL_ACTOR}{mention(presser.id, _name(presser))}",
+        f"{texts.JOURNAL_TARGET}{who} (ID <code>{uid}</code>)",
         f"Решение: {texts.REPORT_DECISIONS[decision]}",
     ]))
     log.info("Жалоба %s/%s: %s (%s)", gid, mid, decision, presser.id)
-    await cb.answer("Готово")
+    await cb.answer(texts.REPORT_DONE)
 
 
 async def _refresh(app: AppContext, cb: CallbackQuery, resolution: str) -> None:

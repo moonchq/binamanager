@@ -177,24 +177,24 @@ async def mention_all(message: Message, app: AppContext, rest: str) -> None:
         await _tell(app, message, texts.ALL_NOBODY)
         return
 
-    tpl_label = f"Шаблон: {template.name}" if template else ""
-    media_label = f"Медиа: {media.kind}" if media is not None else ""
+    tpl_label = f"{texts.AL_LOG_TEMPLATE}{template.name}" if template else ""
+    media_label = f"{texts.AL_LOG_MEDIA}{media.kind}" if media is not None else ""
     lines = [
-        f"Позвано: {result.found}",
-        f"Упомянуто: {result.sent}",
-        f"Сообщений: {result.messages}",
-        f"Ошибок: {result.errors}",
-        f"Охват: {texts.all_coverage(result.coverage_known, result.coverage_total)}",
+        f"{texts.AL_LOG_FOUND}{result.found}",
+        f"{texts.AL_LOG_SENT}{result.sent}",
+        f"{texts.AL_LOG_MESSAGES}{result.messages}",
+        f"{texts.AL_LOG_ERRORS}{result.errors}",
+        f"{texts.AL_LOG_COVERAGE}{texts.all_coverage(result.coverage_known, result.coverage_total)}",
     ]
     if tpl_label:
         lines.append(tpl_label)
     if media_label:
         lines.append(media_label)
     if extra:
-        lines.append(f"Текст: {extra}")
+        lines.append(f"{texts.AL_LOG_TEXT}{extra}")
     await _journal(app, message, "all", None, *lines)
     if result.sent == 0 and result.errors:
-        await _tell(app, message, texts.error("Не удалось отправить призыв. Попробуйте позже."))
+        await _tell(app, message, texts.error(texts.AL_SEND_FAILED))
     log.info("/all в %s от %s: найдено %s, отправлено %s, сообщений %s, ошибок %s",
              chat_id, actor.id, result.found, result.sent, result.messages, result.errors)
 
@@ -211,10 +211,10 @@ def _is_mention_cb(data: str | None) -> bool:
 
 async def _panel_auth(cb: CallbackQuery, app: AppContext, gid: int) -> bool:
     if cb.message is None or cb.message.chat.type != "private":
-        await cb.answer("Панель работает только в личных сообщениях.", show_alert=True)
+        await cb.answer(texts.PANEL_PRIVATE_ONLY, show_alert=True)
         return False
     if await app.repo.get_group(gid) is None:
-        await cb.answer("Группа не подключена.", show_alert=True)
+        await cb.answer(texts.GROUP_NOT_CONNECTED, show_alert=True)
         return False
     if not await can_configure(app, gid, cb.from_user.id):
         await cb.answer(texts.NOT_SETTINGS_SHORT, show_alert=True)
@@ -287,34 +287,29 @@ async def mention_panel_cb(cb: CallbackQuery, app: AppContext, state: FSMContext
         new = await app.repo.update_group(gid, mention_enabled=not group.mention_enabled)
         text, markup = await _main_view(app, gid)
         await _edit(cb, app, text, markup)
-        await cb.answer("Призывы " + ("включены" if new.mention_enabled else "выключены"))
+        await cb.answer(texts.AL_TOGGLE_ON if new.mention_enabled else texts.AL_TOGGLE_OFF)
         return
     if name == "al_media":
         new = await app.repo.update_group(gid, mention_media_enabled=not group.mention_media_enabled)
         text, markup = await _main_view(app, gid)
         await _edit(cb, app, text, markup)
-        await cb.answer("Медиа в призывах " + ("включено" if new.mention_media_enabled else "выключено"))
+        await cb.answer(texts.AL_MEDIA_ON if new.mention_media_enabled else texts.AL_MEDIA_OFF)
         return
     if name == "al_cat":
         cat = "all" if group.mention_category != "all" else "active"
         await app.repo.update_group(gid, mention_category=cat)
         text, markup = await _main_view(app, gid)
         await _edit(cb, app, text, markup)
-        await cb.answer("Категория: " + ("все известные" if cat == "all" else "активные"))
+        await cb.answer(texts.AL_CATEGORY_ALL if cat == "all" else texts.AL_CATEGORY_ACTIVE)
         return
-    toggles = {
-        "al_admins": ("mention_exclude_admins", "Администраторы"),
-        "al_bots": ("mention_exclude_bots", "Боты"),
-        "al_black": ("mention_exclude_blacklist", "Чёрный список"),
-        "al_opt": ("mention_respect_optout", "Отказы участников"),
-    }
+    toggles = texts.AL_TOGGLES
     if name in toggles:
         field, label = toggles[name]
         await app.repo.update_group(gid, **{field: not getattr(group, field)})
         text, markup = await _exclusions_view(app, gid)
         await _edit(cb, app, text, markup)
         fresh = await app.repo.get_group(gid)
-        await cb.answer(f"{label}: " + ("исключаются" if getattr(fresh, field) else "не исключаются"))
+        await cb.answer(texts.al_exclude_answer(label, bool(getattr(fresh, field))))
         return
     if name == "al_tpls":
         text, markup = await _templates_view(app, gid)
@@ -329,19 +324,19 @@ async def mention_panel_cb(cb: CallbackQuery, app: AppContext, state: FSMContext
     if name == "al_tpladd":
         await state.set_state(MentionInput.template)
         await state.update_data(group_id=gid)
-        await _edit(cb, app, texts.MENTION_TEMPLATE_PROMPT, kb.panel_back(gid, "al_tpls", "Назад"))
+        await _edit(cb, app, texts.MENTION_TEMPLATE_PROMPT, kb.panel_back(gid, "al_tpls", texts.BACK_BTN))
         await cb.answer()
         return
     if name == "al_tpldel":
         try:
             tid = int(arg)
         except ValueError:
-            await cb.answer("Неверный шаблон", show_alert=True)
+            await cb.answer(texts.AL_BAD_TEMPLATE, show_alert=True)
             return
         removed = await app.repo.delete_mention_template(gid, tid)
         text, markup = await _templates_view(app, gid)
         await _edit(cb, app, text, markup)
-        await cb.answer("Шаблон удалён" if removed else "Уже удалён")
+        await cb.answer(texts.AL_TEMPLATE_REMOVED if removed else texts.AL_TEMPLATE_ALREADY_REMOVED)
         return
     if name == "al_excs":
         text, markup = await _exclusions_view(app, gid)
@@ -351,22 +346,19 @@ async def mention_panel_cb(cb: CallbackQuery, app: AppContext, state: FSMContext
     if name == "al_excadd":
         await state.set_state(MentionInput.exclusion)
         await state.update_data(group_id=gid)
-        await _edit(cb, app,
-                    f"{ce.STOP} Пришлите ID участника, его @username или перешлите его сообщение — "
-                    "добавим в чёрный список призывов.",
-                    kb.panel_back(gid, "al_excs", "Назад"))
+        await _edit(cb, app, texts.AL_EXCLUSION_PROMPT, kb.panel_back(gid, "al_excs", texts.BACK_BTN))
         await cb.answer()
         return
     if name == "al_excdel":
         try:
             uid = int(arg)
         except ValueError:
-            await cb.answer("Неверный ID", show_alert=True)
+            await cb.answer(texts.AL_BAD_ID, show_alert=True)
             return
         removed = await app.repo.remove_mention_exclusion(gid, uid)
         text, markup = await _exclusions_view(app, gid)
         await _edit(cb, app, text, markup)
-        await cb.answer("Убрано из чёрного списка" if removed else "Уже нет в списке")
+        await cb.answer(texts.AL_EXCLUSION_REMOVED if removed else texts.AL_EXCLUSION_ALREADY_GONE)
         return
     if name == "al_allow":
         text, markup = await _allowed_view(app, gid)
@@ -376,23 +368,20 @@ async def mention_panel_cb(cb: CallbackQuery, app: AppContext, state: FSMContext
     if name == "al_allowadd":
         await state.set_state(MentionInput.allowed)
         await state.update_data(group_id=gid)
-        await _edit(cb, app,
-                    f"{ce.LOCK} Пришлите ID администратора или его @username — разрешим ему "
-                    "вызывать /all, даже если его ранг ниже нужного.",
-                    kb.panel_back(gid, "al_allow", "Назад"))
+        await _edit(cb, app, texts.AL_ALLOW_PROMPT, kb.panel_back(gid, "al_allow", texts.BACK_BTN))
         await cb.answer()
         return
     if name == "al_allowdel":
         try:
             uid = int(arg)
         except ValueError:
-            await cb.answer("Неверный ID", show_alert=True)
+            await cb.answer(texts.AL_BAD_ID, show_alert=True)
             return
         ids = [i for i in parse_allowed_ids(group.mention_allowed_ids) if i != uid]
         await app.repo.update_group(gid, mention_allowed_ids=dump_allowed_ids(ids))
         text, markup = await _allowed_view(app, gid)
         await _edit(cb, app, text, markup)
-        await cb.answer("Личное разрешение снято")
+        await cb.answer(texts.AL_ALLOW_REMOVED)
         return
     if name == "al_delays":
         text, markup = await _delays_view(app, gid)
@@ -403,33 +392,33 @@ async def mention_panel_cb(cb: CallbackQuery, app: AppContext, state: FSMContext
         try:
             sec = int(arg)
         except ValueError:
-            await cb.answer("Неверная задержка", show_alert=True)
+            await cb.answer(texts.AL_BAD_DELAY, show_alert=True)
             return
         if sec not in (0, 60, 300, 900, 1800):
-            await cb.answer("Неизвестный вариант", show_alert=True)
+            await cb.answer(texts.AL_UNKNOWN_OPTION, show_alert=True)
             return
         await app.repo.update_group(gid, mention_cooldown=sec)
         text, markup = await _delays_view(app, gid)
         await _edit(cb, app, text, markup)
-        await cb.answer("Пауза сохранена")
+        await cb.answer(texts.AL_COOLDOWN_SAVED)
         return
     if name == "al_int":
         try:
             sec = int(arg)
         except ValueError:
-            await cb.answer("Неверный интервал", show_alert=True)
+            await cb.answer(texts.AL_BAD_INTERVAL, show_alert=True)
             return
         if sec not in (0, 1, 2, 3):
-            await cb.answer("Неизвестный вариант", show_alert=True)
+            await cb.answer(texts.AL_UNKNOWN_OPTION, show_alert=True)
             return
         await app.repo.update_group(gid, mention_interval=sec)
         text, markup = await _delays_view(app, gid)
         await _edit(cb, app, text, markup)
-        await cb.answer("Интервал сохранён")
+        await cb.answer(texts.AL_INTERVAL_SAVED)
         return
     if name == "al_hist":
         logs = await app.repo.list_mention_logs(gid, 10)
-        await _edit(cb, app, texts.mentions_history_view(group, logs), kb.panel_back(gid, "al", "Назад"))
+        await _edit(cb, app, texts.mentions_history_view(group, logs), kb.panel_back(gid, "al", texts.BACK_BTN))
         await cb.answer()
         return
     text, markup = await _main_view(app, gid)
@@ -505,7 +494,7 @@ async def input_template(message: Message, app: AppContext, state: FSMContext) -
         created_by=message.from_user.id,
     )
     await state.clear()
-    await app.tidy.transient(message.chat.id, f"{ce.BADGE} Шаблон «{esc(tpl.name)}» сохранён.")
+    await app.tidy.transient(message.chat.id, texts.al_template_saved(tpl.name))
     await _send_mention_panel(app, message.chat.id, gid, "templates")
 
 
@@ -520,14 +509,14 @@ async def input_exclusion(message: Message, app: AppContext, state: FSMContext) 
     if found is None:
         await app.tidy.transient(
             message.chat.id,
-            texts.error("Не понял пользователя. Пришлите числовой ID, известный @username или перешлите сообщение."),
+            texts.error(texts.AL_EXCLUSION_BAD_USER),
             delay=8,
         )
         return
     uid, name = found
     added = await app.repo.add_mention_exclusion(gid, uid, name, message.from_user.id)
     await state.clear()
-    note = "Добавлен в чёрный список призывов." if added else "Уже был в чёрном списке."
+    note = texts.AL_EXCLUSION_ADDED if added else texts.AL_EXCLUSION_ALREADY
     await app.tidy.transient(message.chat.id, f"{ce.BADGE} {note}")
     await _send_mention_panel(app, message.chat.id, gid, "exclusions")
 
@@ -543,7 +532,7 @@ async def input_allowed(message: Message, app: AppContext, state: FSMContext) ->
     if found is None:
         await app.tidy.transient(
             message.chat.id,
-            texts.error("Не понял администратора. Пришлите числовой ID, известный @username или перешлите сообщение."),
+            texts.error(texts.AL_ALLOW_BAD_USER),
             delay=8,
         )
         return
@@ -551,7 +540,7 @@ async def input_allowed(message: Message, app: AppContext, state: FSMContext) ->
     info = await app.perms.member(gid, uid, fresh=True)
     if info is None or not info.is_admin:
         await app.tidy.transient(
-            message.chat.id, texts.error("Можно разрешить только администратору этой группы."), delay=8
+            message.chat.id, texts.error(texts.AL_ALLOW_ONLY_ADMIN), delay=8
         )
         return
     group = await app.repo.get_group(gid)
@@ -560,5 +549,5 @@ async def input_allowed(message: Message, app: AppContext, state: FSMContext) ->
         ids.append(uid)
     await app.repo.update_group(gid, mention_allowed_ids=dump_allowed_ids(ids))
     await state.clear()
-    await app.tidy.transient(message.chat.id, f"{ce.BADGE} Администратору разрешено вызывать /all.")
+    await app.tidy.transient(message.chat.id, texts.success(texts.AL_ALLOW_ADDED))
     await _send_mention_panel(app, message.chat.id, gid, "allowed")

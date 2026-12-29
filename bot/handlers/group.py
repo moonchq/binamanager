@@ -59,7 +59,7 @@ _voice_tasks: set[asyncio.Task] = set()  # ссылки на фоновые ра
 
 def _user_name(message: Message) -> str:
     u = message.from_user
-    return (u.full_name if u else "") or (f"@{u.username}" if u and u.username else "пользователь")
+    return (u.full_name if u else "") or (f"@{u.username}" if u and u.username else texts.USER_FALLBACK)
 
 
 @router.message(Command("setup", "status", "help"), lambda m: m.sender_chat is not None and m.sender_chat.id == m.chat.id)

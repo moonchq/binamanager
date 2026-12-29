@@ -87,7 +87,7 @@ async def group_invite(app: AppContext, group: Group, username: str | None = Non
         return f"https://t.me/{username}"
     if group.invite_link:
         return group.invite_link
-    link = await app.gw.create_invite(group.chat_id, "Ссылка группы", None, None)
+    link = await app.gw.create_invite(group.chat_id, texts.INVITE_GROUP_NAME, None, None)
     if link:
         await app.repo.update_group(group.chat_id, invite_link=link)
     return link

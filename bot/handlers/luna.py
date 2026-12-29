@@ -28,7 +28,7 @@ async def _luna_home(cb: CallbackQuery, app: AppContext) -> None:
 @router.callback_query(F.data.startswith("luna:"))
 async def luna_callback(cb: CallbackQuery, app: AppContext, bot: Bot) -> None:
     if cb.message is None or cb.message.chat.type != "private":
-        await cb.answer("Luna доступна в личке с ботом.", show_alert=True)
+        await cb.answer(texts.LUNA_PRIVATE_ONLY, show_alert=True)
         return
     parts = cb.data.split(":")
     action = parts[1] if len(parts) > 1 else ""
@@ -58,8 +58,8 @@ async def luna_callback(cb: CallbackQuery, app: AppContext, bot: Bot) -> None:
         try:
             await bot.send_invoice(
                 chat_id=cb.message.chat.id,
-                title=f"{amount} Luna",
-                description=f"Покупка {amount} Luna за {stars} Telegram Stars.",
+                title=texts.luna_invoice_title(amount),
+                description=texts.luna_invoice_description(amount, stars),
                 payload=luna.make_payload(uid, amount),
                 provider_token="",
                 currency="XTR",
@@ -69,10 +69,10 @@ async def luna_callback(cb: CallbackQuery, app: AppContext, bot: Bot) -> None:
             log.exception("Не удалось выставить счёт Luna %s для %s", amount, uid)
             await cb.answer(texts.LUNA_PAY_FAILED, show_alert=True)
             return
-        await cb.answer("Счёт отправлен")
+        await cb.answer(texts.LUNA_INVOICE_SENT)
         return
     else:
-        await cb.answer("Кнопка устарела.", show_alert=True)
+        await cb.answer(texts.LUNA_STALE_BUTTON, show_alert=True)
         return
     await cb.answer()
 
@@ -104,7 +104,7 @@ async def paid(message: Message, app: AppContext) -> None:
         return
     credited = await app.repo.luna_credit(
         user_id, amount, "purchase",
-        reason=f"Telegram Stars · {payment.total_amount} ⭐",
+        reason=texts.luna_payment_reason(payment.total_amount),
         external_id=payment.telegram_payment_charge_id or None,
     )
     balance = await app.repo.luna_balance(user_id)

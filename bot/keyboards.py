@@ -116,6 +116,23 @@ def _reply(rows: list[list[KeyboardButton]], placeholder: str) -> ReplyKeyboardM
     )
 
 
+def connect_group() -> ReplyKeyboardMarkup:
+    """Пустое состояние «Мои группы»: выбор группы окном Telegram."""
+    return _reply(
+        [
+            [_key(
+                BTN_CONNECT, ce.PLUS,
+                request_chat=KeyboardButtonRequestChat(
+                    request_id=REQ_CONNECT_GROUP, chat_is_channel=False,
+                    bot_administrator_rights=GROUP_RIGHTS, request_title=True,
+                ),
+            )],
+            [_key(BTN_CANCEL, ce.CROSS)],
+        ],
+        "Выберите группу для подключения",
+    )
+
+
 def main_menu() -> ReplyKeyboardMarkup:
     """Пять пользовательских разделов в едином порядке. Dev-инструменты сюда не входят."""
     rows = [
@@ -228,15 +245,15 @@ def captcha(captcha_id: str, options: Sequence[str]) -> InlineKeyboardMarkup:
 
 
 def panel(group: Group) -> InlineKeyboardMarkup:
-    """Главный экран группы: только разделы, без длинного списка настроек."""
+    """Главный экран группы: шесть разделов в едином порядке."""
     g = group.chat_id
     return _kb(
         [
             [_btn("Обзор", ce.GAUGE, callback_data=f"pa:{g}:home"),
              _btn("Модерация", ce.HAND, callback_data=f"pa:{g}:mod")],
-            [_btn("Антиспам", ce.SHIELD, callback_data=f"pa:{g}:spam"),
-             _btn("Участники", ce.PEOPLE, callback_data=f"pa:{g}:people")],
-            [_btn("Призывы", ce.MEGAPHONE, callback_data=f"pa:{g}:al"),
+            [_btn("Защита сообщества", ce.SHIELD, callback_data=f"pa:{g}:spam"),
+             _btn("Участники и персонал", ce.PEOPLE, callback_data=f"pa:{g}:people")],
+            [_btn("Автоматизация", ce.MEGAPHONE, callback_data=f"pa:{g}:al"),
              _btn("Настройки", ce.GEAR, callback_data=f"pa:{g}:settings")],
             [_btn("Мои группы", ce.BACK, callback_data="pg")],
         ]
@@ -523,7 +540,7 @@ def luna_menu() -> InlineKeyboardMarkup:
 
 def luna_packs(packs) -> InlineKeyboardMarkup:
     rows = [
-        [_btn(f"{amount} Luna · {stars} ⭐", ce.BADGE, callback_data=f"luna:pay:{amount}")]
+        [_btn(f"{amount} Luna · {stars} Stars", ce.BADGE, callback_data=f"luna:pay:{amount}")]
         for amount, stars in packs
     ]
     rows.append([_btn("Назад", ce.BACK, callback_data="luna:home")])
@@ -570,10 +587,60 @@ def groups(items: Sequence[Group]) -> InlineKeyboardMarkup:
 
 
 def help_links(guide_url: str | None, bot_username: str) -> InlineKeyboardMarkup | None:
+    """Кнопки под справкой: полная статья, интерактивные разделы, поиск."""
     rows = []
     if guide_url:
         rows.append([_btn("Полная справка", ce.LIST, url=guide_url, style="primary")])
-    rows.append([_btn("Поиск в любом чате", ce.INFO, switch_inline_query_current_chat="")])
+    rows.append([
+        _btn("Разделы справки", ce.INFO, callback_data="help:menu"),
+        _btn("Поиск в любом чате", ce.LIST, switch_inline_query_current_chat=""),
+    ])
+    return _kb(rows)
+
+
+def help_sections_kb(sections, back: str = "help:home") -> InlineKeyboardMarkup:
+    """Интерактивный список разделов справки (по два в строке)."""
+    rows = []
+    current = []
+    for section in sections:
+        current.append(_btn(section.title[:32], ce.INFO, callback_data=f"hs:{section.key}"))
+        if len(current) == 2:
+            rows.append(current)
+            current = []
+    if current:
+        rows.append(current)
+    rows.append([_btn("Назад", ce.BACK, callback_data=back)])
+    return _kb(rows)
+
+
+def help_section_kb(prev_key: str | None = None, next_key: str | None = None) -> InlineKeyboardMarkup:
+    """Навигация внутри раздела справки: соседние разделы и возврат."""
+    nav = []
+    if prev_key:
+        nav.append(_btn("Назад", ce.BACK, callback_data=f"hs:{prev_key}"))
+    if next_key:
+        nav.append(_btn("Далее", ce.BACK, callback_data=f"hs:{next_key}"))
+    rows = [nav] if nav else []
+    rows.append([
+        _btn("Все разделы", ce.LIST, callback_data="help:menu"),
+        _btn("К справке", ce.INFO, callback_data="help:home"),
+    ])
+    return _kb(rows)
+
+
+def help_results_kb(page: int, pages: int) -> InlineKeyboardMarkup:
+    """Пагинация результатов поиска по справке."""
+    nav = []
+    if page > 0:
+        nav.append(_btn("Назад", ce.BACK, callback_data=f"help:page:{page - 1}"))
+    if page + 1 < pages:
+        nav.append(_btn("Далее", ce.BACK, callback_data=f"help:page:{page + 1}"))
+    rows = [nav] if nav else []
+    rows.append([
+        _btn("Разделы справки", ce.INFO, callback_data="help:menu"),
+        _btn("Новый поиск", ce.LIST, switch_inline_query_current_chat=""),
+    ])
+    rows.append([_btn("К справке", ce.BACK, callback_data="help:home")])
     return _kb(rows)
 
 
@@ -601,7 +668,7 @@ def owner_groups_kb(groups, page: int = 0, page_size: int = 8) -> InlineKeyboard
     if page > 0:
         nav.append(_btn("← Назад", ce.BACK, callback_data=f"ow:g:{page - 1}"))
     if start + page_size < len(groups):
-        nav.append(_btn("Далее →", callback_data=f"ow:g:{page + 1}"))
+        nav.append(_btn("Далее →", ce.BACK, callback_data=f"ow:g:{page + 1}"))
     if nav:
         rows.append(nav)
     rows.append([_btn("Назад", ce.BACK, callback_data="ow:home")])

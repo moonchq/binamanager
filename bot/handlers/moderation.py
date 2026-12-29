@@ -84,13 +84,13 @@ async def remove_bot_ad(app: AppContext, message: Message) -> bool:
             # Прежнее поведение: только запись о нарушении, без наказания.
             await app.repo.add_punishment(group.chat_id, author.id, "ad", verdict.reason[:255])
             await app.journal.write(group.chat_id, texts.log_entry("ad", group.title, [
-                f"Бот: {mention(author.id, bot_name)}", f"Признак: {esc(verdict.reason)}",
+                f"{texts.JOURNAL_BOT}{mention(author.id, bot_name)}", f"{texts.JOURNAL_SIGN}{esc(verdict.reason)}",
             ]), kb.not_ad(group.chat_id, author.id))
         else:
             # Настройка есть, но выключена: сообщение удалено, наказание не выдаём.
             await app.journal.write(group.chat_id, texts.log_entry("ad", group.title, [
-                f"Бот: {mention(author.id, bot_name)}", f"Признак: {esc(verdict.reason)}",
-                "Наказание за рекламу выключено.",
+                f"{texts.JOURNAL_BOT}{mention(author.id, bot_name)}", f"{texts.JOURNAL_SIGN}{esc(verdict.reason)}",
+                texts.ADS_PUNISH_OFF,
             ]), kb.not_ad(group.chat_id, author.id))
         await app.repo.add_ad_marks(group.chat_id, author.id, verdict.targets)
         log.info("Реклама бота @%s удалена в %s: %s", author.username, group.chat_id, verdict.reason)
@@ -110,7 +110,7 @@ async def edited_message(message: Message, app: AppContext) -> None:
     media = media_info(message)
     await app.guard.check_edit(Incoming(
         group_id=message.chat.id, group_title=message.chat.title or "", user_id=user.id,
-        user_name=user.full_name or user.username or "пользователь", message_id=message.message_id,
+        user_name=user.full_name or user.username or texts.USER_FALLBACK, message_id=message.message_id,
         text=message_text(message),
         sticker_set=message.sticker.set_name if message.sticker else None,
         file_id=media[0] if media else None,
@@ -214,9 +214,9 @@ async def _protected(app: AppContext, chat_id: int, action: str, actor_rank: Ran
 async def _journal(app: AppContext, message: Message, kind: str, target: tuple[int, str] | None,
                    *lines: str) -> None:
     actor = message.from_user
-    entry = [f"Кто: {mention(actor.id, _name(actor))}"]
+    entry = [f"{texts.JOURNAL_ACTOR}{mention(actor.id, _name(actor))}"]
     if target:
-        entry.append(f"Кому: {mention(target[0], target[1])} (ID <code>{target[0]}</code>)")
+        entry.append(f"{texts.JOURNAL_TARGET}{mention(target[0], target[1])} (ID <code>{target[0]}</code>)")
     await app.journal.write(message.chat.id, texts.log_entry(kind, message.chat.title or "", [*entry, *lines]))
 
 
@@ -368,8 +368,9 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
         return
     log.info("Модерация %s: %s -> %s в %s", action, actor.id, target_id, chat_id)
     await app.gw.send_message(chat_id, texts.mod_done(action, who, duration, cmd.reason))
-    await _journal(app, message, action, target, f"Срок: {duration}" if duration else "",
-                   f"Причина: {cmd.reason}" if cmd.reason else "")
+    await _journal(app, message, action, target,
+                   f"{texts.JOURNAL_TERM}{duration}" if duration else "",
+                   f"{texts.JOURNAL_REASON}{cmd.reason}" if cmd.reason else "")
 
 
 async def _delete(app: AppContext, message: Message, cmd: ModCommand) -> None:
@@ -414,8 +415,8 @@ async def _warn(app: AppContext, message: Message, cmd: ModCommand, target: tupl
     term = format_duration(seconds) if custom else ""
     if count < limit:
         await app.gw.send_message(chat_id, texts.warn_done(who, count, limit, punishment, cmd.reason, term))
-        await _journal(app, message, "warn", target, f"Предупреждение {count}/{limit}" + (f" {term}" if term else ""),
-                       f"Причина: {cmd.reason}" if cmd.reason else "")
+        await _journal(app, message, "warn", target, f"{texts.WARN_PUNISHED} {count}/{limit}" + (f" {term}" if term else ""),
+                       f"{texts.JOURNAL_REASON}{cmd.reason}" if cmd.reason else "")
         return
     if minutes == 0:
         ok = await app.gw.ban(chat_id, target_id, 0)
@@ -427,7 +428,7 @@ async def _warn(app: AppContext, message: Message, cmd: ModCommand, target: tupl
         await _tell(app, message, texts.MOD_FAILED)
         return
     await app.repo.clear_warns(chat_id, target_id)
-    why = f"лимит предупреждений ({cmd.reason})" if cmd.reason else "лимит предупреждений"
+    why = f"{texts.WARN_REASON_LIMIT} ({cmd.reason})" if cmd.reason else texts.WARN_REASON_LIMIT
     await app.repo.add_punishment(chat_id, target_id, kind, why, minutes * 60 or None)
     if kind == "mod_ban":
         await app.repo.add_ban(chat_id, target_id, _known_name(target_name), 0, why, message.from_user.id)
@@ -436,7 +437,7 @@ async def _warn(app: AppContext, message: Message, cmd: ModCommand, target: tupl
                                 message.from_user.id)
     await app.gw.send_message(chat_id, texts.warn_limit_hit(who, limit, minutes, cmd.reason))
     await _journal(app, message, "warn_limit", target, f"{limit}/{limit} предупреждений → {punishment}",
-                   f"Причина: {cmd.reason}" if cmd.reason else "")
+                   f"{texts.JOURNAL_REASON}{cmd.reason}" if cmd.reason else "")
 
 
 async def _unwarn(app: AppContext, message: Message, target: tuple[int, str]) -> None:
@@ -449,7 +450,7 @@ async def _unwarn(app: AppContext, message: Message, target: tuple[int, str]) ->
     limit, _ = await _warn_settings(app, chat_id)
     left = len(await app.repo.active_warns(chat_id, target_id, now))
     await app.gw.send_message(chat_id, texts.unwarn_done(mention(target_id, target_name), left, limit))
-    await _journal(app, message, "unwarn", target, f"Осталось {left}/{limit}")
+    await _journal(app, message, "unwarn", target, f"{texts.JOURNAL_LEFT}{left}/{limit}")
 
 
 # ---------- ранги ----------
@@ -489,10 +490,10 @@ async def _set_rank(app: AppContext, message: Message, cmd: ModCommand, rank: Ra
             return
         await app.repo.set_rank(chat_id, target_id, new, message.from_user.id, name=target_name)
         await app.gw.send_message(chat_id, texts.mod_done("promote", who, extra=TITLES[new].lower()))
-        await _journal(app, message, "promote", target, f"Ранг: {TITLES[target_rank]} → {TITLES[new]}")
+        await _journal(app, message, "promote", target, f"{texts.JOURNAL_RANK}{TITLES[target_rank]} → {TITLES[new]}")
     else:
         if target_rank == Rank.NONE:
-            await _tell(app, message, "У этого участника нет ранга.")
+            await _tell(app, message, texts.UNKNOWN_RANK)
             return
         if cmd.word in STEP_DOWN:  # «понизить» — на ступень или до указанного ранга
             lower = parse_rank(cmd.rank_text) if cmd.rank_text else Rank(target_rank - 1)
@@ -505,12 +506,12 @@ async def _set_rank(app: AppContext, message: Message, cmd: ModCommand, rank: Ra
             if lower > Rank.NONE:
                 await app.repo.set_rank(chat_id, target_id, lower, message.from_user.id, name=target_name)
                 await app.gw.send_message(chat_id, texts.mod_done("lower", who, extra=TITLES[lower].lower()))
-                await _journal(app, message, "demote", target, f"Ранг: {TITLES[target_rank]} → {TITLES[lower]}")
+                await _journal(app, message, "demote", target, f"{texts.JOURNAL_RANK}{TITLES[target_rank]} → {TITLES[lower]}")
                 log.info("Ранг понижен: %s -> %s в %s", message.from_user.id, target_id, chat_id)
                 return
         await app.repo.set_rank(chat_id, target_id, Rank.NONE, message.from_user.id, name=target_name)
         await app.gw.send_message(chat_id, texts.mod_done("demote", who))
-        await _journal(app, message, "demote", target, f"Ранг: {TITLES[target_rank]} → нет")
+        await _journal(app, message, "demote", target, f"{texts.JOURNAL_RANK}{TITLES[target_rank]} → {texts.JOURNAL_RANK_NONE}")
     log.info("Ранг %s: %s -> %s в %s", cmd.action, message.from_user.id, target_id, chat_id)
 
 
@@ -584,7 +585,7 @@ async def _add_back(app: AppContext, message: Message, rank: Rank, target: tuple
             await _tell(app, message, texts.MOD_FAILED)
             return
         await app.repo.remove_ban(chat_id, target_id)
-    link = await app.gw.create_invite(chat_id, f"Возврат {target_id}", app.repo.now() + INVITE_TTL)
+    link = await app.gw.create_invite(chat_id, texts.invite_return(target_id), app.repo.now() + INVITE_TTL)
     if link is None:
         await _tell(app, message, texts.MOD_FAILED)
         return
@@ -600,7 +601,7 @@ async def _add_back(app: AppContext, message: Message, rank: Rank, target: tuple
             if not (await app.repo.has_started(actor.id) and await app.gw.send_message(actor.id, note)):
                 await app.tidy.transient(chat_id, note, delay=INFO_DELAY)
     await app.gw.send_message(chat_id, texts.add_done(who, banned, delivered_by))
-    await _journal(app, message, "add", target, "Был забанен — разбанен" if banned else "")
+    await _journal(app, message, "add", target, texts.JOURNAL_BAN_THEN_UNBAN if banned else "")
     log.info("Возврат %s в %s от %s (разбан: %s)", target_id, chat_id, actor.id, banned)
 
 
@@ -629,7 +630,7 @@ async def amnesty_button(cb: CallbackQuery, app: AppContext) -> None:
         await cb.answer()
         return
     if cb.message is None or cb.from_user.id != uid:
-        await cb.answer("Эта кнопка не для вас.", show_alert=True)
+        await cb.answer(texts.AMNESTY_FOREIGN_BUTTON, show_alert=True)
         return
     chat_id = cb.message.chat.id
     if choice != "y":
@@ -642,11 +643,11 @@ async def amnesty_button(cb: CallbackQuery, app: AppContext) -> None:
         await cb.answer(texts.mod_rank_low(TITLES[need]), show_alert=True)
         return
     if chat_id in _amnesty_running:
-        await cb.answer("Уже разбаниваю…")
+        await cb.answer(texts.AMNESTY_RUNNING)
         return
     _amnesty_running.add(chat_id)
     try:
-        await cb.answer("Разбаниваю…")
+        await cb.answer(texts.AMNESTY_STARTING)
         await app.gw.delete_message(chat_id, cb.message.message_id)
         done = failed = 0
         for ban in await app.repo.active_bans(chat_id):
@@ -660,7 +661,7 @@ async def amnesty_button(cb: CallbackQuery, app: AppContext) -> None:
     who = mention(uid, _name(cb.from_user))
     await app.gw.send_message(chat_id, texts.amnesty_done(done, failed, who))
     await app.journal.write(chat_id, texts.log_entry("amnesty", cb.message.chat.title or "", [
-        f"Кто: {who}", f"Разбанено: {done}", f"Не удалось: {failed}" if failed else "",
+        f"{texts.JOURNAL_ACTOR}{who}", f"{texts.JOURNAL_UNBANNED}{done}", f"{texts.JOURNAL_FAILED}{failed}" if failed else "",
     ]))
     log.info("Амнистия в %s от %s: %s разбанено, %s ошибок", chat_id, uid, done, failed)
 
@@ -709,5 +710,5 @@ async def _report(app: AppContext, message: Message, cmd: ModCommand) -> None:
             report.dms.append((member.user_id, mid))
     log.info("Жалоба в %s на %s от %s: получателей %s", chat_id, culprit.id, actor.id, len(report.dms))
     await _journal(app, message, "report", (culprit.id, report.target_name),
-                   f'<a href="{report.link}">Сообщение</a>', f"Причина: {cmd.reason}" if cmd.reason else "")
+                   f'<a href="{report.link}">{texts.JOURNAL_MESSAGE}</a>', f"{texts.JOURNAL_REASON}{cmd.reason}" if cmd.reason else "")
     await _whisper(app, message, texts.report_sent(len(report.dms)) if report.dms else texts.REPORT_NOBODY)

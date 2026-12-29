@@ -93,7 +93,7 @@ async def perms_command(message: Message, app: AppContext, args: list[str]) -> N
         kept = {k: v for k, v in own.items() if max(v, default_of(k)) > rank}  # выше своего не трогаем
         await app.repo.update_group(chat_id, perms=dump_perms(kept))
         await app.gw.send_message(chat_id, texts.perms_reset(None))
-        await _journal(app, message, "perms", None, "Все права сброшены по умолчанию")
+        await _journal(app, message, "perms", None, texts.PERMS_RESET_JOURNAL)
         return
 
     if len(args) >= 2 and " ".join(args[-2:]) in RESET:  # «доступ бан по умолчанию»

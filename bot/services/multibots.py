@@ -37,6 +37,8 @@ from aiogram.exceptions import (
 
 from ..telegram_gateway import AiogramGateway, RateLimitMiddleware
 
+from .. import texts
+
 log = logging.getLogger(__name__)
 
 _TOKEN_RE = re.compile(r"\d{5,}:[A-Za-z0-9_-]{10,}")
@@ -114,18 +116,18 @@ class MultiBotManager:
                 return False
             if self.main_bot_id is not None and row.telegram_bot_id == self.main_bot_id:
                 await self._record_error(
-                    bot_id, "error", "Токен основного бота нельзя запускать как персонального.",
+                    bot_id, "error", texts.MB_RT_MAIN_TOKEN,
                     notify_user=row.owner_id,
                 )
                 return False
             if self.cipher is None:
-                await self._record_error(bot_id, "error", "Шифрование токенов не настроено.",
+                await self._record_error(bot_id, "error", texts.MB_RT_NO_CIPHER,
                                          notify_user=row.owner_id)
                 return False
             if len(self.running_ids()) >= self.max_running_bots:
                 await self._record_error(
                     bot_id, "error",
-                    f"Превышен лимит одновременно запущенных ботов ({self.max_running_bots}).",
+                    f"{texts.MB_RT_LIMIT_PREFIX} ({self.max_running_bots}).",
                     notify_user=row.owner_id,
                 )
                 return False
@@ -133,13 +135,13 @@ class MultiBotManager:
                 token = self.cipher.decrypt(row.encrypted_token)
             except Exception:  # noqa: BLE001
                 await self._record_error(
-                    bot_id, "error", "Токен бота повреждён или изменён ключ шифрования.",
+                    bot_id, "error", texts.MB_RT_TOKEN_DAMAGED,
                     notify_user=row.owner_id,
                 )
                 return False
             if not self.cipher.verify_fingerprint(token, row.bot_token_hash):
                 await self._record_error(
-                    bot_id, "error", "Токен бота не прошёл проверку отпечатка.",
+                    bot_id, "error", texts.MB_RT_TOKEN_FINGERPRINT,
                     notify_user=row.owner_id,
                 )
                 return False
@@ -152,8 +154,8 @@ class MultiBotManager:
                 await bot.session.close()
                 err = safe_error(e)
                 log.warning("Персональный бот %s (@%s): getMe %s", bot_id, row.bot_username, err)
-                message = ("Telegram отклонил токен." if isinstance(e, TelegramUnauthorizedError)
-                           else "Не удалось связаться с Telegram для проверки токена.")
+                message = (texts.MB_RT_TOKEN_REJECTED if isinstance(e, TelegramUnauthorizedError)
+                           else texts.MB_RT_TOKEN_UNREACHABLE)
                 await self._record_error(bot_id, "error", f"{message} {err}",
                                          notify_user=row.owner_id)
                 return False
@@ -162,7 +164,7 @@ class MultiBotManager:
             if self.main_bot_id is not None and me.id == self.main_bot_id:
                 await self._close(bot, None)
                 await self._record_error(
-                    bot_id, "error", "Этот токен принадлежит основному боту Bina.",
+                    bot_id, "error", texts.MB_RT_MAIN_OWNER,
                     notify_user=row.owner_id,
                 )
                 return False
@@ -172,7 +174,7 @@ class MultiBotManager:
                 if getattr(entry.app, "gw", None) is not None and entry.app.gw.bot_id == me.id:
                     await self._close(bot, None)
                     await self._record_error(
-                        bot_id, "error", "Этот Telegram-бот уже запущен под другим профилем.",
+                        bot_id, "error", texts.MB_RT_ALREADY_RUNNING,
                         notify_user=row.owner_id,
                     )
                     return False
@@ -184,7 +186,7 @@ class MultiBotManager:
             except Exception as e:  # noqa: BLE001
                 await bot.session.close()
                 err = safe_error(e)
-                await self._record_error(bot_id, "error", f"Не удалось сбросить webhook: {err}",
+                await self._record_error(bot_id, "error", f"{texts.MB_RT_WEBHOOK_FAILED}{err}",
                                          notify_user=row.owner_id)
                 return False
 
@@ -194,7 +196,7 @@ class MultiBotManager:
             except Exception as e:  # noqa: BLE001
                 await bot.session.close()
                 err = safe_error(e)
-                await self._record_error(bot_id, "error", f"Ошибка создания контекста: {err}",
+                await self._record_error(bot_id, "error", f"{texts.MB_RT_CONTEXT_FAILED}{err}",
                                          notify_user=row.owner_id)
                 return False
             if app is not None:
@@ -207,7 +209,7 @@ class MultiBotManager:
             except Exception as e:  # noqa: BLE001
                 await self._close(bot, app)
                 err = safe_error(e)
-                await self._record_error(bot_id, "error", f"Ошибка диспетчера: {err}",
+                await self._record_error(bot_id, "error", f"{texts.MB_RT_DISPATCHER_FAILED}{err}",
                                          notify_user=row.owner_id)
                 return False
 
@@ -269,23 +271,22 @@ class MultiBotManager:
                     raise
                 except TelegramUnauthorizedError as e:
                     await self._fail(bot_id, owner_id, username,
-                                     "Telegram отклонил токен (Unauthorized). Бот остановлен.", e)
+                                     texts.MB_RT_UNAUTHORIZED, e)
                     return
                 except TelegramForbiddenError as e:
                     await self._fail(bot_id, owner_id, username,
-                                     "Telegram запретил доступ (Forbidden). Бот остановлен.", e)
+                                     texts.MB_RT_FORBIDDEN, e)
                     return
                 except (TelegramRetryAfter, TelegramConflictError, TelegramNetworkError,
                         TelegramServerError, asyncio.TimeoutError, OSError) as e:
                     attempt += 1
                     if isinstance(e, TelegramRetryAfter):
                         delay = min(MAX_RESTART_BACKOFF, max(1.0, float(e.retry_after) + 1.0))
-                        err = f"Telegram просит подождать {e.retry_after} с."
+                        err = f"{texts.MB_RT_WAIT_PREFIX}{e.retry_after}{texts.MB_RT_WAIT_SUFFIX}"
                     elif isinstance(e, TelegramConflictError):
                         delay = min(MAX_RESTART_BACKOFF,
                                     INITIAL_RESTART_BACKOFF * (2 ** (attempt - 1)))
-                        err = ("Конфликт getUpdates с активным webhook. "
-                               "Webhook будет сброшен перед повтором.")
+                        err = texts.MB_RT_CONFLICT
                     else:
                         delay = min(MAX_RESTART_BACKOFF,
                                     INITIAL_RESTART_BACKOFF * (2 ** (attempt - 1)))
@@ -299,12 +300,12 @@ class MultiBotManager:
                     )
                     await self._notify(
                         owner_id,
-                        f"Бот @{username} временно недоступен и перезапускается: {err}",
+                        f"{texts.MB_RT_NOTIFY_PREFIX}{username} {texts.MB_RT_TEMP_DOWN}{err}",
                     )
                     await asyncio.sleep(delay)
                 except Exception as e:  # noqa: BLE001 — неожиданная ошибка: не крутим цикл
                     await self._fail(bot_id, owner_id, username,
-                                     "Бот остановлен из-за ошибки.", e)
+                                     texts.MB_RT_STOPPED_ERROR, e)
                     return
         except asyncio.CancelledError:
             with contextlib.suppress(Exception):
@@ -356,7 +357,7 @@ class MultiBotManager:
                         outage_started = now
                     if isinstance(e, TelegramRetryAfter):
                         delay = min(MAX_RESTART_BACKOFF, max(1.0, float(e.retry_after) + 1.0))
-                        err = f"Telegram просит подождать {e.retry_after} с."
+                        err = f"{texts.MB_RT_WAIT_PREFIX}{e.retry_after}{texts.MB_RT_WAIT_SUFFIX}"
                     else:
                         transient_failures += 1
                         delay = min(
@@ -375,8 +376,8 @@ class MultiBotManager:
                         if owner_id is not None:
                             await self._notify(
                                 owner_id,
-                                f"Бот @{username} временно недоступен: {err}. "
-                                "Продолжаю попытки подключения.",
+                                f"{texts.MB_RT_NOTIFY_PREFIX}{username} {texts.MB_RT_TEMP_DOWN_LONG}{err}"
+                                f"{texts.MB_RT_RECONNECTING}",
                             )
                     await asyncio.sleep(delay)
                     continue
@@ -412,7 +413,7 @@ class MultiBotManager:
         err = f"{message} {safe_error(exc)}"
         log.error("Персональный бот %s (@%s): %s", bot_id, username, err)
         await self._record_error(bot_id, "error", err, notify_user=owner_id)
-        await self._notify(owner_id, f"Бот @{username}: {message}")
+        await self._notify(owner_id, f"{texts.MB_RT_NOTIFY_PREFIX}{username}: {message}")
 
     async def _record_error(self, bot_id: int, status: str, error: str,
                             notify_user: int | None = None, increment_restart: bool = False) -> None:
@@ -448,18 +449,18 @@ class MultiBotManager:
                              ) -> tuple[bool, str]:
         entry = self._live(bot_id)
         if entry is None:
-            return False, "Бот сейчас не запущен. Включите его и попробуйте снова."
+            return False, texts.MB_RT_NOT_RUNNING
         try:
             if reset:
                 await entry.bot.delete_my_commands()
-                return True, "Команды Telegram сброшены."
+                return True, texts.MB_RT_COMMANDS_RESET
             await entry.bot.set_my_commands(commands or [])
-            return True, "Команды Telegram обновлены."
+            return True, texts.MB_RT_COMMANDS_UPDATED
         except Exception as e:  # noqa: BLE001
             err = safe_error(e)
             log.warning("Команды бота %s: %s", bot_id, err)
             await self._record_error(bot_id, "running", err)
-            return False, f"Telegram не принял команды: {err}"
+            return False, f"{texts.MB_RT_COMMANDS_FAILED}{err}"
 
     async def get_profile(self, bot_id: int) -> dict[str, str] | None:
         entry = self._live(bot_id)
@@ -482,16 +483,16 @@ class MultiBotManager:
                             short_description: str) -> tuple[bool, str]:
         entry = self._live(bot_id)
         if entry is None:
-            return False, "Бот сейчас не запущен. Включите его и попробуйте снова."
+            return False, texts.MB_RT_NOT_RUNNING
         try:
             await entry.bot.set_my_name(name=name[:64])
             await entry.bot.set_my_description(description=description[:512])
             await entry.bot.set_my_short_description(short_description=short_description[:120])
-            return True, "Имя и описание бота обновлены в Telegram."
+            return True, texts.MB_RT_PROFILE_UPDATED
         except Exception as e:  # noqa: BLE001
             err = safe_error(e)
             await self._record_error(bot_id, "running", err)
-            return False, f"Telegram не принял профиль: {err}"
+            return False, f"{texts.MB_RT_PROFILE_FAILED}{err}"
 
     async def _notify(self, owner_id: int, text: str) -> None:
         if self._notify_fn is None:

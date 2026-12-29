@@ -297,7 +297,7 @@ class PunishmentEngine:
             if not result.deleted:
                 await self._fail(
                     group, user_id, kind,
-                    "не удалось удалить сообщение — проверьте право бота «Удаление сообщений»",
+                    texts.PUNISH_REASON_DELETE_FAILED,
                     result,
                 )
 
@@ -328,24 +328,24 @@ class PunishmentEngine:
 
     async def _mute(self, group: Group, user_id: int, user_name: str, kind: str, level: Level,
                     reason: str, now: int, result: Result) -> None:
-        if not await self._can("restrict", group, user_id, kind, "мут", result):
+        if not await self._can("restrict", group, user_id, kind, texts.PUNISH_WHAT_MUTE, result):
             return
         seconds = level.mute_duration
         until = 0 if seconds <= 0 else now + seconds
         if not await self.gw.restrict(group.chat_id, user_id, until):
-            await self._fail(group, user_id, kind, "Telegram не выполнил мут — проверьте права бота", result)
+            await self._fail(group, user_id, kind, texts.PUNISH_REASON_MUTE_FAILED, result)
             return
         await self.repo.add_mute(group.chat_id, user_id, user_name, until, reason or kind, self.gw.bot_id)
         result.muted = True
 
     async def _ban(self, group: Group, user_id: int, user_name: str, kind: str, level: Level,
                    reason: str, now: int, result: Result) -> None:
-        if not await self._can("restrict", group, user_id, kind, "бан", result):
+        if not await self._can("restrict", group, user_id, kind, texts.PUNISH_WHAT_BAN, result):
             return
         seconds = level.ban_duration
         until = 0 if seconds <= 0 else now + seconds
         if not await self.gw.ban(group.chat_id, user_id, until):
-            await self._fail(group, user_id, kind, "Telegram не выполнил бан — проверьте права бота", result)
+            await self._fail(group, user_id, kind, texts.PUNISH_REASON_BAN_FAILED, result)
             return
         await self.repo.add_ban(group.chat_id, user_id, user_name, until, reason or kind, self.gw.bot_id)
         result.banned = True
@@ -356,8 +356,7 @@ class PunishmentEngine:
         if not ok:
             await self._fail(
                 group, user_id, kind,
-                f"нельзя выдать {what}: у бота нет права «Блокировка участников» "
-                "(настройки группы → Администраторы → бот)",
+                f"{texts.PUNISH_CANNOT_GIVE}{what}{texts.PUNISH_REASON_NO_RESTRICT}",
                 result,
             )
         return ok

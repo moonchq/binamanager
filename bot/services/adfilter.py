@@ -12,6 +12,7 @@ import re
 import time
 
 from aiogram.types import Message
+from .. import texts
 
 from ..repository import Repository
 from . import ads
@@ -56,16 +57,16 @@ class AdFilter:
         learned = await self.repo.learned_ad_targets()
         for key in tg:
             if key.lower() in learned:
-                return ads.AdVerdict(f"ссылка {_show(key)} уже удалялась как реклама в других группах", tg)
+                return ads.AdVerdict(texts.ADS_LINK_SEEN.format(_show(key)), tg)
         if ads.has_marker(text):
-            return ads.AdVerdict("пометка «реклама»", tg)
+            return ads.AdVerdict(texts.ADS_MARK, tg)
         words = ads.ad_words(text)
         # Слова в самих ссылках: @casino_bonus, 1xbet.com — тоже признак.
         names = " ".join([k.replace("_", " ") for k in tg if not k.startswith("+")]
                          + [d.replace("-", " ").replace(".", " ") for d in links.sites])
         both = words + [w for w in ads.ad_words(names) if w not in words]
         if len(both) >= 2:  # одного слова в имени ссылки мало: @free_music — не реклама
-            return ads.AdVerdict(f"рекламные слова: {both[0]}, {both[1]}", tg)
+            return ads.AdVerdict(texts.ADS_WORDS.format(both[0], both[1]), tg)
 
         if tg:
             if self.inspector is not None:
@@ -74,13 +75,13 @@ class AdFilter:
                     found = ads.ad_words(target.text) if target else []
                     if found:
                         name = f"«{target.title}»" if target.title else _show(key)
-                        return ads.AdVerdict(f"ведёт на {target.label} {name}: «{found[0]}»", tg)
+                        return ads.AdVerdict(texts.ADS_LEADS_TO.format(target.label, name, found[0]), tg)
             if self.unprompted(message):
-                return ads.AdVerdict(f"сам, без запроса, ведёт на {_show(tg[0])}", tg)
+                return ads.AdVerdict(texts.ADS_UNPROMPTED_TG.format(_show(tg[0])), tg)
             if words:
-                return ads.AdVerdict(f"ведёт на {_show(tg[0])} и «{words[0]}»", tg)
+                return ads.AdVerdict(texts.ADS_LEADS_AND_WORD.format(_show(tg[0]), words[0]), tg)
         if links.sites and words and self.unprompted(message):
-            return ads.AdVerdict(f"сам, без запроса: сайт {links.sites[0]} и «{words[0]}»", tg)
+            return ads.AdVerdict(texts.ADS_UNPROMPTED_SITE.format(links.sites[0], words[0]), tg)
         return None
 
 

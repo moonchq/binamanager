@@ -142,7 +142,7 @@ class GroupGuard:
                     # Владелец настроил наказания за спам — применяем их лестницу.
                     result = await self.punishments.apply(
                         group, m.user_id, m.user_name, m.message_id, "flood",
-                        "продолжение флуда", protect=False, delete=False, already_deleted=True,
+                        texts.GUARD_REASON_FLOOD_CONT, protect=False, delete=False, already_deleted=True,
                     )
                     self.flood.reset(m.group_id, m.user_id)
                     return Verdict.MUTED if (result.muted or result.banned) else Verdict.RESTRICTED
@@ -183,8 +183,8 @@ class GroupGuard:
         if not ok:
             await self._rights_alert(group)
             return
-        await self.repo.add_punishment(m.group_id, m.user_id, "mute", "продолжение флуда", duration)
-        await self.repo.add_mute(m.group_id, m.user_id, m.user_name, until, "антифлуд")
+        await self.repo.add_punishment(m.group_id, m.user_id, "mute", texts.GUARD_REASON_FLOOD_CONT, duration)
+        await self.repo.add_mute(m.group_id, m.user_id, m.user_name, until, texts.GUARD_REASON_FLOOD)
         log.info("Мут: %s в %s на %s мин", m.user_id, m.group_id, group.mute_minutes)
         if self.journal is not None:
             await self.journal.write(group.chat_id, texts.log_flood_mute(group.title, m.user_id, m.user_name,
@@ -221,7 +221,7 @@ class GroupGuard:
                             m.thumb_unique_id or m.thumb_file_id, thumb, "image", "image/webp"
                         )
                 if checked:
-                    reason = "картинка" if m.media_kind == "image" else "видео"
+                    reason = texts.GUARD_REASON_IMAGE if m.media_kind == "image" else texts.GUARD_REASON_VIDEO
             if reason:
                 await self._block(group, m, "nsfw", reason)
                 return Verdict.BLOCKED_NSFW
@@ -240,7 +240,7 @@ class GroupGuard:
             title = await self.gw.sticker_set_title(name) or ""
             self._sticker_titles.set(name, title, STICKER_TTL)
         reason = nsfw_reason(f"{name.replace('_', ' ')} {title}")
-        return f"стикеры «{title or name}»: {reason}" if reason else None
+        return f"{texts.GUARD_REASON_STICKER} «{title or name}»: {reason}" if reason else None
 
     async def _block(self, group: Group, m: Incoming, kind: str, reason: str) -> None:
         if self.punishments is not None:

@@ -6,6 +6,7 @@ import time
 from typing import Callable, Iterable
 
 from ..telegram_gateway import ChatUnavailable, Gateway, MemberInfo
+from .. import texts
 from .cache import TTLCache
 
 ADMIN_TTL = 300  # событие chat_member сбрасывает кэш раньше
@@ -90,12 +91,12 @@ class Permissions:
 def missing_group_rights(info: MemberInfo | None) -> list[str]:
     """Чего не хватает боту в управляемой группе (человекочитаемо)."""
     if info is None or info.status in ("left", "kicked"):
-        return ["бот не состоит в группе"]
+        return [texts.PERM_BOT_ABSENT]
     if not info.is_admin:
-        return ["сделайте бота администратором группы"]
+        return [texts.PERM_MAKE_ADMIN]
     need = []
     if not info.can_delete_messages:
-        need.append("«Удаление сообщений»")
+        need.append(texts.PERM_RIGHT_DELETE)
     if not info.can_restrict_members:
-        need.append("«Блокировка участников» (ограничение)")
+        need.append(texts.PERM_RIGHT_RESTRICT)
     return need

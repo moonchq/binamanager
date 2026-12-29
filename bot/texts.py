@@ -15,8 +15,8 @@ from typing import Sequence
 
 from . import emoji as ce
 from .keyboards import (
-    BTN_CONNECT, BTN_GROUPS, BTN_HELP, BTN_LOG_CHANNEL, BTN_LOG_GROUP, BTN_PICK_CHANNEL, BTN_PICK_GROUP,
-    BTN_PICK_USER, BTN_STATUS, add_to_group_url,
+    BTN_BUY, BTN_CONNECT, BTN_GROUPS, BTN_HELP, BTN_LOG_CHANNEL, BTN_LOG_GROUP, BTN_MULTIBOT,
+    BTN_PICK_CHANNEL, BTN_PICK_GROUP, BTN_PICK_USER, BTN_PROFILE, BTN_STATUS, add_to_group_url,
 )
 from .models import Group, MentionLog, MentionTemplate, Resource
 from .rich import esc, mention
@@ -157,6 +157,19 @@ NO_GROUPS = (
 CANCELLED = "Отменено."
 NOT_IN_INPUT = "Сначала откройте панель группы и выберите действие."
 CAPTCHA_NOT_NEEDED = f"{ce.BADGE} Для этой группы проверка не требуется."
+CONNECT_NOT_JOINED = "Бот не попал в группу. Попробуйте ещё раз."
+TRUSTED_HIDDEN = "Пользователь скрыл аккаунт при пересылке. Выберите его кнопкой или пришлите ID."
+ASK_CAPTCHA_NUMBERS = "Пришлите два числа: сообщений и секунд."
+ASK_MUTE_NUMBERS = "Пришлите два числа: сообщений и минут."
+CAPTCHA_RANGE_ERROR = "Допустимо: 3–50 сообщений и 3–120 секунд."
+CAPTCHA_BELOW_MUTE_ERROR = "Порог CAPTCHA должен быть меньше порога мута ({threshold})."
+MUTE_ABOVE_CAPTCHA_ERROR = "Порог мута должен быть больше порога CAPTCHA ({threshold}) и не больше 100."
+MUTE_RANGE_ERROR = "Длительность мута: 1–43200 минут."
+CAPTCHA_SAVED = f"{ce.BADGE} Порог CAPTCHA обновлён."
+MUTE_SAVED = f"{ce.BADGE} Настройки мута обновлены."
+HELP_ONLY_PRIVATE = "Разделы справки открываются в личке с ботом."
+HELP_SECTION_MISSING = "Раздел не найден. Откройте «Разделы справки»."
+HELP_SEARCH_EXPIRED = "Запрос устарел. Напишите поиск заново, например: помощь мут."
 PICK_RESOURCE = (
     f"{ce.PLUS} <b>Выберите канал или группу</b> кнопкой ниже — бот получит нужные права автоматически.\n"
     "<i>Можно также прислать @username, ссылку t.me/… , ID или переслать пост из канала.</i>"
@@ -189,20 +202,51 @@ def error(text: str) -> str:
     return f"{ce.WARN} {esc(text)}"
 
 
+def success(text: str) -> str:
+    return f"{ce.BADGE} {esc(text)}"
+
+
+def toggle_note(name: str, on: bool, note: str = "") -> str:
+    state = "включено" if on else "выключено"
+    return f"{name}: {state}{note}"
+
+
+USER_FALLBACK = "пользователь"
+REPORT_ALREADY_RESOLVED = "По этой жалобе уже приняли решение."
+REPORT_CANNOT_PUNISH = "Этого участника наказать нельзя: ранг не ниже вашего или он администратор."
+REPORT_DONE = "Готово."
+AMNESTY_FOREIGN_BUTTON = "Эта кнопка не для вас."
+AMNESTY_RUNNING = "Уже разбаниваю…"
+AMNESTY_STARTING = "Разбаниваю…"
+INLINE_DETAILS_BUTTON = "Подробнее"
+PANEL_PRIVATE_ONLY = "Панель работает только в личных сообщениях."
+GROUP_NOT_CONNECTED = "Группа не подключена."
+NO_GROUPS_ALERT = "Нет подключённых групп. Подключите группу через «Мои группы»."
+LIST_EMPTY_RESOURCES = "Список ресурсов пуст."
+UNKNOWN_OPTION = "Неизвестный вариант."
+CONNECT_DONE_DM = "Готово! Настройки — в личке с ботом."
+GROUP_DELETED_ALERT = "Группа удалена."
+SAVED = "Сохранено."
+DELETED = "Удалено."
+ALREADY_DELETED = "Уже удалено."
+NSFW_VISION_NOTE = " (картинки — после ключа OpenAI)"
+
+
 # =====================================================================
 # Rich-сообщения (витринные экраны)
 # =====================================================================
 def welcome_generic(bot_username: str) -> str:
     return (
         f"<h3>{ce.WAVE} Привет!</h3>"
-        "<p>Я помогаю администраторам групп: проверяю обязательную подписку и защищаю чат от флуда.</p>"
+        "<p>Я помогаю администраторам групп: проверяю обязательную подписку, модерирую и защищаю чат от спама.</p>"
         "<ul>"
-        "<li>В группах с обязательной подпиской пишут только подписчики нужных каналов и групп.</li>"
-        "<li>Если слать слишком много сообщений подряд, я попрошу пройти короткую проверку здесь.</li>"
+        "<li>В группах с обязательной подпиской писать могут только подписчики нужных каналов и групп.</li>"
+        "<li>При потоке сообщений попрошу пройти короткую проверку в личке, затем выдам временный мут.</li>"
+        "<li>Команды модерации работают обычными словами: <code>мут</code>, <code>бан</code>, <code>варн</code>.</li>"
         "</ul>"
         + _button_rows([_button(add_to_group_url(bot_username), "Добавить меня в группу", "success", ce.PLUS)])
-        + f"<footer>Главные разделы — кнопками внизу: «{ce.SHIELD} {BTN_GROUPS}», "
-        f"«{ce.PERSON} Мой профиль», «{ce.BADGE} Купить Luna», «{ce.INFO} {BTN_HELP}».</footer>"
+        + f"<footer>Все разделы — кнопками внизу: «{BTN_GROUPS}», «{BTN_MULTIBOT}», «{BTN_PROFILE}», "
+        f"«{BTN_BUY}» и «{BTN_HELP}».</footer>"
     )
 
 
@@ -219,26 +263,39 @@ def welcome_group(group: Group, resources: Sequence[Resource]) -> str:
 
 
 def help_private(bot_username: str, guide_url: str | None = None) -> str:
-    """Краткая справка; полная — статья в Telegraph (кнопка под сообщением)."""
+    """Краткая справка; подробности — интерактивные разделы и статья."""
     return (
         f"<h3>{ce.INFO} Кратко</h3>"
+        "<p>Выберите раздел кнопкой ниже или найдите команду поиском. В справке есть примеры, "
+        "ограничения и требования к рангу.</p>"
         "<table bordered compact>"
-        f"<tr><td>{ce.MEGAPHONE} Подписка</td><td>пишут только подписчики нужных каналов и групп</td></tr>"
-        f"<tr><td>{ce.SHIELD} Антифлуд</td><td>проверка в личке, затем временный мут</td></tr>"
+        f"<tr><td>{ce.MEGAPHONE} Подписка</td><td>писать могут только подписчики обязательных каналов и групп</td></tr>"
+        f"<tr><td>{ce.SHIELD} Антифлуд</td><td>проверка CAPTCHA в личке, затем временный мут</td></tr>"
         f"<tr><td>{ce.TRASH} Антиреклама</td><td>удаляет рекламу, которую присылают боты</td></tr>"
-        f"<tr><td>{ce.HAND} Модерация</td><td>мут, бан, кик, удаление, варны, доверие, банлист</td></tr>"
+        f"<tr><td>{ce.HAND} Модерация</td><td>мут, бан, кик, удаление, варны, доверие, списки и амнистия</td></tr>"
         f"<tr><td>{ce.PEOPLE} Ранги</td><td>владелец, заместитель, главный админ, админ, модератор</td></tr>"
         f"<tr><td>{ce.ALERT} Жалобы</td><td>участники жалуются — модераторы решают кнопкой в личке</td></tr>"
-        f"<tr><td>{ce.LIST} Журнал</td><td>все действия — в отдельный канал</td></tr>"
+        f"<tr><td>{ce.LIST} Журнал</td><td>все действия — в отдельный канал или группу</td></tr>"
         "</table>"
         "<h4>Подсказки и поиск</h4>"
-        "<p><code>мут?</code> — как пользоваться командой. <code>помощь варны</code> или <code>?реклама</code> — "
-        f"раздел справки. В любом чате: <code>@{esc(bot_username)} бан</code>.</p>"
+        "<p><code>мут?</code> — как пользоваться командой. <code>помощь варны</code>, <code>/help реклама</code>, "
+        f"<code>search мультибот</code> или <code>?подписка</code> — поиск по справке. "
+        f"В любом чате: <code>@{esc(bot_username)} бан</code>.</p>"
         + _button_rows([_button(add_to_group_url(bot_username), "Добавить в группу", "success", ce.PLUS)])
         + (
-            "<footer>Полная справка со всеми командами — кнопка ниже.</footer>"
-            if guide_url else "<footer>Кнопки внизу экрана прячутся свайпом назад.</footer>"
+            "<footer>Откройте раздел ниже или полную справку со всеми командами.</footer>"
+            if guide_url else "<footer>Откройте раздел кнопкой ниже — там примеры и ограничения.</footer>"
         )
+    )
+
+
+def help_menu() -> str:
+    return (
+        f"<h3>{ce.INFO} Разделы справки</h3>"
+        "<p>Выберите тему. В каждом разделе — что делает функция, как писать команду, "
+        "примеры, ограничения и кто может её использовать.</p>"
+        "<footer>Для поиска напишите: <code>помощь мут</code>, <code>/help реклама</code> "
+        "или <code>search luna</code>.</footer>"
     )
 
 
@@ -252,20 +309,71 @@ def help_group(bot_username: str, guide_url: str | None) -> str:
     return text
 
 
+HELP_PAGE_SIZE = 3
+
+
 def help_section(section, guide_url: str | None = None) -> str:
-    out = f"<h4>{esc(section.title)}</h4><p><i>{esc(section.summary)}</i></p><ul>"
-    out += "".join(f"<li>{item}</li>" for item in section.items) + "</ul>"
+    """Полный раздел справки: краткое описание, пункты, примеры и права.
+
+    ``Section.items`` уже содержит команды, примеры и права для разделов
+    команд; дополнительные поля выводятся, если форматтер получил раздел,
+    собранный вручную без готовых пунктов."""
+    out = f"<h4>{esc(section.title)}</h4>"
+    if section.summary:
+        out += f"<p><i>{esc(section.summary)}</i></p>"
+    items = list(getattr(section, "items", ()) or ())
+    if items:
+        out += "<ul>" + "".join(f"<li>{item}</li>" for item in items) + "</ul>"
+    rendered = " ".join(items)
+
+    notes = [note for note in (getattr(section, "notes", ()) or ()) if note and note not in rendered]
+    for note in notes:
+        out += f"<p>{note}</p>"
+
+    examples = list(getattr(section, "examples", ()) or ())
+    missing_examples = [(cmd, result) for cmd, result in examples if cmd not in rendered]
+    if missing_examples:
+        out += "<p><b>Примеры</b></p><ul>" + "".join(
+            f"<li><code>{esc(cmd)}</code> — {esc(result)}</li>" for cmd, result in missing_examples
+        ) + "</ul>"
+
+    who = getattr(section, "who", "") or ""
+    if who and who not in rendered:
+        out += f"<p><b>Кто может:</b> {who}</p>"
     return out
 
 
-def help_results(query: str, sections) -> str:
+def _slice_results(query: str, sections, page: int, page_size: int) -> tuple[list, int, int]:
+    total = len(sections)
+    pages = max(1, (total + page_size - 1) // page_size)
+    page = max(0, min(int(page or 0), pages - 1))
+    return list(sections[page * page_size:(page + 1) * page_size]), page, pages
+
+
+def help_results(query: str, sections, page: int = 0, page_size: int = HELP_PAGE_SIZE) -> str:
+    sections = list(sections)
     if not sections:
         return (
             f"<h4>{ce.INFO} Ничего не нашлось</h4>"
-            f"<p>По запросу «{esc(query)}» разделов нет. Попробуйте: <code>мут</code>, <code>бан</code>, "
-            "<code>реклама</code>, <code>подписка</code>, <code>капча</code>.</p>"
+            f"<p>По запросу «{esc(query)}» разделов нет. Проверьте написание или попробуйте: "
+            "<code>мут</code>, <code>бан</code>, <code>реклама</code>, <code>подписка</code>, "
+            "<code>капча</code>, <code>мультибот</code>, <code>luna</code>, <code>жалобы</code>.</p>"
+            "<footer>Поиск понимает русские и английские слова, алиасы команд и синонимы.</footer>"
         )
-    return "".join(help_section(sec) for sec in sections)
+    shown, page, pages = _slice_results(query, sections, page, page_size)
+    out = f"<h3>{ce.LIST} Поиск: «{esc(query)}»</h3>"
+    out += f"<p>Найдено разделов: <b>{len(sections)}</b>.</p>"
+    out += "".join(help_section(sec) for sec in shown)
+    if pages > 1:
+        out += f"<footer>Страница {page + 1} из {pages}. Листайте кнопками ниже.</footer>"
+    else:
+        out += "<footer>Чтобы открыть другой раздел, нажмите «Разделы справки».</footer>"
+    return out
+
+
+def help_page_meta(total: int, page: int = 0, page_size: int = HELP_PAGE_SIZE) -> tuple[int, int]:
+    pages = max(1, (total + page_size - 1) // page_size)
+    return max(0, min(int(page or 0), pages - 1)), pages
 
 
 # =====================================================================
@@ -832,27 +940,36 @@ LUNA_LABEL = {"purchase": "Покупка", "admin_grant": "Начисление
 def luna_home(balance: int) -> str:
     return (
         f"<h3>{ce.BADGE} Luna</h3>"
+        "<p>Luna — внутренняя валюта Bina: её используют для создания и обслуживания "
+        "мультиботов. Вывести или обменять Luna на деньги нельзя.</p>"
         "<table bordered compact>"
         f"<tr><td>Баланс</td><td><b>{balance}</b></td></tr>"
         "</table>"
-        "<footer>Luna покупается только за Telegram Stars.</footer>"
+        "<p>Пополнить баланс можно только за Telegram Stars. Выберите «Купить Luna» или откройте историю.</p>"
+        "<footer>Оплата проходит через счёт Telegram; Luna зачисляются сразу после подтверждения.</footer>"
     )
 
 
 def luna_buy(packs) -> str:
     rows = "".join(
-        f"<tr><td>{amount} Luna</td><td>{stars} ⭐</td></tr>" for amount, stars in packs
+        f"<tr><td>{amount} Luna</td><td>{stars} Stars</td></tr>" for amount, stars in packs
     )
     return (
         f"<h4>{ce.PLUS} Купить Luna</h4>"
-        f"<table bordered compact><tr><th>Luna</th><th>Stars</th></tr>{rows}</table>"
-        "<footer>Оплата проходит через Telegram Stars. Luna зачисляется сразу.</footer>"
+        "<p>Luna — внутренняя валюта бота для создания и обслуживания мультиботов. "
+        "Курс фиксирован: выберите пакет, оплата проходит через Telegram Stars.</p>"
+        f"<table bordered compact><tr><th>Luna</th><th>Стоимость</th></tr>{rows}</table>"
+        "<footer>Нажмите пакет — Telegram откроет счёт. Luna зачисляются сразу после оплаты; "
+        "повторный платёж не удваивает баланс.</footer>"
     )
 
 
 def luna_history(rows) -> str:
     if not rows:
-        return f"<h4>{ce.LIST} История Luna</h4><p>Пока пусто.</p>"
+        return (
+            f"<h4>{ce.LIST} История Luna</h4>"
+            "<p>Пока пусто. Здесь появятся покупки за Telegram Stars и списания за мультиботов.</p>"
+        )
     lines = []
     for row in rows:
         sign = "+" if row.amount > 0 else "−"
@@ -873,6 +990,21 @@ def luna_duplicate(amount: int, balance: int) -> str:
 
 LUNA_INVALID = "Этот платёж не относится к Luna."
 LUNA_PAY_FAILED = "Не получилось выставить счёт. Попробуйте ещё раз."
+LUNA_PRIVATE_ONLY = "Luna доступна в личке с ботом."
+LUNA_INVOICE_SENT = "Счёт отправлен."
+LUNA_STALE_BUTTON = "Кнопка устарела. Откройте раздел Luna заново."
+
+
+def luna_invoice_title(amount: int) -> str:
+    return f"{amount} Luna"
+
+
+def luna_invoice_description(amount: int, stars: int) -> str:
+    return f"Покупка {amount} Luna за {stars} Telegram Stars."
+
+
+def luna_payment_reason(total_stars: int) -> str:
+    return f"Telegram Stars · {total_stars}"
 
 
 DELETE_PROMPT = f"<h4>{ce.TRASH} Какой ресурс удалить?</h4>"
@@ -1003,22 +1135,23 @@ def ping(latency: float, uptime: float) -> str:
 
 
 BACKUP_NO_DB = "База не в файле (DATABASE_URL) — копировать нечего."
+BACKUP_PREPARING = "Готовлю копию базы…"
 
 
 # ---------- описание бота (профиль и пустой чат) ----------
 # «Что умеет этот бот?» в пустом чате — до 512 символов, обычный текст.
 BOT_DESCRIPTION = (
-    "Защищаю группы от спама и помогаю модерировать.\n\n"
+    "Bina защищает группы от спама, рекламы и мата и помогает модераторам.\n\n"
     "• Обязательная подписка на канал или группу\n"
-    "• Антифлуд: CAPTCHA в личке, затем мут\n"
-    "• Удаление рекламы от других ботов\n"
-    "• Мут, бан, кик и варны обычными словами\n"
-    "• Ранги модераторов, жалобы, журнал действий, банлист\n\n"
-    "Добавьте меня в группу администратором — защита включится сама. "
-    "Настройки — здесь, в личке: «Мои группы»."
+    "• CAPTCHA в личке и антифлуд\n"
+    "• Мут, бан, кик и предупреждения обычными словами\n"
+    "• Ранги, жалобы, журнал и списки нарушителей\n"
+    "• Мультиботы для своих сообществ и валюта Luna\n\n"
+    "Добавьте бота в группу администратором — защита включится сама. "
+    "Подключение и настройки — в личке, раздел «Мои группы»."
 )
 # Строка в профиле бота и в поиске — до 120 символов.
-BOT_SHORT_DESCRIPTION = "Защищаю группы от спама и помогаю их модерировать."
+BOT_SHORT_DESCRIPTION = "Защита групп от спама, рекламы и мата, модерация и мультиботы."
 
 
 # ---------- владелец бота: сам себе ----------
@@ -1059,6 +1192,29 @@ SELF_DONE = {
     "tr": "Вы в доверенных.", "ut": "Вы больше не в доверенных.",
 }
 SELF_NOTE = "Сам себе (владелец бота)"
+SELF_BTN_OPEN = "Открыть"
+SELF_BTN_UNMUTE = "Снять мут"
+SELF_BTN_UNBAN = "Разбан"
+SELF_BTN_UNWARN = "Снять преды"
+SELF_BTN_BACK_TO_GROUP = "Вернуться в группу"
+SELF_BTN_OPEN_GROUP = "Открыть группу"
+SELF_BTN_NO_RANK = "Без ранга"
+SELF_BTN_TRUST = "В доверенные"
+SELF_BTN_UNTRUST = "Убрать из доверенных"
+SELF_BTN_ALL_GROUPS = "Все группы"
+SELF_WARNS_CLEARED = "Все предупреждения сняты"
+SELF_RANK_NONE = "нет"
+SELF_RANK_UNSET = "без ранга"
+ADMIN_WORD = "админ меню"
+ADMIN_WORD_ALT = "админка бота"
+ADMIN_BTN_REFRESH = "Обновить"
+ADMIN_BTN_BACKUP = "Копия базы"
+ADMIN_BTN_DEV = "Панель разработчика"
+
+
+def self_rank_line(old: str, new: str | None) -> str:
+    return f"Ранг: {old} → {new or SELF_RANK_NONE}"
+
 
 
 def self_rank_done(rank: str) -> str:
@@ -1151,7 +1307,7 @@ def mentions_view(group: Group, *, known: int, total: int | None, templates: int
     coverage = (f"{known} из {total}" if total is not None
                 else f"{known} (всего в группе Telegram не сообщает)")
     return (
-        "<h4>📢 Система призывов</h4>"
+        f"<h4>{ce.MEGAPHONE} Система призывов</h4>"
         "<table bordered compact>"
         f"<tr><td>Призывы /all</td><td>{_on(group.mention_enabled)}</td></tr>"
         f"<tr><td>База участников</td><td>{esc(coverage)}</td></tr>"
@@ -1190,14 +1346,14 @@ def mentions_templates_view(group: Group, items: Sequence[MentionTemplate]) -> s
 MENTION_TEMPLATE_PROMPT = (
     f"{ce.LIST} Пришлите шаблон одним из способов:\n"
     "<b>1)</b> одной строкой:\n"
-    "<code>Название | Заголовок | Текст | 📢 | auto | inline | banner</code>\n"
+    "<code>Название | Заголовок | Текст | auto | inline | banner</code>\n"
     "<b>2)</b> строками:\n"
     "<code>название: игра\nзаголовок: Начинаем игру!\nтекст: Все в голосовой чат\n"
-    "эмодзи: 🎮\nрежим: auto\nпоказ: inline\nстиль: banner</code>\n"
+    "эмодзи: (необязательно)\nрежим: auto\nпоказ: inline\nстиль: banner</code>\n"
     "<b>3)</b> медиа с такой подписью — файл сохранится в шаблоне.\n"
     "режим: auto (username, иначе ссылка) или links (всегда ссылка); "
     "показ: inline (вместе) или separate (отдельно); стиль: banner, plain, compact.\n"
-    "Примеры заголовков: «🔔 Все сюда!», «🚨 Срочный сбор участников!»."
+    "Примеры заголовков: «Все сюда!», «Срочный сбор участников!»."
 )
 
 
@@ -1247,6 +1403,49 @@ def mentions_delays_view(group: Group) -> str:
         "<footer>Пауза защищает группу от спама призывами. Интервал снижает риск FloodWait "
         "при отправке нескольких сообщений в большой группе.</footer>"
     )
+
+
+AL_SEND_FAILED = "Не удалось отправить призыв. Попробуйте позже."
+AL_TOGGLE_ON = "Призывы включены."
+AL_TOGGLE_OFF = "Призывы выключены."
+AL_MEDIA_ON = "Медиа в призывах включено."
+AL_MEDIA_OFF = "Медиа в призывах выключено."
+AL_CATEGORY_ACTIVE = "Категория: активные за 30 дней."
+AL_CATEGORY_ALL = "Категория: все известные."
+AL_BAD_TEMPLATE = "Неверный шаблон."
+AL_TEMPLATE_REMOVED = "Шаблон удалён."
+AL_TEMPLATE_ALREADY_REMOVED = "Уже удалён."
+AL_BAD_ID = "Неверный ID."
+AL_EXCLUSION_PROMPT = (
+    f"{ce.STOP} Пришлите ID участника, его @username или перешлите его сообщение — "
+    "добавим в чёрный список призывов."
+)
+AL_EXCLUSION_BAD_USER = "Не понял пользователя. Пришлите числовой ID, известный @username или перешлите сообщение."
+AL_EXCLUSION_ADDED = "Добавлен в чёрный список призывов."
+AL_EXCLUSION_ALREADY = "Уже был в чёрном списке."
+AL_EXCLUSION_REMOVED = "Убрано из чёрного списка."
+AL_EXCLUSION_ALREADY_GONE = "Уже нет в списке."
+AL_ALLOW_PROMPT = (
+    f"{ce.LOCK} Пришлите ID администратора или его @username — разрешим ему "
+    "вызывать /all, даже если его ранг ниже нужного."
+)
+AL_ALLOW_BAD_USER = "Не понял администратора. Пришлите числовой ID, известный @username или перешлите сообщение."
+AL_ALLOW_ONLY_ADMIN = "Можно разрешить только администратору этой группы."
+AL_ALLOW_ADDED = "Администратору разрешено вызывать /all."
+AL_ALLOW_REMOVED = "Личное разрешение снято."
+AL_BAD_DELAY = "Неверная задержка."
+AL_BAD_INTERVAL = "Неверный интервал."
+AL_UNKNOWN_OPTION = "Неизвестный вариант."
+AL_COOLDOWN_SAVED = "Пауза сохранена."
+AL_INTERVAL_SAVED = "Интервал сохранён."
+
+
+def al_template_saved(name: str) -> str:
+    return f"{ce.BADGE} Шаблон «{esc(name)}» сохранён."
+
+
+def al_exclude_answer(label: str, excluded: bool) -> str:
+    return f"{label}: {'исключаются' if excluded else 'не исключаются'}"
 
 
 def mentions_history_view(group: Group, logs: Sequence[MentionLog]) -> str:
@@ -1414,6 +1613,384 @@ def owner_punish_saved() -> str:
     return f"{ce.BADGE} Настройки наказаний сохранены."
 
 
+# ---------- панель создателя: короткие экраны и ответы ----------
+DEV_PANEL_PRIVATE_ONLY = "Панель работает только в личке с ботом."
+DEV_PANEL_ONLY_OWNER = "Панель разработчика доступна только владельцу основного бота."
+DEV_PANEL_CLOSED_GROUP = "Панель разработчика закрыта. Настройки группы: /settings."
+OWNER_BAD_PAGE = "Неверная страница."
+OWNER_SECTION_MISSING = "Раздел не найден."
+OWNER_UNKNOWN_KIND = "Неизвестный тип нарушения."
+OWNER_UNKNOWN_ACTION = "Неизвестное действие."
+OWNER_BAD_DURATION = "Недопустимая длительность."
+OWNER_BAD_WARN_LIMIT = "Недопустимое число предупреждений."
+OWNER_BAD_USER = "Неверный пользователь."
+OWNER_USER_NOT_FOUND = "Пользователь не найден."
+OWNER_WARN_LIMIT_SAVED_PREFIX = "Предупреждений до перехода"
+OWNER_BAN_SAVED = "Длительность бана сохранена."
+OWNER_RESET_SAVED = "Сброс счётчика сохранён."
+OWNER_SEARCH_PROMPT = (
+    f"<h4>{ce.PERSON} Поиск пользователя</h4>"
+    "<p>Введите Telegram ID или часть username.</p>"
+)
+OWNER_SEARCH_TOO_LONG = "Введите ID или username длиной до 64 символов."
+OWNER_WORD = "владелец"
+OWNER_WORD_ALT = "панель владельца"
+OWNER_ROLE_OWNER = "Владелец"
+OWNER_ROLE_UNKNOWN = "неизвестно"
+OWNER_NO_USERNAME = "без username"
+OWNER_RULE_OFF = "выключено"
+OWNER_RULE_LADDER = "уровня · 1-е: "
+OWNER_BTN_PREV = "← Назад"
+OWNER_BTN_NEXT = "Далее →"
+OWNER_BTN_SEARCH = "Найти по ID/username"
+OWNER_BTN_BACK = "Назад"
+OWNER_BTN_CANCEL = "Отмена"
+OWNER_BTN_TO_USERS = "К пользователям"
+OWNER_BTN_TO_PANEL = "В панель"
+BACK_BTN = "Назад"
+CANCEL_BTN = "Отмена"
+UNKNOWN_RANK = "У этого участника нет ранга."
+JOURNAL_ACTOR = "Кто: "
+JOURNAL_TARGET = "Кому: "
+JOURNAL_TERM = "Срок: "
+JOURNAL_REASON = "Причина: "
+JOURNAL_LEFT = "Осталось "
+JOURNAL_RANK = "Ранг: "
+JOURNAL_BAN_THEN_UNBAN = "Был забанен — разбанен"
+JOURNAL_RANK_NONE = "нет"
+JOURNAL_UNBANNED = "Разбанено: "
+JOURNAL_FAILED = "Не удалось: "
+JOURNAL_MESSAGE = "Сообщение"
+MOD_REASON_REPORT = "по жалобе"
+CAPTCHA_FAIL_REASON = "неверный ответ"
+INVITE_GROUP_NAME = "Ссылка группы"
+PERMS_RESET_JOURNAL = "Все права сброшены по умолчанию"
+MB_DEFAULT_DESCRIPTION = "Персональный бот @{} для защиты групп в Bina."
+MB_SHORT_DESCRIPTION = "Мультибот @{}"
+JOURNAL_BOT = "Бот: "
+JOURNAL_SIGN = "Признак: "
+WARN_REASON_LIMIT = "лимит предупреждений"
+WARN_PUNISHED = "Предупреждение"
+ADS_PUNISH_OFF = "Наказание за рекламу выключено."
+ADS_LINK_SEEN = "ссылка {} уже удалялась как реклама в других группах"
+ADS_MARK = "пометка «реклама»"
+ADS_WORDS = "рекламные слова: {}, {}"
+ADS_LEADS_TO = "ведёт на {} {}: «{}»"
+ADS_UNPROMPTED_TG = "сам, без запроса, ведёт на {}"
+ADS_LEADS_AND_WORD = "ведёт на {} и «{}»"
+ADS_UNPROMPTED_SITE = "сам, без запроса: сайт {} и «{}»"
+AL_TOGGLES = {
+    "al_admins": ("mention_exclude_admins", "Администраторы"),
+    "al_bots": ("mention_exclude_bots", "Боты"),
+    "al_black": ("mention_exclude_blacklist", "Чёрный список"),
+    "al_opt": ("mention_respect_optout", "Отказы участников"),
+}
+AL_LOG_TEMPLATE = "Шаблон: "
+AL_LOG_MEDIA = "Медиа: "
+AL_LOG_FOUND = "Позвано: "
+AL_LOG_SENT = "Упомянуто: "
+AL_LOG_MESSAGES = "Сообщений: "
+AL_LOG_ERRORS = "Ошибок: "
+AL_LOG_COVERAGE = "Охват: "
+AL_LOG_TEXT = "Текст: "
+
+MODULE_SUBSCRIPTION = "Подписка"
+MODULE_ANTIFLOOD = "Антифлуд"
+MODULE_ANTIADS = "Антиреклама"
+MODULE_NSFW = "Анти-18+"
+MODULE_MAT = "Антимат"
+MODULE_VOICE = "Расшифровка голосовых"
+
+
+def invite_return(user_id: int) -> str:
+    return f"Возврат {user_id}"
+
+
+def toggle_full(name: str, on: bool) -> str:
+    return f"{name}: {'включено' if on else 'выключено'}"
+
+
+
+def owner_mute_saved(seconds: int) -> str:
+    if seconds:
+        return f"Мут: {_reset_label(seconds)}"
+    return "Мут: навсегда"
+
+
+def _reset_label(seconds: int) -> str:
+    if seconds <= 0:
+        return "навсегда"
+    if seconds % 86400 == 0:
+        return f"{seconds // 86400} дн."
+    if seconds % 3600 == 0:
+        return f"{seconds // 3600} ч"
+    return f"{seconds // 60} мин"
+
+
+def owner_reset_label(seconds: int) -> str:
+    return "нет" if seconds <= 0 else _reset_label(seconds)
+
+
+def owner_section_prompt(field: str, label: str) -> str:
+    icons = {"mat": ce.STOP, "nsfw": ce.LOCK, "ads": ce.TRASH, "flood": ce.SHIELD}
+    return (
+        f"<h4>{icons.get(field, ce.GEAR)} {esc(label)}</h4>"
+        "<p>Нажмите группу, чтобы включить или выключить модуль.</p>"
+    )
+
+
+def owner_punish_groups_prompt() -> str:
+    return (
+        f"<h4>{ce.WARN} Система наказаний</h4>"
+        "<p>Выберите группу.</p>"
+    )
+
+
+def owner_trusted_prompt() -> str:
+    return (
+        f"<h4>{ce.PERSON_ADD} Доверенные пользователи</h4>"
+        "<p>Выберите группу, чтобы добавить или убрать доверенного.</p>"
+    )
+
+
+def owner_journal_prompt() -> str:
+    return (
+        f"<h4>{ce.LIST} Журнал модерации</h4>"
+        "<p>Выберите группу, чтобы подключить или отключить журнал.</p>"
+    )
+
+
+def owner_users_view(total: int, query: str | None, page: int, has_rows: bool) -> str:
+    out = f"<h4>{ce.PEOPLE} Пользователи · {total}</h4>"
+    if query:
+        out += f"<p>Фильтр: <code>{esc(query)}</code></p>"
+    if not has_rows:
+        out += "<p>Пользователи не найдены.</p>"
+    else:
+        out += f"<p>Страница {page + 1} из {max(1, (total + 9) // 10)}</p>"
+    return out
+
+
+def owner_search_results(query: str, total: int, has_rows: bool) -> str:
+    out = f"<h4>{ce.LIST} Результаты поиска · {total}</h4><p>Фильтр: <code>{esc(query)}</code></p>"
+    if not has_rows:
+        out += "<p>Совпадений нет.</p>"
+    return out
+
+
+def owner_user_detail(user_id: int, first_name: str | None, username: str | None,
+                      registered: str, groups: int, balance: int, recent: Sequence[str]) -> str:
+    return (
+        f"<h4>{ce.PERSON} Пользователь · <code>{user_id}</code></h4>"
+        f"<p>Имя: {esc(first_name or 'неизвестно')}<br>"
+        f"Username: {('@' + esc(username)) if username else '—'}<br>"
+        f"Регистрация: {esc(registered)}<br>"
+        f"Известен в группах: {groups}<br>"
+        f"Luna: {balance}</p>"
+        "<h5>Последние нарушения</h5>"
+        + (f"<ul>{''.join(recent)}</ul>" if recent else "<p>Записей нет.</p>")
+    )
+
+
+# ---------- сервисы: токены, мультиботы, ресурсы, права ----------
+TOKEN_BAD_FORMAT = "Неверный формат токена. Скопируйте его из @BotFather целиком."
+TOKEN_UNAUTHORIZED = "Telegram не принял токен. Проверьте, что бот не удалён и токен скопирован верно."
+TOKEN_NETWORK = "Не удалось связаться с Telegram. Попробуйте ещё раз через минуту."
+TOKEN_NOT_BOT = "Это не токен бота."
+CIPHER_NOT_SET = "Шифрование токенов не настроено: задайте BOT_TOKEN_CIPHER_KEY в .env."
+TOKEN_MAIN_CREATE = "Это токен основного бота Bina — его нельзя добавить как мультибота."
+TOKEN_EXISTS_IN_BINA = "Этот токен уже добавлен в Bina."
+BOT_EXISTS_IN_BINA = "Этот бот уже добавлен в Bina."
+BOT_CREATE_PENDING = "Создание этого бота уже было запрошено."
+BOT_DEBIT_DONE = "Списание уже выполнено — бот создаётся."
+BOT_SAVE_FAILED = "Не удалось сохранить бота. Luna возвращены на баланс."
+BOT_NOT_STARTED = "Не удалось запустить бота. Проверьте токен и журнал ошибок."
+BOT_DELETED = "Бот удалён из Bina и остановлен."
+BOT_DISABLED = "Бот выключен."
+BOT_ENABLED = "Бот включён."
+TOKEN_MAIN_RETOKEN = "Это токен основного бота Bina."
+TOKEN_ALREADY_SET = "Этот токен уже установлен у бота."
+TOKEN_APPLY_FAILED = "Не удалось применить новый токен. Оставлен прежний токен."
+TOKEN_REPLACED_RUNNING = "Токен заменён. Бот перезапущен с новым токеном."
+TOKEN_REPLACED_STOPPED = "Токен заменён. Бот остаётся выключенным."
+BOT_NOT_FOUND = "Бот не найден."
+
+
+def bot_need_balance(price: int, balance: int) -> str:
+    return f"Нужно {price} Luna, а на балансе {balance}."
+
+
+def bot_created_charge(username: str) -> str:
+    return f"Создание бота @{username}"
+
+
+def bot_refund_reason(username: str) -> str:
+    return f"Возврат за бота @{username}: технический сбой"
+
+
+def bot_created_not_started(username: str) -> str:
+    return f"Бот @{username} создан, но не запустился. Откройте панель бота и журнал ошибок."
+
+
+# ---------- сервисы: рантайм мультиботов ----------
+MB_RT_MAIN_TOKEN = "Токен основного бота нельзя запускать как персонального."
+MB_RT_NO_CIPHER = "Шифрование токенов не настроено."
+MB_RT_LIMIT_PREFIX = "Превышен лимит одновременно запущенных ботов"
+MB_RT_TOKEN_DAMAGED = "Токен бота повреждён или изменён ключ шифрования."
+MB_RT_TOKEN_FINGERPRINT = "Токен бота не прошёл проверку отпечатка."
+MB_RT_TOKEN_REJECTED = "Telegram отклонил токен."
+MB_RT_TOKEN_UNREACHABLE = "Не удалось связаться с Telegram для проверки токена."
+MB_RT_MAIN_OWNER = "Этот токен принадлежит основному боту Bina."
+MB_RT_ALREADY_RUNNING = "Этот Telegram-бот уже запущен под другим профилем."
+MB_RT_WEBHOOK_FAILED = "Не удалось сбросить webhook: "
+MB_RT_CONTEXT_FAILED = "Ошибка создания контекста: "
+MB_RT_DISPATCHER_FAILED = "Ошибка диспетчера: "
+MB_RT_UNAUTHORIZED = "Telegram отклонил токен (Unauthorized). Бот остановлен."
+MB_RT_FORBIDDEN = "Telegram запретил доступ (Forbidden). Бот остановлен."
+MB_RT_WAIT_PREFIX = "Telegram просит подождать "
+MB_RT_WAIT_SUFFIX = " с."
+MB_RT_CONFLICT = "Конфликт getUpdates с активным webhook. Webhook будет сброшен перед повтором."
+MB_RT_TEMP_DOWN = "временно недоступен и перезапускается: "
+MB_RT_STOPPED_ERROR = "Бот остановлен из-за ошибки."
+MB_RT_TEMP_DOWN_LONG = "временно недоступен: "
+MB_RT_RECONNECTING = ". Продолжаю попытки подключения."
+MB_RT_NOT_RUNNING = "Бот сейчас не запущен. Включите его и попробуйте снова."
+MB_RT_COMMANDS_RESET = "Команды Telegram сброшены."
+MB_RT_COMMANDS_UPDATED = "Команды Telegram обновлены."
+MB_RT_COMMANDS_FAILED = "Telegram не принял команды: "
+MB_RT_PROFILE_UPDATED = "Имя и описание бота обновлены в Telegram."
+MB_RT_PROFILE_FAILED = "Telegram не принял профиль: "
+MB_RT_NOTIFY_PREFIX = "Бот @"
+
+
+# ---------- сервисы: обязательные ресурсы ----------
+RES_ASK_IDENTIFIER = "Пришлите @username, ссылку t.me/username, ID или пересланный пост."
+RES_INVITE_LINK = (
+    "По пригласительной ссылке Telegram не даёт боту узнать чат. "
+    "Пришлите числовой ID чата или перешлите пост из канала."
+)
+RES_BAD_FORMAT = "Не понял формат. Пример: @mychannel, t.me/mychannel или -1001234567890."
+RES_CHAT_NOT_VISIBLE = (
+    "Бот не видит этот чат. Добавьте бота в канал администратором (или в группу участником) и повторите."
+)
+RES_PRIVATE_CHAT = "Это личный чат, а нужен канал или группа."
+RES_SAME_GROUP = "Нельзя сделать обязательной подписку на эту же группу."
+RES_NEED_CHANNEL_ADMIN = (
+    "Чтобы проверять подписчиков канала, бот должен быть его администратором "
+    "(достаточно минимальных прав). Назначьте бота и повторите."
+)
+RES_NEED_GROUP_MEMBER = "Бот должен состоять в этой группе, чтобы проверять участников. Добавьте его и повторите."
+RES_CANNOT_CHECK = "Telegram не даёт проверять участников этого чата: "
+RES_NO_INVITE_RIGHTS = (
+    "У чата нет публичного @username, а создать ссылку-приглашение бот не может. "
+    "Выдайте боту право «Пригласительные ссылки» или сделайте чат публичным."
+)
+RES_INVITE_NAME = "Обязательная подписка"
+PERM_BOT_ABSENT = "бот не состоит в группе"
+PERM_MAKE_ADMIN = "сделайте бота администратором группы"
+PERM_RIGHT_DELETE = "«Удаление сообщений»"
+PERM_RIGHT_RESTRICT = "«Блокировка участников» (ограничение)"
+
+
+# ---------- сервисы: система наказаний ----------
+PUNISH_WHAT_MUTE = "мут"
+PUNISH_WHAT_BAN = "бан"
+GUARD_REASON_FLOOD_CONT = "продолжение флуда"
+GUARD_REASON_FLOOD = "антифлуд"
+GUARD_REASON_VIDEO = "видео"
+GUARD_REASON_IMAGE = "картинка"
+GUARD_REASON_STICKER = "стикеры"
+MENTIONS_TEMPLATE_EMPTY = "Пришлите описание шаблона."
+MENTIONS_TEMPLATE_BAD_LINE = "Не понял строку шаблона. Формат: «название: …», «заголовок: …», «текст: …»."
+MENTIONS_TEMPLATE_FORMAT = ("Формат: Название | Заголовок | Текст | эмодзи | режим (auto/links) | "
+                            "показ (inline/separate) | стиль (banner/plain/compact)")
+MENTIONS_TEMPLATE_NO_NAME = "Нужно название шаблона (по нему вызывать: /all шаблон имя)."
+MENTIONS_TEMPLATE_BAD_NAME = "В названии шаблона не должно быть «|» и «:»."
+MENTIONS_TEMPLATE_NO_TITLE = "Нужен заголовок шаблона."
+MENTIONS_TEMPLATE_LONG_TITLE = "Заголовок шаблона — до 200 символов."
+MENTIONS_TEMPLATE_LONG_BODY = "Текст шаблона — до 4000 символов."
+MENTIONS_TEMPLATE_BAD_MODE = "Режим упоминаний: auto (username, иначе ссылка) или links (всегда ссылка)."
+MENTIONS_TEMPLATE_BAD_LAYOUT = "Показ упоминаний: inline (вместе) или separate (отдельно)."
+MENTIONS_TEMPLATE_BAD_STYLE = "Стиль: banner, plain или compact."
+MENTIONS_TEMPLATE_DEFAULT_TITLE = "Призыв"
+PUNISH_REASON_DELETE_FAILED = "не удалось удалить сообщение — проверьте право бота «Удаление сообщений»"
+PUNISH_REASON_MUTE_FAILED = "Telegram не выполнил мут — проверьте права бота"
+PUNISH_REASON_BAN_FAILED = "Telegram не выполнил бан — проверьте права бота"
+PUNISH_REASON_NO_RESTRICT = ": у бота нет права «Блокировка участников» (настройки группы → Администраторы → бот)"
+PUNISH_CANNOT_GIVE = "нельзя выдать "
+
+
+# ---------- панель наказаний (pr:*) ----------
+PUNISH_PRIVATE_ONLY = "Настройки наказаний доступны в личной панели."
+PUNISH_BAD_GROUP = "Неверная группа."
+PUNISH_BAD_LEVEL = "Неизвестный уровень."
+PUNISH_BAD_ACTION = "Неизвестное действие."
+PUNISH_BAD_SETTINGS = "Неверные настройки."
+PUNISH_BAD_DURATION = "Недопустимая длительность."
+PUNISH_BAD_WARN_LIMIT = "Недопустимое число предупреждений."
+PUNISH_BAD_RESET = "Недопустимый срок сброса."
+PUNISH_STALE_BUTTON = "Кнопка устарела."
+PUNISH_ON = "вкл"
+PUNISH_OFF = "выкл"
+PUNISH_IGNORE = "игнорировать"
+PUNISH_ENABLED = "включена"
+PUNISH_DISABLED = "выключена"
+PUNISH_BACK = "Назад"
+PUNISH_LEVEL_BTN = "Уровень"
+PUNISH_ENABLE = "Включить наказание"
+PUNISH_DISABLE = "Выключить наказание"
+PUNISH_RESET_7D = "Сброс через 7 дней"
+PUNISH_RESET_30D = "30 дней"
+PUNISH_RESET_OFF = "Без сброса"
+PUNISH_ACTION_LABELS = {
+    "delete_only": "Удалить",
+    "warn": "Предупреждение",
+    "mute": "Мут",
+    "ban": "Бан",
+    "delete_warn": "Удалить + предупредить",
+    "delete_mute": "Удалить + мут",
+    "delete_ban": "Удалить + бан",
+}
+PUNISH_MUTE_PRESETS = ("10 мин", "1 час", "24 часа")
+PUNISH_BAN_PRESETS = ("1 день", "7 дней", "Навсегда")
+
+
+def punish_overview(title: str, rows) -> str:
+    return (
+        f"<h3>{ce.WARN} Наказания · {esc(title)}</h3>"
+        "<p>Обнаружение настраивается в разделах модерации. Здесь задаются "
+        "действие и эскалация по повторным нарушениям.</p>"
+        "<table bordered compact><tr><th>Категория</th><th>Правило</th></tr>"
+        + "".join(f"<tr><td>{esc(label)}</td><td>{esc(rule)}</td></tr>" for label, rule in rows)
+        + "</table><footer>Выберите категорию, чтобы изменить уровни и действие.</footer>"
+    )
+
+
+def punish_kind_view(title: str, group_title: str, enabled: bool, lines) -> str:
+    state = PUNISH_ENABLED if enabled else PUNISH_DISABLED
+    return (
+        f"<h3>{ce.WARN} {esc(title)}</h3>"
+        f"<p>Группа: {esc(group_title)} · настройка наказания: <b>{state}</b></p>"
+        "<table bordered compact><tr><th>Нарушение</th><th>Действие</th></tr>"
+        + "".join(lines)
+        + "</table><footer>Начиная с 5-го нарушения применяется последний уровень.</footer>"
+    )
+
+
+def punish_level_view(title: str, group_title: str, number: int, action: str) -> str:
+    return (
+        f"<h3>{ce.WARN} {esc(title)} · уровень {number}</h3>"
+        f"<p>Группа: {esc(group_title)}</p>"
+        f"<p>Текущее действие: <b>{esc(action)}</b></p>"
+        "<p>Выберите действие. Длительность и количество предупреждений "
+        "настраиваются ниже.</p>"
+    )
+
+
+def punish_warn_limit_label(limit: int) -> str:
+    return f"Предупреждений до перехода: {limit}"
+
+
 _RUNTIME_LABEL = {
     "running": "работает", "stopped": "остановлен", "starting": "запускается",
     "restarting": "перезапускается", "error": "ошибка",
@@ -1548,7 +2125,7 @@ def bot_created(info, balance: int, price: int) -> str:
     return (
         f"<h3>{ce.BADGE} Бот создан</h3>"
         f"<p><b>@{esc(info.username)}</b> добавлен в Bina. Списано {price} Luna, баланс: <b>{balance}</b>.</p>"
-        "<footer>Добавьте бота в группу кнопкой ниже и настройте его в разделе «Мои боты».</footer>"
+        "<footer>Добавьте бота в группу кнопкой ниже и настройте его в разделе «Мультибот».</footer>"
     )
 
 
@@ -1598,6 +2175,41 @@ def bot_delete_ask(bot) -> str:
 
 def bot_deleted(username: str) -> str:
     return f"{ce.BADGE} Бот @{esc(username)} удалён."
+
+
+# ---------- мультиботы: короткие сообщения ----------
+MB_PRIVATE_ONLY = "Мультиботы доступны в личке с ботом."
+MB_NOT_FOUND = "Бот не найден."
+MB_BAD_PAGE = "Неверная страница."
+MB_SEARCH_PROMPT = (
+    f"<h4>{ce.LIST} Поиск мультиботов</h4>"
+    "<p>Пришлите часть @username, имени или ID бота. Поиск идёт только по вашим ботам.</p>"
+)
+MB_SEARCH_TOKEN_BLOCKED = "В поиске нельзя отправлять токены."
+MB_SEARCH_CANCELLED = "Поиск отменён."
+MB_SEARCH_TOO_LONG = "Запрос слишком длинный (до 64 символов)."
+MB_CREATION_CANCELLED = "Создание отменено."
+MB_TOKEN_SEND_PROMPT = "Пришлите токен текстом или нажмите «Отмена»."
+MB_TOKEN_MISSING_CREATE = "Токен не найден. Начните создание заново."
+MB_TOKEN_MISSING_RETOKEN = "Токен не найден. Начните смену заново."
+MB_CREATE_CHECKING = "Проверяю и создаю…"
+MB_RETOKEN_CHECKING = "Проверяю и заменяю…"
+MB_CANCEL_ANSWER = "Отменено."
+MB_MANAGER_UNAVAILABLE = "Менеджер мультиботов недоступен."
+MB_GROUP_REMOVED = "Группа убрана из списка."
+MB_GROUP_ALREADY_REMOVED = "Группа уже убрана."
+MB_DELETE_FAILED = "Не удалось удалить бота."
+MB_DELETED = "Бот удалён."
+MB_NO_CIPHER = "Шифрование токенов не настроено."
+MB_TOKEN_MAIN_CREATE = "Это токен основного бота Bina — добавьте токен нового бота."
+MB_TOKEN_MAIN_RETOKEN = "Это токен основного бота Bina."
+MB_TOKEN_EXISTS = "Этот бот уже добавлен в Bina."
+MB_TOKEN_OTHER_BOT = "Этот токен уже добавлен к другому боту."
+MB_INSUFFICIENT_HINT = "Пополните баланс и попробуйте снова."
+
+
+def mb_need_balance(price: int, balance: int) -> str:
+    return f"Нужно {price} Luna, на балансе {balance}."
 
 
 def bot_token_wait() -> str:

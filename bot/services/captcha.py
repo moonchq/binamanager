@@ -17,6 +17,7 @@ import time
 from enum import Enum
 from typing import Callable
 
+from .. import texts
 from ..models import Captcha
 from ..repository import Repository
 from ..telegram_gateway import Gateway
@@ -92,7 +93,7 @@ class CaptchaService:
             return Answer.SOLVED, captcha
         if not await self.repo.finish_captcha(captcha.id, "failed"):
             return Answer.USED, captcha
-        await self.repo.add_punishment(captcha.group_id, user_id, "captcha_failed", "неверный ответ")
+        await self.repo.add_punishment(captcha.group_id, user_id, "captcha_failed", texts.CAPTCHA_FAIL_REASON)
         return Answer.WRONG, captcha
 
     def _generate(self, group_id: int, user_id: int) -> Captcha:

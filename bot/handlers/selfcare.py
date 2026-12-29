@@ -48,7 +48,7 @@ def _groups_kb(groups) -> InlineKeyboardMarkup:
     for g in groups:
         row = [kb._btn(g.title[:60] or str(g.chat_id), ce.PERSON, callback_data=f"me:{g.chat_id}")]
         if g.invite_link:
-            row.append(kb._btn("Открыть", ce.PEOPLE, url=g.invite_link))
+            row.append(kb._btn(texts.SELF_BTN_OPEN, ce.PEOPLE, url=g.invite_link))
         rows.append(row)
     return kb._kb(rows)
 
@@ -59,25 +59,25 @@ def _card_kb(gid: int, rank: Rank, muted: bool, banned: bool, warns: int, truste
     rows = []
     fixes = []
     if muted:
-        fixes.append(b("Снять мут", ce.MUTE, callback_data=f"me:{gid}:um", style="success"))
+        fixes.append(b(texts.SELF_BTN_UNMUTE, ce.MUTE, callback_data=f"me:{gid}:um", style="success"))
     if banned:
-        fixes.append(b("Разбан", ce.SHIELD_CHECK, callback_data=f"me:{gid}:ub", style="success"))
+        fixes.append(b(texts.SELF_BTN_UNBAN, ce.SHIELD_CHECK, callback_data=f"me:{gid}:ub", style="success"))
     if warns:
-        fixes.append(b("Снять преды", ce.WARN, callback_data=f"me:{gid}:uw", style="success"))
+        fixes.append(b(texts.SELF_BTN_UNWARN, ce.WARN, callback_data=f"me:{gid}:uw", style="success"))
     if fixes:
         rows.append(fixes)
     if invite:
-        rows.append([b("Вернуться в группу", ce.PLUS, url=invite)])
+        rows.append([b(texts.SELF_BTN_BACK_TO_GROUP, ce.PLUS, url=invite)])
     elif link:
-        rows.append([b("Открыть группу", ce.PEOPLE, url=link)])
+        rows.append([b(texts.SELF_BTN_OPEN_GROUP, ce.PEOPLE, url=link)])
     if rank < Rank.OWNER:  # владелец группы в Telegram — ранг не меняется
         ranks = [(k, r) for k, r in RANKS.items() if r != rank]
         for i in range(0, len(ranks), 2):
-            rows.append([b(("Без ранга" if r == Rank.NONE else TITLES[r]), ce.PEOPLE, callback_data=f"me:{gid}:{k}")
+            rows.append([b((texts.SELF_BTN_NO_RANK if r == Rank.NONE else TITLES[r]), ce.PEOPLE, callback_data=f"me:{gid}:{k}")
                          for k, r in ranks[i:i + 2]])
-    rows.append([b("Убрать из доверенных" if trusted else "В доверенные", ce.BADGE,
+    rows.append([b(texts.SELF_BTN_UNTRUST if trusted else texts.SELF_BTN_TRUST, ce.BADGE,
                    callback_data=f"me:{gid}:{'ut' if trusted else 'tr'}")])
-    rows.append([b("Все группы", ce.BACK, callback_data="me")])
+    rows.append([b(texts.SELF_BTN_ALL_GROUPS, ce.BACK, callback_data="me")])
     return kb._kb(rows)
 
 
@@ -175,7 +175,7 @@ async def me_button(cb: CallbackQuery, app: AppContext) -> None:
     gid = int(parts[1])
     group = await app.repo.get_group(gid)
     if group is None or not owns_group(app, group):
-        await cb.answer("Группа не подключена.", show_alert=True)
+        await cb.answer(texts.GROUP_NOT_CONNECTED, show_alert=True)
         return
     if len(parts) == 2:
         await _show_card(app, chat_id, mid, gid, uid)
@@ -203,11 +203,11 @@ async def _apply(app: AppContext, gid: int, cb: CallbackQuery, act: str) -> tupl
         if not await app.gw.unban(gid, uid):
             return texts.MOD_FAILED, None
         await app.repo.remove_ban(gid, uid)
-        invite = await app.gw.create_invite(gid, f"Возврат {uid}", app.repo.now() + INVITE_TTL)
+        invite = await app.gw.create_invite(gid, texts.invite_return(uid), app.repo.now() + INVITE_TTL)
         kind, line = "unban", ""
     elif act == "uw":
         await app.repo.clear_warns(gid, uid)
-        kind, line = "unwarn", "Все предупреждения сняты"
+        kind, line = "unwarn", texts.SELF_WARNS_CLEARED
     elif act in ("tr", "ut"):
         if act == "tr":
             await app.repo.add_trusted(gid, uid, uid)
@@ -221,11 +221,11 @@ async def _apply(app: AppContext, gid: int, cb: CallbackQuery, act: str) -> tupl
         new = RANKS[act]
         await app.repo.set_rank(gid, uid, new, uid, name=name)
         kind = "promote" if new > old else "demote"
-        line = f"Ранг: {TITLES[old]} → {TITLES[new] if new else 'нет'}"
+        line = texts.self_rank_line(TITLES[old], TITLES[new] if new else None)
         await app.journal.write(gid, texts.log_entry(kind, group.title, [
             f"Кто: {mention(uid, name)} (ID <code>{uid}</code>)", texts.SELF_NOTE, line]))
         log.info("Владелец бота %s сам себе в %s: ранг %s → %s", uid, gid, old, new)
-        return texts.self_rank_done(TITLES[new] if new else "без ранга"), None
+        return texts.self_rank_done(TITLES[new] if new else texts.SELF_RANK_UNSET), None
     else:
         return "", None
     await app.journal.write(gid, texts.log_entry(kind, group.title, [
@@ -235,15 +235,15 @@ async def _apply(app: AppContext, gid: int, cb: CallbackQuery, act: str) -> tupl
 
 
 # ---------- админ-меню ----------
-ADMIN_WORDS = frozenset({"админ меню", "админка бота"})
+ADMIN_WORDS = frozenset({texts.ADMIN_WORD, texts.ADMIN_WORD_ALT})
 
 
 def _admin_kb() -> InlineKeyboardMarkup:
     b = kb._btn
     return kb._kb([
-        [b("Обновить", ce.GAUGE, callback_data="ad:menu"),
-         b("Копия базы", ce.LIST, callback_data="ad:backup")],
-        [b("Панель разработчика", ce.SHIELD, callback_data="ow:home")],
+        [b(texts.ADMIN_BTN_REFRESH, ce.GAUGE, callback_data="ad:menu"),
+         b(texts.ADMIN_BTN_BACKUP, ce.LIST, callback_data="ad:backup")],
+        [b(texts.ADMIN_BTN_DEV, ce.SHIELD, callback_data="ow:home")],
     ])
 
 
@@ -284,7 +284,7 @@ async def admin_button(cb: CallbackQuery, app: AppContext, bot: Bot) -> None:
         if app.db_path is None or not app.db_path.exists():
             await cb.answer(texts.BACKUP_NO_DB, show_alert=True)
             return
-        await cb.answer("Готовлю копию…")
+        await cb.answer(texts.BACKUP_PREPARING)
         path = await asyncio.to_thread(make_backup, app.db_path)
         await bot.send_document(chat_id, FSInputFile(path), caption=caption(path))
         log.info("Копия базы из админ-меню владельца %s: %s", cb.from_user.id, path.name)

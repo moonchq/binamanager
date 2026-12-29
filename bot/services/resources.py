@@ -10,6 +10,7 @@ from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.types import Message, MessageOriginChannel, MessageOriginChat
 
+from .. import texts
 from ..telegram_gateway import ChatUnavailable, Gateway
 
 log = logging.getLogger(__name__)
@@ -38,31 +39,26 @@ def parse_identifier(message: Message) -> int | str:
         return origin.sender_chat.id
     text = (message.text or "").strip()
     if not text:
-        raise ResourceError("Пришлите @username, ссылку t.me/username, ID или пересланный пост.")
+        raise ResourceError(texts.RES_ASK_IDENTIFIER)
     if _INVITE.search(text):
-        raise ResourceError(
-            "По пригласительной ссылке Telegram не даёт боту узнать чат. "
-            "Пришлите числовой ID чата или перешлите пост из канала."
-        )
+        raise ResourceError(texts.RES_INVITE_LINK)
     m = _USERNAME.match(text)
     if m:
         return "@" + m.group(1)
     if re.fullmatch(r"-?\d{5,20}", text):
         return int(text)
-    raise ResourceError("Не понял формат. Пример: @mychannel, t.me/mychannel или -1001234567890.")
+    raise ResourceError(texts.RES_BAD_FORMAT)
 
 
 async def resolve(bot: Bot, gw: Gateway, ident: int | str, group_id: int, admin_id: int) -> ResolvedResource:
     try:
         chat = await bot.get_chat(ident)
     except (TelegramBadRequest, TelegramForbiddenError):
-        raise ResourceError(
-            "Бот не видит этот чат. Добавьте бота в канал администратором (или в группу участником) и повторите."
-        )
+        raise ResourceError(texts.RES_CHAT_NOT_VISIBLE)
     if chat.type == "private":
-        raise ResourceError("Это личный чат, а нужен канал или группа.")
+        raise ResourceError(texts.RES_PRIVATE_CHAT)
     if chat.id == group_id:
-        raise ResourceError("Нельзя сделать обязательной подписку на эту же группу.")
+        raise ResourceError(texts.RES_SAME_GROUP)
     kind = "channel" if chat.type == "channel" else "group"
 
     try:
@@ -70,25 +66,19 @@ async def resolve(bot: Bot, gw: Gateway, ident: int | str, group_id: int, admin_
     except ChatUnavailable:
         me = None
     if kind == "channel" and (me is None or not me.is_admin):
-        raise ResourceError(
-            "Чтобы проверять подписчиков канала, бот должен быть его администратором "
-            "(достаточно минимальных прав). Назначьте бота и повторите."
-        )
+        raise ResourceError(texts.RES_NEED_CHANNEL_ADMIN)
     if kind == "group" and (me is None or not me.is_member):
-        raise ResourceError("Бот должен состоять в этой группе, чтобы проверять участников. Добавьте его и повторите.")
+        raise ResourceError(texts.RES_NEED_GROUP_MEMBER)
 
     # Проверяем, что getChatMember по пользователям действительно работает.
     try:
         await gw.get_member(chat.id, admin_id)
     except ChatUnavailable as e:
-        raise ResourceError(f"Telegram не даёт проверять участников этого чата: {e}")
+        raise ResourceError(f"{texts.RES_CANNOT_CHECK}{e}")
 
     url = await _invite_url(bot, chat, me.can_invite_users if me else False)
     if not url:
-        raise ResourceError(
-            "У чата нет публичного @username, а создать ссылку-приглашение бот не может. "
-            "Выдайте боту право «Пригласительные ссылки» или сделайте чат публичным."
-        )
+        raise ResourceError(texts.RES_NO_INVITE_RIGHTS)
     return ResolvedResource(chat_id=chat.id, kind=kind, title=chat.title or str(chat.id), url=url)
 
 
@@ -100,7 +90,7 @@ async def _invite_url(bot: Bot, chat, can_invite: bool) -> str | None:
     if not can_invite:
         return None
     try:
-        link = await bot.create_chat_invite_link(chat.id, name="Обязательная подписка")
+        link = await bot.create_chat_invite_link(chat.id, name=texts.RES_INVITE_NAME)
         return link.invite_link
     except (TelegramBadRequest, TelegramForbiddenError) as e:
         log.warning("createChatInviteLink %s: %s", chat.id, e.message)

@@ -29,10 +29,10 @@ def _parse(data: str) -> tuple[int, str]:
 
 async def _authorized(cb: CallbackQuery, app: AppContext, gid: int) -> bool:
     if cb.message is None or cb.message.chat.type != "private":
-        await cb.answer("Панель работает только в личных сообщениях.", show_alert=True)
+        await cb.answer(texts.PANEL_PRIVATE_ONLY, show_alert=True)
         return False
     if await app.repo.get_group(gid) is None:
-        await cb.answer("Группа не подключена.", show_alert=True)
+        await cb.answer(texts.GROUP_NOT_CONNECTED, show_alert=True)
         return False
     if not await can_configure(app, gid, cb.from_user.id):
         await cb.answer(texts.NOT_SETTINGS_SHORT, show_alert=True)
@@ -74,7 +74,7 @@ async def connect_from_group(cb: CallbackQuery, app: AppContext) -> None:
     group = await connect_group(app, gid, cb.message.chat.title or str(gid), cb.from_user.id, cb.from_user.full_name)
     need = missing_group_rights(await app.perms.bot_rights(gid))
     await _edit(cb, app, texts.setup_done(group, need), kb.open_settings(app.bot_username))
-    await cb.answer("Готово! Настройки — в личке с ботом.")
+    await cb.answer(texts.CONNECT_DONE_DM)
     log.info("Группа %s подключена кнопкой (%s)", gid, cb.from_user.id)
 
 
@@ -106,7 +106,7 @@ async def list_groups(cb: CallbackQuery, app: AppContext, state: FSMContext) -> 
     await _leave_input(cb, app, state)
     groups = await admin_groups(app, cb.from_user.id)
     if not groups:
-        await cb.answer("Нет подключённых групп.", show_alert=True)
+        await cb.answer(texts.NO_GROUPS_ALERT, show_alert=True)
         return
     await _edit(cb, app, texts.choose_group(), kb.groups(groups))
     await cb.answer()
@@ -156,19 +156,19 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
         await cb.answer()
         return
     if action == "stats":
-        await _edit(cb, app, await render_status(app, group), kb.panel_back(gid, "home", "Назад"))
+        await _edit(cb, app, await render_status(app, group), kb.panel_back(gid, "home", texts.BACK_BTN))
         await cb.answer()
         return
     if action == "tsub":
         await app.repo.update_group(gid, sub_enabled=not group.sub_enabled)
         fresh = await app.repo.get_group(gid)
         await _edit(cb, app, texts.settings_view(fresh), kb.panel_settings(fresh))
-        await cb.answer("Подписка " + ("выключена" if group.sub_enabled else "включена"))
+        await cb.answer(texts.toggle_note(texts.MODULE_SUBSCRIPTION, not group.sub_enabled))
         return
     if action == "tflood":
         group = await app.repo.update_group(gid, flood_enabled=not group.flood_enabled)
         await _edit(cb, app, texts.flood_view(group), kb.flood_menu(group))
-        await cb.answer("Антифлуд " + ("включён" if group.flood_enabled else "выключен"))
+        await cb.answer(texts.toggle_note(texts.MODULE_ANTIFLOOD, group.flood_enabled))
         return
     if action == "flood":
         await _edit(cb, app, texts.flood_view(group), kb.flood_menu(group))
@@ -178,11 +178,12 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
         await app.repo.update_group(gid, ads_enabled=not group.ads_enabled)
         fresh = await app.repo.get_group(gid)
         await _edit(cb, app, texts.spam_view(fresh), kb.panel_spam(fresh))
-        await cb.answer("Реклама " + ("выключена" if group.ads_enabled else "включена"))
+        await cb.answer(texts.toggle_note(texts.MODULE_ANTIADS, not group.ads_enabled))
         return
     if action in ("tmat", "tnsfw", "tvoice"):
-        field, name = {"tmat": ("mat_enabled", "Антимат"), "tnsfw": ("nsfw_enabled", "Анти-18+"),
-                       "tvoice": ("voice_text_enabled", "Расшифровка голосовых")}[action]
+        field, name = {"tmat": ("mat_enabled", texts.MODULE_MAT),
+                       "tnsfw": ("nsfw_enabled", texts.MODULE_NSFW),
+                       "tvoice": ("voice_text_enabled", texts.MODULE_VOICE)}[action]
         on = not getattr(group, field)
         if action == "tvoice" and on and app.speech is None:
             await cb.answer(texts.VOICE_NO_KEY, show_alert=True)
@@ -190,8 +191,8 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
         await app.repo.update_group(gid, **{field: on})
         fresh = await app.repo.get_group(gid)
         await _edit(cb, app, texts.spam_view(fresh), kb.panel_spam(fresh))
-        note = " (картинки — после ключа OpenAI)" if action == "tnsfw" and on and app.vision is None else ""
-        await cb.answer(f"{name}: " + ("включено" if on else "выключено") + note)
+        note = texts.NSFW_VISION_NOTE if action == "tnsfw" and on and app.vision is None else ""
+        await cb.answer(texts.toggle_note(name, on, note))
         return
     if action == "logoff":
         await app.repo.update_group(gid, log_chat_id=None)
@@ -211,7 +212,7 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
         await app.repo.delete_group(gid)
         await app.gw.leave_chat(gid)
         await _edit(cb, app, texts.group_deleted(group.title), kb.to_groups())
-        await cb.answer("Группа удалена")
+        await cb.answer(texts.GROUP_DELETED_ALERT)
         log.info("Группа %s удалена владельцем %s", gid, cb.from_user.id)
         return
     if action == "list":
@@ -222,7 +223,7 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
     elif action == "del":
         resources = await app.repo.list_resources(gid)
         if not resources:
-            await cb.answer("Список ресурсов пуст.", show_alert=True)
+            await cb.answer(texts.LIST_EMPTY_RESOURCES, show_alert=True)
             return
         await _edit(cb, app, texts.DELETE_PROMPT, kb.delete_resources(gid, resources))
     elif action == "add":
@@ -271,7 +272,7 @@ async def preset_value(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
         fields = dict(captcha_threshold=a, flood_window=b)
     elif kind == "w":
         ok = (a, b) in kb.WARN_PRESETS
-        problem = None if ok else "Неизвестный вариант."
+        problem = None if ok else texts.UNKNOWN_OPTION
         fields = dict(warn_limit=a, warn_mute_minutes=b)
     else:
         problem = validate_mute(group, a, b)
@@ -285,7 +286,7 @@ async def preset_value(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
         await _edit(cb, app, texts.flood_view(group), kb.flood_menu(group))
     else:
         await _show_panel(cb, app, gid)
-    await cb.answer("Сохранено")
+    await cb.answer(texts.SAVED)
 
 
 @router.callback_query(F.data.startswith("pd:"))
@@ -294,7 +295,7 @@ async def delete_resource(cb: CallbackQuery, app: AppContext) -> None:
     if not await _authorized(cb, app, gid):
         return
     removed = await app.repo.delete_resource(gid, int(rid))
-    await cb.answer("Удалено" if removed else "Уже удалено")
+    await cb.answer(texts.DELETED if removed else texts.ALREADY_DELETED)
     resources = await app.repo.list_resources(gid)
     if resources:
         await _edit(cb, app, texts.DELETE_PROMPT, kb.delete_resources(gid, resources))

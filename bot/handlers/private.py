@@ -151,6 +151,88 @@ async def help_cmd(message: Message, app: AppContext, state: FSMContext) -> None
     )
 
 
+# Последний поисковый запрос для пагинации (по пользователю в личке).
+_HELP_QUERIES: dict[tuple[int, int], str] = {}
+_MAX_HELP_QUERIES = 5000
+
+
+def _remember_help_query(chat_id: int, user_id: int, query: str) -> None:
+    if len(_HELP_QUERIES) >= _MAX_HELP_QUERIES:
+        _HELP_QUERIES.clear()
+    _HELP_QUERIES[(chat_id, user_id)] = query
+
+
+@router.callback_query(F.data == "help:home")
+async def help_home_cb(cb, app: AppContext) -> None:
+    if cb.message is None or cb.message.chat.type != "private":
+        await cb.answer(texts.HELP_ONLY_PRIVATE, show_alert=True)
+        return
+    await app.gw.edit_message(
+        cb.message.chat.id, cb.message.message_id,
+        texts.help_private(app.bot_username, app.help_url),
+        kb.help_links(app.help_url, app.bot_username),
+    )
+    await cb.answer()
+
+
+@router.callback_query(F.data == "help:menu")
+async def help_menu_cb(cb, app: AppContext) -> None:
+    if cb.message is None or cb.message.chat.type != "private":
+        await cb.answer(texts.HELP_ONLY_PRIVATE, show_alert=True)
+        return
+    await app.gw.edit_message(
+        cb.message.chat.id, cb.message.message_id, texts.help_menu(),
+        kb.help_sections_kb(help_docs.SECTIONS),
+    )
+    await cb.answer()
+
+
+@router.callback_query(F.data.startswith("hs:"))
+async def help_section_cb(cb, app: AppContext) -> None:
+    if cb.message is None:
+        await cb.answer()
+        return
+    if cb.message.chat.type != "private":
+        await cb.answer(texts.HELP_ONLY_PRIVATE, show_alert=True)
+        return
+    key = cb.data.split(":", 1)[1]
+    section = help_docs.BY_KEY.get(key)
+    if section is None:
+        await cb.answer(texts.HELP_SECTION_MISSING, show_alert=True)
+        return
+    prev, nxt = help_docs.section_neighbors(key)
+    await app.gw.edit_message(
+        cb.message.chat.id, cb.message.message_id, texts.help_section(section),
+        kb.help_section_kb(prev.key if prev else None, nxt.key if nxt else None),
+    )
+    await cb.answer()
+
+
+@router.callback_query(F.data.startswith("help:page:"))
+async def help_page_cb(cb, app: AppContext) -> None:
+    if cb.message is None:
+        await cb.answer()
+        return
+    if cb.message.chat.type != "private":
+        await cb.answer(texts.HELP_ONLY_PRIVATE, show_alert=True)
+        return
+    query = _HELP_QUERIES.get((cb.message.chat.id, cb.from_user.id))
+    if not query:
+        await cb.answer(texts.HELP_SEARCH_EXPIRED, show_alert=True)
+        return
+    try:
+        page = max(0, int(cb.data.rsplit(":", 1)[1]))
+    except ValueError:
+        page = 0
+    found = help_docs.search_all(query)
+    page, pages = texts.help_page_meta(len(found), page)
+    await app.gw.edit_message(
+        cb.message.chat.id, cb.message.message_id, texts.help_results(query, found, page=page),
+        kb.help_results_kb(page, pages),
+    )
+    await cb.answer()
+
+
 @router.callback_query(F.data == "home:show")
 async def home_button(cb, app: AppContext, state: FSMContext) -> None:
     if cb.message is None or cb.message.chat.type != "private":
@@ -181,7 +263,10 @@ async def buy_luna(message: Message, app: AppContext, state: FSMContext) -> None
 
 
 # ---------- поиск по справке: «помощь мут», «/help бан», «?реклама» ----------
-_SEARCH_PREFIXES = ("/help ", "помощь ", "справка ", "поиск ", "найти ", "?")
+_SEARCH_PREFIXES = (
+    "/help ", "помощь ", "справка ", "поиск ", "поиск: ", "/поиск ", "найти ", "найди ",
+    "search ", "/search ", "find ", "/find ", "?",
+)
 
 
 def _search_query(text: str | None) -> str | None:
@@ -205,18 +290,33 @@ def _hint_query(text: str | None) -> str | None:
 
 @router.message(F.text.func(_hint_query))
 async def command_hint(message: Message, app: AppContext) -> None:
-    section = help_docs.BY_KEY[_hint_query(message.text)]
-    await app.gw.send_message(
-        message.chat.id, texts.help_section(section), kb.help_links(app.help_url, app.bot_username)
-    )
+    key = _hint_query(message.text)
+    section = help_docs.BY_KEY[key]
+    prev, nxt = help_docs.section_neighbors(key)
+    rows = []
+    if message.chat.type == "private":
+        rows = [[b for b in row] for row in
+                kb.help_section_kb(prev.key if prev else None, nxt.key if nxt else None).inline_keyboard]
+        rows.append([kb._btn("Полная справка", ce.LIST, url=app.help_url)] if app.help_url else
+                    [kb._btn("Поиск в любом чате", ce.LIST, switch_inline_query_current_chat="")])
+        markup = kb._kb(rows)
+    else:
+        markup = kb.help_links(app.help_url, app.bot_username)
+    await app.gw.send_message(message.chat.id, texts.help_section(section), markup)
 
 
 @router.message(F.text.func(_search_query))
 async def help_search(message: Message, app: AppContext) -> None:
     query = _search_query(message.text) or ""
-    found = help_docs.search(query)
+    found = help_docs.search_all(query)
+    page, pages = texts.help_page_meta(len(found), 0)
+    _remember_help_query(message.chat.id, message.from_user.id, query)
+    if message.chat.type == "private":
+        markup = kb.help_results_kb(page, pages)
+    else:
+        markup = kb.help_links(app.help_url, app.bot_username)
     await app.gw.send_message(
-        message.chat.id, texts.help_results(query, found), kb.help_links(app.help_url, app.bot_username)
+        message.chat.id, texts.help_results(query, found, page=page), markup
     )
 
 
@@ -232,7 +332,7 @@ async def my_groups(message: Message, app: AppContext, state: FSMContext) -> Non
         # Владелец бота — обычный участник: в части групп у него нет ранга для настроек.
         await app.gw.send_message(message.chat.id, texts.SELF_SETUP_HINT)
     if not groups:
-        await app.tidy.anchor(message.chat.id, texts.NO_GROUPS, menu(app, message.chat.id))
+        await app.tidy.anchor(message.chat.id, texts.NO_GROUPS, kb.connect_group())
         return
     if len(groups) == 1:
         await send_panel(app, message.chat.id, groups[0].chat_id)
@@ -246,7 +346,7 @@ async def status(message: Message, app: AppContext, state: FSMContext) -> None:
     await state.clear()
     groups = await admin_groups(app, message.from_user.id)
     if not groups:
-        await app.tidy.anchor(message.chat.id, texts.NO_GROUPS, menu(app, message.chat.id))
+        await app.tidy.anchor(message.chat.id, texts.NO_GROUPS, kb.connect_group())
         return
     for group in groups[:5]:
         await app.gw.send_message(message.chat.id, await render_status(app, group), kb.back(group.chat_id))
@@ -263,7 +363,7 @@ async def chat_shared(message: Message, app: AppContext, state: FSMContext, bot:
         gid = shared.chat_id
         rights = await app.perms.bot_rights(gid)
         if rights is None or rights.status in ("left", "kicked"):
-            await app.tidy.transient(message.chat.id, texts.error("Бот не попал в группу. Попробуйте ещё раз."))
+            await app.tidy.transient(message.chat.id, texts.error(texts.CONNECT_NOT_JOINED))
             return
         if not await app.perms.is_admin(gid, user_id, fresh=True):
             await app.tidy.transient(message.chat.id, texts.NOT_ADMIN)
@@ -384,7 +484,7 @@ async def input_trusted(message: Message, app: AppContext, state: FSMContext) ->
     elif origin is not None:
         await app.tidy.transient(
             message.chat.id,
-            texts.error("Пользователь скрыл аккаунт при пересылке. Выберите его кнопкой или пришлите ID."),
+            texts.error(texts.TRUSTED_HIDDEN),
             delay=8,
         )
         return
@@ -406,9 +506,9 @@ def _two_ints(text: str | None) -> tuple[int, int] | None:
 
 def validate_captcha(group, messages: int, seconds: int) -> str | None:
     if not (3 <= messages <= 50 and 3 <= seconds <= 120):
-        return "Допустимо: 3–50 сообщений и 3–120 секунд."
+        return texts.CAPTCHA_RANGE_ERROR
     if messages >= group.mute_threshold:
-        return f"Порог CAPTCHA должен быть меньше порога мута ({group.mute_threshold})."
+        return texts.CAPTCHA_BELOW_MUTE_ERROR.format(threshold=group.mute_threshold)
     return None
 
 
@@ -416,9 +516,9 @@ def validate_mute(group, messages: int, minutes: int) -> str | None:
     # Telegram: мут короче 30 с или длиннее 366 дней становится вечным,
     # поэтому держим 1 минуту – 30 дней.
     if not (group.captcha_threshold < messages <= 100):
-        return f"Порог мута должен быть больше порога CAPTCHA ({group.captcha_threshold}) и не больше 100."
+        return texts.MUTE_ABOVE_CAPTCHA_ERROR.format(threshold=group.captcha_threshold)
     if not (1 <= minutes <= 43200):
-        return "Длительность мута: 1–43200 минут."
+        return texts.MUTE_RANGE_ERROR
     return None
 
 
@@ -429,12 +529,12 @@ async def input_captcha(message: Message, app: AppContext, state: FSMContext) ->
         return
     group = await app.repo.get_group(gid)
     values = _two_ints(message.text)
-    problem = validate_captcha(group, *values) if values else "Пришлите два числа: сообщений и секунд."
+    problem = validate_captcha(group, *values) if values else texts.ASK_CAPTCHA_NUMBERS
     if problem:
         await app.tidy.transient(message.chat.id, texts.error(problem), delay=8)
         return
     await app.repo.update_group(gid, captcha_threshold=values[0], flood_window=values[1])
-    await _back_to_panel(message, app, state, gid, f"{ce.BADGE} Порог CAPTCHA обновлён.")
+    await _back_to_panel(message, app, state, gid, texts.CAPTCHA_SAVED)
 
 
 @router.message(PanelInput.mute)
@@ -444,9 +544,9 @@ async def input_mute(message: Message, app: AppContext, state: FSMContext) -> No
         return
     group = await app.repo.get_group(gid)
     values = _two_ints(message.text)
-    problem = validate_mute(group, *values) if values else "Пришлите два числа: сообщений и минут."
+    problem = validate_mute(group, *values) if values else texts.ASK_MUTE_NUMBERS
     if problem:
         await app.tidy.transient(message.chat.id, texts.error(problem), delay=8)
         return
     await app.repo.update_group(gid, mute_threshold=values[0], mute_minutes=values[1])
-    await _back_to_panel(message, app, state, gid, f"{ce.BADGE} Настройки мута обновлены.")
+    await _back_to_panel(message, app, state, gid, texts.MUTE_SAVED)

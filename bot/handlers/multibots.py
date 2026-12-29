@@ -49,7 +49,7 @@ def _private(cb: CallbackQuery) -> bool:
 
 async def _authorized(cb: CallbackQuery, app: AppContext) -> bool:
     if not _private(cb):
-        await cb.answer("Мультиботы доступны в личке с ботом.", show_alert=True)
+        await cb.answer(texts.MB_PRIVATE_ONLY, show_alert=True)
         return False
     return True
 
@@ -68,11 +68,11 @@ def _int_part(cb: CallbackQuery, index: int) -> int | None:
 async def _owned_bot(cb: CallbackQuery, app: AppContext):
     bot_id = _int_part(cb, 2)
     if bot_id is None:
-        await cb.answer("Бот не найден.", show_alert=True)
+        await cb.answer(texts.MB_NOT_FOUND, show_alert=True)
         return None
     bot = await app.repo.get_personal_bot(bot_id)
     if bot is None or bot.owner_id != cb.from_user.id:
-        await cb.answer("Бот не найден.", show_alert=True)
+        await cb.answer(texts.MB_NOT_FOUND, show_alert=True)
         return None
     return bot
 
@@ -138,7 +138,7 @@ async def mb_list(cb: CallbackQuery, app: AppContext, state: FSMContext) -> None
         return
     page = _int_part(cb, 2)
     if page is None or page < 0:
-        await cb.answer("Неверная страница.", show_alert=True)
+        await cb.answer(texts.MB_BAD_PAGE, show_alert=True)
         return
     await _render_home(cb, app, state, page=page)
     await cb.answer()
@@ -150,10 +150,7 @@ async def mb_search(cb: CallbackQuery, app: AppContext, state: FSMContext) -> No
         return
     await state.clear()
     await state.set_state(BotFlow.search)
-    await _edit(cb, app,
-                "<h4>Поиск мультиботов</h4>"
-                "<p>Пришлите часть @username, имени или ID бота. Поиск идёт только по вашим ботам.</p>",
-                kb.bot_cancel_kb("mb:home"))
+    await _edit(cb, app, texts.MB_SEARCH_PROMPT, kb.bot_cancel_kb("mb:home"))
     await cb.answer()
 
 
@@ -166,16 +163,16 @@ async def mb_search_input(message: Message, app: AppContext, state: FSMContext) 
         except Exception:  # noqa: BLE001
             pass
         await state.clear()
-        await app.tidy.transient(message.chat.id, "В поиске нельзя отправлять токены.")
+        await app.tidy.transient(message.chat.id, texts.MB_SEARCH_TOKEN_BLOCKED)
         return
     if not text or text.startswith("/"):
         await state.clear()
-        await app.tidy.transient(message.chat.id, "Поиск отменён.")
+        await app.tidy.transient(message.chat.id, texts.MB_SEARCH_CANCELLED)
         received, markup = await _home_data(app, message.from_user.id)
         await app.gw.send_message(message.chat.id, received, markup)
         return
     if len(text) > 64:
-        await app.tidy.transient(message.chat.id, "Запрос слишком длинный (до 64 символов).")
+        await app.tidy.transient(message.chat.id, texts.MB_SEARCH_TOO_LONG)
         return
     await state.clear()
     await state.update_data(mb_query=text)
@@ -201,7 +198,7 @@ async def mb_add(cb: CallbackQuery, app: AppContext, state: FSMContext) -> None:
     uid = cb.from_user.id
     balance = await app.repo.luna_balance(uid)
     if balance < BOT_PRICE:
-        await cb.answer(f"Нужно {BOT_PRICE} Luna, на балансе {balance}.", show_alert=True)
+        await cb.answer(texts.mb_need_balance(BOT_PRICE, balance), show_alert=True)
         return
     await state.set_state(BotFlow.token)
     await _edit(cb, app, texts.bot_token_wait(), kb.bot_cancel_kb("mb:home"))
@@ -217,10 +214,10 @@ async def mb_token(message: Message, app: AppContext, state: FSMContext) -> None
     if token.startswith(("/", "!", ".")):
         await state.clear()
         text, markup = await _home_data(app, message.from_user.id)
-        await app.gw.send_message(message.chat.id, "Создание отменено.\n\n" + text, markup)
+        await app.gw.send_message(message.chat.id, texts.MB_CREATION_CANCELLED + "\n\n" + text, markup)
         return
     if not token:
-        await app.tidy.transient(message.chat.id, "Пришлите токен текстом или нажмите «Отмена».")
+        await app.tidy.transient(message.chat.id, texts.MB_TOKEN_SEND_PROMPT)
         return
     # Сообщение с токеном — служебное: удаляем, чтобы не осталось в истории.
     try:
@@ -231,7 +228,7 @@ async def mb_token(message: Message, app: AppContext, state: FSMContext) -> None
     if app.cipher is None:
         app.tidy.junk(message.chat.id, status)
         await app.gw.send_message(
-            message.chat.id, texts.bot_token_invalid("Шифрование токенов не настроено."),
+            message.chat.id, texts.bot_token_invalid(texts.MB_NO_CIPHER),
             kb.bot_cancel_kb("mb:home"),
         )
         return
@@ -245,7 +242,7 @@ async def mb_token(message: Message, app: AppContext, state: FSMContext) -> None
         app.tidy.junk(message.chat.id, status)
         await app.gw.send_message(
             message.chat.id,
-            texts.bot_token_invalid("Это токен основного бота Bina — добавьте токен нового бота."),
+            texts.bot_token_invalid(texts.MB_TOKEN_MAIN_CREATE),
             kb.bot_cancel_kb("mb:home"),
         )
         return
@@ -256,7 +253,7 @@ async def mb_token(message: Message, app: AppContext, state: FSMContext) -> None
         app.tidy.junk(message.chat.id, status)
         await app.gw.send_message(
             message.chat.id,
-            texts.bot_token_invalid("Этот бот уже добавлен в Bina."),
+            texts.bot_token_invalid(texts.MB_TOKEN_EXISTS),
             kb.bot_cancel_kb("mb:home"),
         )
         return
@@ -276,11 +273,11 @@ async def mb_create(cb: CallbackQuery, app: AppContext, state: FSMContext) -> No
     data = await state.get_data()
     token = data.get("token")
     if not token:
-        await cb.answer("Токен не найден. Начните создание заново.", show_alert=True)
+        await cb.answer(texts.MB_TOKEN_MISSING_CREATE, show_alert=True)
         await state.clear()
         await _render_home(cb, app, state, query="", page=0)
         return
-    await cb.answer("Проверяю и создаю…")
+    await cb.answer(texts.MB_CREATE_CHECKING)
     result = await botmanager.create_personal_bot(app, cb.from_user.id, token)
     # Токен больше не нужен в состоянии.
     await state.clear()
@@ -291,7 +288,7 @@ async def mb_create(cb: CallbackQuery, app: AppContext, state: FSMContext) -> No
         return
     text = texts.bot_create_error(result.error, balance)
     if result.insufficient:
-        text += "\nПополните баланс и попробуйте снова."
+        text += "\n" + texts.MB_INSUFFICIENT_HINT
     await _edit(cb, app, text, kb.bot_cancel_kb("mb:home"))
 
 
@@ -301,7 +298,7 @@ async def mb_cancel(cb: CallbackQuery, app: AppContext, state: FSMContext) -> No
         return
     await state.clear()
     await _render_home(cb, app, state, query="", page=0)
-    await cb.answer("Отменено")
+    await cb.answer(texts.MB_CANCEL_ANSWER)
 
 
 @router.callback_query(F.data.startswith("mb:b:"))
@@ -379,11 +376,11 @@ async def mb_retoken_token(message: Message, app: AppContext, state: FSMContext)
     except Exception:  # noqa: BLE001
         pass
     if not token:
-        await app.tidy.transient(message.chat.id, "Пришлите токен текстом или нажмите «Отмена».")
+        await app.tidy.transient(message.chat.id, texts.MB_TOKEN_SEND_PROMPT)
         return
     if app.cipher is None:
         await app.gw.send_message(message.chat.id,
-                                  texts.bot_token_invalid("Шифрование токенов не настроено."),
+                                  texts.bot_token_invalid(texts.MB_NO_CIPHER),
                                   kb.bot_cancel_kb(f"mb:set:{bot.id}", "Назад"))
         return
     status = await app.gw.send_message(message.chat.id, texts.bot_token_checking())
@@ -397,7 +394,7 @@ async def mb_retoken_token(message: Message, app: AppContext, state: FSMContext)
         app.tidy.junk(message.chat.id, status)
         await app.gw.send_message(
             message.chat.id,
-            texts.bot_token_invalid("Это токен основного бота Bina."),
+            texts.bot_token_invalid(texts.MB_TOKEN_MAIN_RETOKEN),
             kb.bot_cancel_kb(f"mb:set:{bot.id}", "Назад"),
         )
         return
@@ -409,7 +406,7 @@ async def mb_retoken_token(message: Message, app: AppContext, state: FSMContext)
         app.tidy.junk(message.chat.id, status)
         await app.gw.send_message(
             message.chat.id,
-            texts.bot_token_invalid("Этот токен уже добавлен к другому боту."),
+            texts.bot_token_invalid(texts.MB_TOKEN_OTHER_BOT),
             kb.bot_cancel_kb(f"mb:set:{bot.id}", "Назад"),
         )
         return
@@ -435,11 +432,11 @@ async def mb_retoken_confirm(cb: CallbackQuery, app: AppContext, state: FSMConte
         return
     token = data.get("retoken_token")
     if current != BotFlow.retoken_confirm.state or not token or data.get("retoken_bot_id") != bot.id:
-        await cb.answer("Токен не найден. Начните смену заново.", show_alert=True)
+        await cb.answer(texts.MB_TOKEN_MISSING_RETOKEN, show_alert=True)
         await state.clear()
         await _edit(cb, app, texts.bot_settings_view(bot), kb.bot_settings_kb(bot))
         return
-    await cb.answer("Проверяю и заменяю…")
+    await cb.answer(texts.MB_RETOKEN_CHECKING)
     ok, message = await botmanager.change_personal_bot_token(app, cb.from_user.id, bot.id, token)
     await state.clear()
     bot = await app.repo.get_personal_bot(bot.id)
@@ -480,12 +477,12 @@ async def mb_group_remove(cb: CallbackQuery, app: AppContext) -> None:
         return
     bot = await app.repo.get_personal_bot(bot_id)
     if bot is None or bot.owner_id != cb.from_user.id:
-        await cb.answer("Бот не найден.", show_alert=True)
+        await cb.answer(texts.MB_NOT_FOUND, show_alert=True)
         return
     removed = await app.repo.remove_bot_group(bot_id, group_id)
     groups = await app.repo.list_bot_groups(bot_id)
     await _edit(cb, app, texts.bot_groups_view(bot, groups), kb.bot_groups_kb(bot, groups))
-    await cb.answer("Группа убрана из списка" if removed else "Группа уже убрана")
+    await cb.answer(texts.MB_GROUP_REMOVED if removed else texts.MB_GROUP_ALREADY_REMOVED)
 
 
 @router.callback_query(F.data.startswith("mb:cmds:"))
@@ -509,7 +506,7 @@ async def mb_commands_apply(cb: CallbackQuery, app: AppContext) -> None:
     if bot is None:
         return
     if app.multibots is None:
-        await cb.answer("Менеджер мультиботов недоступен.", show_alert=True)
+        await cb.answer(texts.MB_MANAGER_UNAVAILABLE, show_alert=True)
         return
     reset = cb.data.startswith("mb:cmdreset:")
     ok, message = await app.multibots.apply_commands(bot.id, PRIVATE_BOT_COMMANDS, reset=reset)
@@ -539,10 +536,10 @@ async def mb_profile_apply(cb: CallbackQuery, app: AppContext) -> None:
     if bot is None:
         return
     if app.multibots is None:
-        await cb.answer("Менеджер мультиботов недоступен.", show_alert=True)
+        await cb.answer(texts.MB_MANAGER_UNAVAILABLE, show_alert=True)
         return
-    description = bot.description or f"Персональный бот @{bot.bot_username} для защиты групп в Bina."
-    short = f"Мультибот @{bot.bot_username}"[:120]
+    description = bot.description or texts.MB_DEFAULT_DESCRIPTION.format(bot.bot_username)
+    short = texts.MB_SHORT_DESCRIPTION.format(bot.bot_username)[:120]
     ok, message = await app.multibots.apply_profile(bot.id, bot.bot_name, description, short)
     await cb.answer(message, show_alert=not ok)
     profile = await app.multibots.get_profile(bot.id)
@@ -596,8 +593,8 @@ async def mb_delete(cb: CallbackQuery, app: AppContext, state: FSMContext) -> No
     ok, _ = await botmanager.delete_personal_bot(app, bot.owner_id, bot.id)
     await state.clear()
     if not ok:
-        await cb.answer("Не удалось удалить бота.", show_alert=True)
+        await cb.answer(texts.MB_DELETE_FAILED, show_alert=True)
         return
     text, markup = await _home_data(app, cb.from_user.id, query="", page=0)
     await _edit(cb, app, texts.bot_deleted(username) + "\n\n" + text, markup)
-    await cb.answer("Бот удалён")
+    await cb.answer(texts.MB_DELETED)
