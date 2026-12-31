@@ -1,8 +1,12 @@
 # Карта обработчиков
+
 Внутренняя документация. Статический перечень декораторов и прямых вызовов. Условия в middleware, транзитивные вызовы и покрытие тестами проверяйте отдельно. См. [архитектуру](architecture.md), [переходы](navigation.md) и [сценарии](testing.md).
+
 ## [bot/handlers/__init__.py](../bot/handlers/__init__.py)
 
+
 ## [bot/handlers/admin_menu.py](../bot/handlers/admin_menu.py)
+
 - [`developer_entry`](../bot/handlers/admin_menu.py#L30) `router.message(Command('a'))`
   → `app.tidy.transient`, `is_developer`
 - [`open_admin_menu`](../bot/handlers/admin_menu.py#L54) `router.message(Command('settings'))` `router.message(F.text.func(_a_filter))`
@@ -13,10 +17,12 @@
   → `app.gw.send_message`, `app.tidy.anchor`, `kb.connect_group`, `kb.groups`, `texts.choose_group`
 
 ## [bot/handlers/captcha.py](../bot/handlers/captcha.py)
+
 - [`captcha_answer`](../bot/handlers/captcha.py#L19) `router.callback_query(F.data.startswith('cap:'))`
   → `app.captcha.answer`, `app.captcha.issue`, `app.guard.captcha_solved`, `app.gw.edit_message`, `app.repo.get_flood_state`, `app.repo.get_group`
 
 ## [bot/handlers/commands.py](../bot/handlers/commands.py)
+
 - [`normalize`](../bot/handlers/commands.py#L30)
   → `_welcome`, `app.gw.send_message`, `app.repo.get_group`, `owns_group`
 - [`show_id`](../bot/handlers/commands.py#L131) `router.message(Command('id'))`
@@ -29,6 +35,7 @@
   → `app.gw.edit_message`, `app.gw.send_ephemeral`, `app.member_actions.get`, `app.member_actions.pop`, `app.member_actions.set`, `app.ranks.of`, `app.ranks.required`, `app.repo.get_group`, `can_act_on`, `kb._btn`, `kb._kb`, `owns_group`
 
 ## [bot/handlers/common.py](../bot/handlers/common.py)
+
 - [`render_status`](../bot/handlers/common.py#L18)
   → `app.perms.bot_rights`, `app.repo.group_counts`, `app.repo.list_resources`, `app.repo.now`, `texts.status`
 - [`admin_groups`](../bot/handlers/common.py#L28)
@@ -47,6 +54,7 @@
   → `app.ranks.allowed`, `app.repo.get_group`, `owns_group`
 
 ## [bot/handlers/group.py](../bot/handlers/group.py)
+
 - [`anonymous_admin`](../bot/handlers/group.py#L86) `router.message(Command('setup', 'status', 'help'), lambda m: m.sender_chat is not None and m.sender_chat.id == m.chat.id)`
   → `app.gw.send_message`
 - [`group_setup`](../bot/handlers/group.py#L91) `router.message(Command('setup'), GroupAdmin())`
@@ -61,10 +69,12 @@
   → `app.speech.busy`, `app.speech.fits`, `app.speech.transcribe`, `message.bot.download`, `message.bot.send_message`, `texts.voice_text`
 
 ## [bot/handlers/inline.py](../bot/handlers/inline.py)
+
 - [`inline_help`](../bot/handlers/inline.py#L54) `router.inline_query()`
   → `_article`
 
 ## [bot/handlers/luna.py](../bot/handlers/luna.py)
+
 - [`_luna_home`](../bot/handlers/luna.py#L24)
   → `app.gw.edit_message`, `app.repo.luna_balance`, `kb.luna_menu`, `texts.luna_home`
 - [`luna_callback`](../bot/handlers/luna.py#L33) `router.callback_query(F.data.startswith('luna:'))`
@@ -74,6 +84,7 @@
   → `app.gw.send_message`, `app.repo.luna_balance`, `app.repo.luna_credit`, `kb.luna_menu`, `texts.luna_duplicate`, `texts.luna_paid`, `texts.luna_payment_reason`
 
 ## [bot/handlers/members.py](../bot/handlers/members.py)
+
 - [`on_chat_member`](../bot/handlers/members.py#L25) `router.chat_member()`
   → `_track_ban`, `app.perms.invalidate`, `app.repo.get_group`, `app.repo.groups_for_resource`, `app.subs.invalidate`, `owns_group`
 - [`on_my_chat_member`](../bot/handlers/members.py#L48) `router.my_chat_member()`
@@ -82,7 +93,9 @@
   → `_muted`, `app.repo.add_ban`, `app.repo.add_mute`, `app.repo.forget_member`, `app.repo.note_member`, `app.repo.remember_username`, `app.repo.remove_ban`, `app.repo.remove_mute`
 
 ## [bot/handlers/mention_all.py](../bot/handlers/mention_all.py)
+
 `MentionInput` · template, exclusion, allowed
+
 - [`_record`](../bot/handlers/mention_all.py#L104)
   → `_name`, `app.repo.add_mention_log`
 - [`mention_all`](../bot/handlers/mention_all.py#L122) `router.message(AllFilter())`
@@ -119,6 +132,7 @@
   → `_cancel_input`, `_resolve_user`, `_send_mention_panel`, `_state_group`, `app.perms.member`, `app.repo.get_group`, `app.repo.update_group`, `app.tidy.transient`, `require_group`, `state.clear`, `texts.error`, `texts.success`
 
 ## [bot/handlers/moderation.py](../bot/handlers/moderation.py)
+
 - [`bot_ads`](../bot/handlers/moderation.py#L54)
   → `app.ads.check`, `app.ads.seen.get`, `app.ads.seen.set`, `app.gw.delete_message`, `app.repo.get_group`, `app.repo.is_trusted`, `app.repo.record_ad_deletion`, `owns_group`
 - [`edited_message`](../bot/handlers/moderation.py#L94) `router.edited_message()`
@@ -165,7 +179,9 @@
   → `_journal`, `_name`, `_real_reply`, `_whisper`, `app.gw.delete_message`, `app.gw.send_message`, `app.ranks.staff`, `app.repo.has_started`, `app.reports.add`, `app.reports.allow`, `app.reports.get`, `kb.report_actions`, `texts.report_dm`, `texts.report_sent`
 
 ## [bot/handlers/multibots.py](../bot/handlers/multibots.py)
+
 `BotFlow` · token, confirm, search, retoken, retoken_confirm
+
 - [`_authorized`](../bot/handlers/multibots.py#L53)
   → `_private`
 - [`_edit`](../bot/handlers/multibots.py#L60)
@@ -232,7 +248,9 @@
   → `_authorized`, `_edit`, `_home_data`, `_owned_bot`, `app.confirmations.consume`, `state.clear`, `texts.bot_deleted`
 
 ## [bot/handlers/owner_panel.py](../bot/handlers/owner_panel.py)
+
 `OwnerSearch` · query
+
 - [`_authorized`](../bot/handlers/owner_panel.py#L54)
   → `is_developer`
 - [`_edit`](../bot/handlers/owner_panel.py#L69)
@@ -317,6 +335,7 @@
   → `app.tidy.transient`, `is_developer`
 
 ## [bot/handlers/panel.py](../bot/handlers/panel.py)
+
 - [`_authorized`](../bot/handlers/panel.py#L32)
   → `app.repo.get_group`, `can_configure`
 - [`_edit`](../bot/handlers/panel.py#L45)
@@ -343,6 +362,7 @@
   → `_authorized`, `_edit`, `_parse`, `app.repo.delete_resource`, `app.repo.get_group`, `app.repo.list_resources`, `kb.delete_resources`, `kb.resources_menu`, `require_group`, `texts.resources_view`
 
 ## [bot/handlers/perms.py](../bot/handlers/perms.py)
+
 - [`perms_command`](../bot/handlers/perms.py#L74) `router.message(PermsFilter())`
   → `_journal`, `_key_of`, `_tell`, `app.confirmations.set`, `app.gw.send_message`, `app.ranks.of`, `app.ranks.overrides`, `app.ranks.required`, `app.repo.get_group`, `app.tidy.transient`, `kb._btn`, `kb._kb`, `owns_group`, `texts.mod_rank_low`, `texts.perms_line`, `texts.perms_reset`, `texts.perms_set`, `texts.perms_table`
 - [`set_permission`](../bot/handlers/perms.py#L140)
@@ -353,7 +373,9 @@
   → `app.gw.edit_message`, `app.journal.write`, `app.ranks.of`, `app.ranks.overrides`, `app.ranks.required`, `kb._btn`, `kb._kb`, `texts.log_entry`
 
 ## [bot/handlers/private.py](../bot/handlers/private.py)
+
 `PanelInput` · resource, trusted, adallow, captcha, mute, journal
+
 - [`send_panel`](../bot/handlers/private.py#L62)
   → `app.gw.send_message`, `app.perms.bot_rights`, `app.repo.get_group`, `app.repo.list_resources`, `kb.panel`, `require_group`, `texts.panel`
 - [`_back_to_panel`](../bot/handlers/private.py#L71)
@@ -414,6 +436,7 @@
   → `app.gw.edit_message`, `kb._btn`, `kb._kb`
 
 ## [bot/handlers/punishment_panel.py](../bot/handlers/punishment_panel.py)
+
 - [`_auth`](../bot/handlers/punishment_panel.py#L43)
   → `app.repo.get_group`, `can_configure`
 - [`_edit`](../bot/handlers/punishment_panel.py#L56)
@@ -430,12 +453,14 @@
   → `_auth`, `_edit`, `_kind_view`, `_level_view`, `_save_level`, `app.repo.get_punishment_setting`, `app.repo.upsert_punishment_setting`
 
 ## [bot/handlers/reports.py](../bot/handlers/reports.py)
+
 - [`report_action`](../bot/handlers/reports.py#L29) `router.callback_query(F.data.startswith('rp:'))`
   → `_name`, `_refresh`, `app.gw.ban`, `app.gw.delete_message`, `app.gw.edit_message`, `app.gw.restrict`, `app.gw.send_message`, `app.journal.write`, `app.perms.bot_rights`, `app.perms.member`, `app.ranks.of`, `app.ranks.required`, `app.repo.add_ban`, `app.repo.add_mute`, `app.repo.add_punishment`, `app.repo.get_group`, `app.repo.now`, `app.reports.get`, `can_act_on`, `owns_group`, `texts.log_entry`, `texts.mod_bot_rights`, `texts.mod_done`, `texts.mod_rank_low`, `texts.report_dm`, `texts.report_resolved`
 - [`_refresh`](../bot/handlers/reports.py#L130)
   → `app.gw.edit_message`
 
 ## [bot/handlers/selfcare.py](../bot/handlers/selfcare.py)
+
 - [`_state`](../bot/handlers/selfcare.py#L108)
   → `app.perms.member`, `app.ranks.of`, `app.repo.active_bans`, `app.repo.active_mutes`, `app.repo.active_warns`, `app.repo.get_group`, `app.repo.is_trusted`, `app.repo.now`
 - [`_show_card`](../bot/handlers/selfcare.py#L124)
@@ -456,6 +481,7 @@
   → `_admin_kb`, `_admin_text`, `app.db_path.exists`, `app.gw.edit_message`, `is_developer`
 
 ## [bot/handlers/service.py](../bot/handlers/service.py)
+
 - [`ping`](../bot/handlers/service.py#L76) `router.message(PingFilter())`
   → `_pauses.get`, `_pauses.set`, `app.gw.send_message`, `app.ranks.of`, `app.repo.get_group`, `is_developer`, `owns_group`, `texts.ping`
 - [`backup_now`](../bot/handlers/service.py#L102) `router.message(BackupFilter())`

@@ -78,4 +78,4 @@ def inventory():
 
 if __name__ == "__main__":
     for name, generate in (("commands", catalog), ("features", inventory)):
-        Path(f"docs/{name}.md").write_text("\n".join(line.rstrip() for line in generate()).rstrip() + "\n")
+        Path(f"docs/{name}.md").write_text("\n".join(line.rstrip(" ") for line in generate()).rstrip() + "\n")
