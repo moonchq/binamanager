@@ -7,6 +7,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Protocol
 
 from aiogram import Bot
@@ -18,6 +19,7 @@ from aiogram.exceptions import (
     TelegramNetworkError,
     TelegramRetryAfter,
 )
+from aiogram.methods import BanChatMember, RestrictChatMember
 from aiogram.types import (
     ChatPermissions,
     EphemeralMessageParameters,
@@ -78,27 +80,38 @@ class Gateway(Protocol):
     async def unrestrict(self, chat_id: int, user_id: int) -> bool: ...
     async def ban(self, chat_id: int, user_id: int, until: int = 0) -> bool: ...
     async def unban(self, chat_id: int, user_id: int) -> bool: ...
-    async def send_ephemeral(self, chat_id: int, user_id: int, text: str,
-                             keyboard: InlineKeyboardMarkup | None = None) -> bool: ...
+    async def send_ephemeral(
+        self, chat_id: int, user_id: int, text: str, keyboard: InlineKeyboardMarkup | None = None
+    ) -> bool: ...
     async def list_admins(self, chat_id: int) -> list[AdminInfo]: ...
-    async def create_invite(self, chat_id: int, name: str, expire: int | None,
-                            member_limit: int | None = 1) -> str | None: ...
+    async def create_invite(
+        self, chat_id: int, name: str, expire: int | None, member_limit: int | None = 1
+    ) -> str | None: ...
     async def leave_chat(self, chat_id: int) -> bool: ...
     async def migrated_to(self, chat_id: int) -> int | None: ...
     async def sticker_set_title(self, name: str) -> str | None: ...
     async def download_file(self, file_id: str) -> bytes | None: ...
-    async def send_media(self, chat_id: int, kind: str, file_id: str,
-                         caption: str | None = None) -> int | None: ...
+    async def send_media(self, chat_id: int, kind: str, file_id: str, caption: str | None = None) -> int | None: ...
     async def get_member_count(self, chat_id: int) -> int | None: ...
 
 
 # Все права участника: так Telegram снимает ограничения (мут) полностью,
 # дальше действуют обычные права группы.
 FULL_PERMISSIONS = ChatPermissions(
-    can_send_messages=True, can_send_audios=True, can_send_documents=True, can_send_photos=True,
-    can_send_videos=True, can_send_video_notes=True, can_send_voice_notes=True, can_send_polls=True,
-    can_send_other_messages=True, can_add_web_page_previews=True, can_change_info=True,
-    can_invite_users=True, can_pin_messages=True, can_manage_topics=True,
+    can_send_messages=True,
+    can_send_audios=True,
+    can_send_documents=True,
+    can_send_photos=True,
+    can_send_videos=True,
+    can_send_video_notes=True,
+    can_send_voice_notes=True,
+    can_send_polls=True,
+    can_send_other_messages=True,
+    can_add_web_page_previews=True,
+    can_change_info=True,
+    can_invite_users=True,
+    can_pin_messages=True,
+    can_manage_topics=True,
 )
 
 
@@ -179,8 +192,9 @@ class AiogramGateway:
             log.debug("edit %s/%s: %s", chat_id, message_id, e.message)
             return False
 
-    async def create_invite(self, chat_id: int, name: str, expire: int | None,
-                            member_limit: int | None = 1) -> str | None:
+    async def create_invite(
+        self, chat_id: int, name: str, expire: int | None, member_limit: int | None = 1
+    ) -> str | None:
         """Ссылка-приглашение (нужно право «Пригласительные ссылки»). По умолчанию
         одноразовая; expire=None и member_limit=None — постоянная, без лимита."""
         try:
@@ -230,8 +244,7 @@ class AiogramGateway:
             log.warning("unbanChatMember %s/%s: %s", chat_id, user_id, e.message)
             return False
 
-    async def send_media(self, chat_id: int, kind: str, file_id: str,
-                         caption: str | None = None) -> int | None:
+    async def send_media(self, chat_id: int, kind: str, file_id: str, caption: str | None = None) -> int | None:
         """Отправить одно медиа по file_id (фото, видео, gif, голосовое, аудио,
         документ, стикер, кружок). Для стикера и кружка подпись не передаётся:
         Bot API не поддерживает caption у этих типов."""
@@ -261,12 +274,16 @@ class AiogramGateway:
             log.debug("getChatMemberCount %s: %s", chat_id, e.message)
             return None
 
-    async def send_ephemeral(self, chat_id: int, user_id: int, text: str,
-                             keyboard: InlineKeyboardMarkup | None = None) -> bool:
+    async def send_ephemeral(
+        self, chat_id: int, user_id: int, text: str, keyboard: InlineKeyboardMarkup | None = None
+    ) -> bool:
         """Сообщение в группе, которое видит только user_id; исчезает само."""
         try:
             await self.bot.send_message(
-                chat_id, text, parse_mode="HTML", disable_web_page_preview=True,
+                chat_id,
+                text,
+                parse_mode="HTML",
+                disable_web_page_preview=True,
                 reply_markup=keyboard,
                 ephemeral_message_parameters=EphemeralMessageParameters(receiver_user_id=user_id),
             )
@@ -284,9 +301,12 @@ class AiogramGateway:
             return []
         return [
             AdminInfo(
-                user_id=m.user.id, name=m.user.full_name or m.user.username or str(m.user.id),
-                is_bot=m.user.is_bot, status=str(m.status.value if hasattr(m.status, "value") else m.status),
-                is_anonymous=bool(getattr(m, "is_anonymous", False)), username=m.user.username,
+                user_id=m.user.id,
+                name=m.user.full_name or m.user.username or str(m.user.id),
+                is_bot=m.user.is_bot,
+                status=str(m.status.value if hasattr(m.status, "value") else m.status),
+                is_anonymous=bool(getattr(m, "is_anonymous", False)),
+                username=m.user.username,
             )
             for m in members
         ]
@@ -332,8 +352,25 @@ class RateLimitMiddleware(BaseRequestMiddleware):
                     return
                 await asyncio.sleep((1 - self._tokens) / self._rate)
 
+    @staticmethod
+    def _check_deadline(method):
+        # Bot API превращает слишком короткое ограничение в бессрочное.
+        if not isinstance(method, (BanChatMember, RestrictChatMember)):
+            return
+        until = method.until_date
+        if until is None or until == 0:
+            return
+        if isinstance(until, timedelta):
+            remaining = until.total_seconds()
+        else:
+            deadline = until.timestamp() if isinstance(until, datetime) else until
+            remaining = deadline - time.time()
+        if not 35 <= remaining <= 366 * 86400:
+            raise TelegramBadRequest(method=method, message="Срок ограничения вне безопасного диапазона")
+
     async def __call__(self, make_request, bot, method):
         await self._acquire()
+        self._check_deadline(method)
         try:
             return await make_request(bot, method)
         except TelegramRetryAfter as e:
@@ -342,7 +379,8 @@ class RateLimitMiddleware(BaseRequestMiddleware):
             log.warning("429 на %s, повтор через %ss", type(method).__name__, e.retry_after)
             await asyncio.sleep(e.retry_after)
         except TelegramNetworkError as e:
-            log.warning("Сетевая ошибка на %s: %s, повтор через 1с", type(method).__name__, e)
+            log.warning("Сетевая ошибка на %s: %s, повтор через 1с", type(method).__name__, type(e).__name__)
             await asyncio.sleep(1)
         await self._acquire()
+        self._check_deadline(method)
         return await make_request(bot, method)

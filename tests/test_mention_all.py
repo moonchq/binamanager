@@ -31,7 +31,7 @@ def test_parse():
 
 
 async def test_all_mentions_who_wrote(world):
-    session, app, feed, message = world
+    session, _app, feed, _message = world
     mention_all._paused._data.clear()
     people = list(range(500, 512))
     for uid in people:
@@ -49,7 +49,7 @@ async def test_all_mentions_who_wrote(world):
 
 
 async def test_left_member_is_not_called(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     mention_all._paused._data.clear()
     await app.repo.note_member(GROUP, 600, "Ушёл")
     await app.repo.note_member(GROUP, 601, "Остался")
@@ -60,11 +60,12 @@ async def test_left_member_is_not_called(world):
 
 
 async def test_member_cannot_and_perms_can_open(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     mention_all._paused._data.clear()
     await app.repo.note_member(GROUP, 601, "Кто-то")
     await feed(_group_msg(USER, "/all", 920))
     assert not any("зовёт всех" in t for t in _texts(session))
     await feed(_group_msg(ADMIN, "доступ все 1", 921))  # модераторы тоже могут
     from bot.services.ranks import Rank
+
     assert await app.ranks.required(GROUP, "all") == Rank.MODERATOR

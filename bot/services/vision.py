@@ -36,6 +36,7 @@ CONCURRENCY = 2
 
 def is_nsfw_scores(scores: dict, threshold: float = 0.5) -> bool:
     """Категории OpenAI: sexual — по порогу, sexual/minors — блок всегда."""
+
     def score(name: str) -> float:
         try:
             return float(scores.get(name) or 0)
@@ -54,8 +55,9 @@ class VisionModerator:
         self._sem = asyncio.Semaphore(CONCURRENCY)
         self._session: aiohttp.ClientSession | None = None
 
-    async def nsfw(self, key: str, data: bytes, kind: str, mime: str = "image/jpeg",
-                   duration: int | None = None) -> bool | None:
+    async def nsfw(
+        self, key: str, data: bytes, kind: str, mime: str = "image/jpeg", duration: int | None = None
+    ) -> bool | None:
         """True — 18+, False — чисто, None — проверить не удалось
         (нет ffmpeg, битый файл, ошибка API). None не кэшируется."""
         cached = self._cache.get(key)
@@ -85,19 +87,19 @@ class VisionModerator:
             return None
         payload = {
             "model": self.model,
-            "input": [{"type": "image_url", "image_url": {
-                "url": f"data:{mime};base64,{base64.b64encode(data).decode()}"}}],
+            "input": [
+                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(data).decode()}"}}
+            ],
         }
         if self._session is None or self._session.closed:
             self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT))
         try:
-            async with self._session.post(URL, json=payload,
-                                          headers={"Authorization": f"Bearer {self.api_key}"}) as r:
+            async with self._session.post(URL, json=payload, headers={"Authorization": f"Bearer {self.api_key}"}) as r:
                 if r.status != 200:
                     log.warning("Проверка 18+: OpenAI ответил %s", r.status)
                     return None
                 answer = await r.json(content_type=None)
-        except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+        except (TimeoutError, aiohttp.ClientError) as e:
             log.warning("Проверка 18+: %s", type(e).__name__)
             return None
         try:
@@ -125,15 +127,33 @@ async def _video_frames(data: bytes, duration: int | None) -> list[bytes]:
         src.write_bytes(data)
         for i, point in enumerate(points):
             out = Path(tmp) / f"frame{i}.jpg"
-            cmd = [ffmpeg, "-nostdin", "-v", "error", "-ss", f"{point:.2f}", "-i", str(src),
-                   "-frames:v", "1", "-vf", f"scale={FRAME_WIDTH}:-2", "-q:v", "3", str(out)]
+            cmd = [
+                ffmpeg,
+                "-nostdin",
+                "-v",
+                "error",
+                "-ss",
+                f"{point:.2f}",
+                "-i",
+                str(src),
+                "-frames:v",
+                "1",
+                "-vf",
+                f"scale={FRAME_WIDTH}:-2",
+                "-q:v",
+                "3",
+                str(out),
+            ]
             try:
                 proc = await asyncio.create_subprocess_exec(
-                    *cmd, stdin=asyncio.subprocess.DEVNULL,
-                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+                    *cmd,
+                    stdin=asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL,
+                )
                 try:
                     await asyncio.wait_for(proc.wait(), timeout=VIDEO_TIMEOUT)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     proc.kill()
                     await proc.wait()
                     continue

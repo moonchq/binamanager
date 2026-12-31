@@ -15,16 +15,25 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import Message, MessageOriginUser
 
+from .. import commands, help_docs, texts
 from .. import emoji as ce
-from .. import help_docs
 from .. import keyboards as kb
-from .. import texts
 from ..context import AppContext
 from ..services.captcha import Issue
+from ..services.moderation import parse as parse_command
 from ..services.permissions import missing_group_rights
 from ..services.resources import ResourceError, parse_identifier, resolve
-from ..services.moderation import parse as parse_command
-from .common import admin_groups, can_configure, connect_group, is_developer, is_group_owner, menu, render_status
+from .common import (
+    admin_groups,
+    can_configure,
+    connect_group,
+    is_developer,
+    is_group_owner,
+    menu,
+    owns_group,
+    render_status,
+    require_group,
+)
 
 log = logging.getLogger(__name__)
 router = Router(name="private")
@@ -44,15 +53,16 @@ def _group_id_from(payload: str, prefix: str) -> int | None:
     if not payload.startswith(prefix):
         return None
     try:
-        return int(payload[len(prefix):])
+        gid = int(payload[len(prefix) :])
+        return gid if -(2**52) < gid < 0 else None
     except ValueError:
         return None
 
 
 async def send_panel(app: AppContext, chat_id: int, gid: int) -> None:
-    group = await app.repo.get_group(gid)
+    group = require_group(await app.repo.get_group(gid))
     resources = await app.repo.list_resources(gid)
-    await app.gw.send_message(chat_id, texts.panel(group, resources), kb.panel(group))
+    await app.gw.send_message(chat_id, texts.panel(group, resources, await app.perms.bot_rights(gid)), kb.panel(group))
 
 
 PICKER_STATES = {PanelInput.resource.state, PanelInput.trusted.state, PanelInput.journal.state}
@@ -73,6 +83,8 @@ async def _back_to_panel(message: Message, app: AppContext, state: FSMContext, g
 # ---------- /start ----------
 @router.message(CommandStart())
 async def start(message: Message, command: CommandObject, app: AppContext, state: FSMContext) -> None:
+    if message.from_user is None:
+        return
     await state.clear()
     user_id = message.from_user.id
     await app.repo.mark_started(user_id, message.from_user.full_name, message.from_user.username)
@@ -81,6 +93,30 @@ async def start(message: Message, command: CommandObject, app: AppContext, state
     if (gid := _group_id_from(payload, "cap_")) is not None:
         await _start_captcha(app, gid, user_id)
         return
+    if payload.startswith("screen_"):
+        from .commands import PANELS
+
+        parts = payload.split("_")
+        if len(parts) != 3 or parts[1] not in PANELS.values() or not parts[2].lstrip("-").isdigit():
+            return
+        if len(parts[2]) > 17 or not parts[2].startswith("-") or not parts[2][1:].isdecimal():
+            return
+        gid = int(parts[2])
+        group = await app.repo.get_group(gid)
+        if not group or not await can_configure(app, gid, user_id):
+            await app.gw.send_message(user_id, texts.NOT_SETTINGS)
+            return
+        screens = {
+            "settings": (texts.settings_view, kb.panel_settings),
+            "spam": (texts.spam_view, kb.panel_spam),
+            "flood": (texts.flood_view, kb.flood_menu),
+        }
+        view, keyboard = screens[parts[1]]
+        from .panel import protection_view
+
+        text = await protection_view(app, group) if parts[1] == "spam" else view(group)
+        await app.gw.send_message(user_id, text, keyboard(group))
+        return
     if payload == "setup":
         await my_groups(message, app, state)
         return
@@ -88,7 +124,7 @@ async def start(message: Message, command: CommandObject, app: AppContext, state
         await help_cmd(message, app, state)
         return
     if (gid := _group_id_from(payload, "a_")) is not None:
-        # /a в группе ведёт сюда: панель только для тех, кто может настраивать.
+        # /settings в группе ведёт сюда: панель только для тех, кто может настраивать.
         if await can_configure(app, gid, user_id):
             await send_panel(app, user_id, gid)
         else:
@@ -104,7 +140,7 @@ async def start(message: Message, command: CommandObject, app: AppContext, state
     shown = False
     for gid in group_ids:
         group = await app.repo.get_group(gid)
-        if group is None:
+        if group is None or not owns_group(app, group):
             continue
         resources = await app.repo.list_resources(gid)
         await app.gw.send_message(user_id, texts.welcome_group(group, resources))
@@ -122,7 +158,7 @@ async def _welcome(app: AppContext, user_id: int) -> None:
 
 async def _start_captcha(app: AppContext, group_id: int, user_id: int) -> None:
     group = await app.repo.get_group(group_id)
-    if group is None or await app.repo.get_flood_state(group_id, user_id) != "suspicious":
+    if group is None or not owns_group(app, group) or await app.repo.get_flood_state(group_id, user_id) != "suspicious":
         await app.tidy.anchor(user_id, texts.CAPTCHA_NOT_NEEDED, menu(app, user_id))
         return
     result = await app.captcha.issue(group_id, user_id, group.title, force=True)
@@ -148,19 +184,21 @@ async def cancel(message: Message, app: AppContext, state: FSMContext) -> None:
 async def help_cmd(message: Message, app: AppContext, state: FSMContext) -> None:
     await state.clear()
     await app.gw.send_message(
-        message.chat.id, texts.help_private(app.bot_username, app.help_url), kb.help_links(app.help_url, app.bot_username)
+        message.chat.id,
+        texts.help_private(app.bot_username, app.help_url),
+        kb.help_links(app.help_url, app.bot_username),
     )
 
 
 # Последний поисковый запрос для пагинации (по пользователю в личке).
-_HELP_QUERIES: dict[tuple[int, int], str] = {}
+_HELP_QUERIES: dict[tuple[int, int, int], str] = {}
 _MAX_HELP_QUERIES = 5000
 
 
-def _remember_help_query(chat_id: int, user_id: int, query: str) -> None:
+def _remember_help_query(bot_id: int, chat_id: int, user_id: int, query: str) -> None:
     if len(_HELP_QUERIES) >= _MAX_HELP_QUERIES:
         _HELP_QUERIES.clear()
-    _HELP_QUERIES[(chat_id, user_id)] = query
+    _HELP_QUERIES[(bot_id, chat_id, user_id)] = query
 
 
 @router.callback_query(F.data == "help:home")
@@ -169,7 +207,8 @@ async def help_home_cb(cb, app: AppContext) -> None:
         await cb.answer(texts.HELP_ONLY_PRIVATE, show_alert=True)
         return
     await app.gw.edit_message(
-        cb.message.chat.id, cb.message.message_id,
+        cb.message.chat.id,
+        cb.message.message_id,
         texts.help_private(app.bot_username, app.help_url),
         kb.help_links(app.help_url, app.bot_username),
     )
@@ -182,7 +221,9 @@ async def help_menu_cb(cb, app: AppContext) -> None:
         await cb.answer(texts.HELP_ONLY_PRIVATE, show_alert=True)
         return
     await app.gw.edit_message(
-        cb.message.chat.id, cb.message.message_id, texts.help_menu(),
+        cb.message.chat.id,
+        cb.message.message_id,
+        texts.help_menu(),
         kb.help_sections_kb(help_docs.SECTIONS),
     )
     await cb.answer()
@@ -203,7 +244,9 @@ async def help_section_cb(cb, app: AppContext) -> None:
         return
     prev, nxt = help_docs.section_neighbors(key)
     await app.gw.edit_message(
-        cb.message.chat.id, cb.message.message_id, texts.help_section(section),
+        cb.message.chat.id,
+        cb.message.message_id,
+        texts.help_section(section),
         kb.help_section_kb(prev.key if prev else None, nxt.key if nxt else None),
     )
     await cb.answer()
@@ -217,7 +260,7 @@ async def help_page_cb(cb, app: AppContext) -> None:
     if cb.message.chat.type != "private":
         await cb.answer(texts.HELP_ONLY_PRIVATE, show_alert=True)
         return
-    query = _HELP_QUERIES.get((cb.message.chat.id, cb.from_user.id))
+    query = _HELP_QUERIES.get((app.gw.bot_id, cb.message.chat.id, cb.from_user.id))
     if not query:
         await cb.answer(texts.HELP_SEARCH_EXPIRED, show_alert=True)
         return
@@ -228,7 +271,9 @@ async def help_page_cb(cb, app: AppContext) -> None:
     found = help_docs.search_all(query)
     page, pages = texts.help_page_meta(len(found), page)
     await app.gw.edit_message(
-        cb.message.chat.id, cb.message.message_id, texts.help_results(query, found, page=page),
+        cb.message.chat.id,
+        cb.message.message_id,
+        texts.help_results(query, found, page=page),
         kb.help_results_kb(page, pages),
     )
     await cb.answer()
@@ -245,8 +290,8 @@ async def home_button(cb, app: AppContext, state: FSMContext) -> None:
     # только inline). Убираем старое inline-сообщение и присылаем новое с меню.
     try:
         await app.gw.delete_message(chat_id, cb.message.message_id)
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        log.warning("event=secondary_operation_failed error_code=%s", type(exc).__name__)
     await app.gw.send_message(chat_id, texts.welcome_generic(app.bot_username), menu(app, cb.from_user.id))
     await cb.answer()
 
@@ -254,10 +299,10 @@ async def home_button(cb, app: AppContext, state: FSMContext) -> None:
 @router.message(Command("buy"))
 @router.message(F.text.func(kb.menu_text(kb.BTN_BUY)))
 async def buy_luna(message: Message, app: AppContext, state: FSMContext) -> None:
+    if message.from_user is None:
+        return
     await state.clear()
-    await app.repo.mark_started(
-        message.from_user.id, message.from_user.full_name, message.from_user.username
-    )
+    await app.repo.mark_started(message.from_user.id, message.from_user.full_name, message.from_user.username)
     await app.gw.send_message(
         message.chat.id, texts.luna_home(await app.repo.luna_balance(message.from_user.id)), kb.luna_menu()
     )
@@ -265,8 +310,19 @@ async def buy_luna(message: Message, app: AppContext, state: FSMContext) -> None
 
 # ---------- поиск по справке: «помощь мут», «/help бан», «?реклама» ----------
 _SEARCH_PREFIXES = (
-    "/help ", "помощь ", "справка ", "поиск ", "поиск: ", "/поиск ", "найти ", "найди ",
-    "search ", "/search ", "find ", "/find ", "?",
+    "/help ",
+    "помощь ",
+    "справка ",
+    "поиск ",
+    "поиск: ",
+    "/поиск ",
+    "найти ",
+    "найди ",
+    "search ",
+    "/search ",
+    "find ",
+    "/find ",
+    "?",
 )
 
 
@@ -274,7 +330,7 @@ def _search_query(text: str | None) -> str | None:
     low = (text or "").strip().lower()
     for prefix in _SEARCH_PREFIXES:
         if low.startswith(prefix) and len(low) > len(prefix):
-            return text.strip()[len(prefix):].strip()
+            return (text or "").strip()[len(prefix) :].strip()
     return None
 
 
@@ -291,44 +347,58 @@ def _hint_query(text: str | None) -> str | None:
 
 @router.message(F.text.func(_hint_query))
 async def command_hint(message: Message, app: AppContext) -> None:
-    key = _hint_query(message.text)
-    section = help_docs.BY_KEY[key]
-    prev, nxt = help_docs.section_neighbors(key)
-    rows = []
-    if message.chat.type == "private":
-        rows = [[b for b in row] for row in
-                kb.help_section_kb(prev.key if prev else None, nxt.key if nxt else None).inline_keyboard]
-        rows.append([kb._btn("Полная справка", ce.LIST, url=app.help_url)] if app.help_url else
-                    [kb._btn("Поиск в любом чате", ce.LIST, switch_inline_query_current_chat="")])
-        markup = kb._kb(rows)
-    else:
-        markup = kb.help_links(app.help_url, app.bot_username)
-    await app.gw.send_message(message.chat.id, texts.help_section(section), markup)
+    cmd = parse_command(message.text, app.bot_username)
+    if cmd is None:
+        return
+    section = help_docs.BY_ACTION[cmd.action]
+    spec = commands.BY_NAME[cmd.action]
+    await app.gw.send_message(
+        message.chat.id,
+        f"<h4>{section.title}</h4><p>{spec.description}<br>Пример · <code>{commands.example(spec)}</code></p>",
+        kb._kb([[kb._btn("Подробнее", ce.INFO, callback_data=f"command:{spec.name}")]]),
+    )
 
 
 @router.message(F.text.func(_search_query))
 async def help_search(message: Message, app: AppContext) -> None:
-    query = _search_query(message.text) or ""
+    if message.from_user is None:
+        return
+    query = (_search_query(message.text) or "")[:160]
     found = help_docs.search_all(query)
+    direct = commands.find(query)
+    if direct and not direct.owner_only and message.chat.type == "private":
+        section = found[0] if found else None
+        title = section.title if section and direct.name in section.actions else direct.description
+        from ..rich import esc
+
+        await app.gw.send_message(
+            message.chat.id, f"<h4>{esc(title)}</h4><p>{commands.card(direct)}</p>", catalog_card_kb(direct)
+        )
+        return
     page, pages = texts.help_page_meta(len(found), 0)
-    _remember_help_query(message.chat.id, message.from_user.id, query)
+    _remember_help_query(app.gw.bot_id, message.chat.id, message.from_user.id, query)
     if message.chat.type == "private":
         markup = kb.help_results_kb(page, pages)
     else:
-        markup = kb.help_links(app.help_url, app.bot_username)
-    await app.gw.send_message(
-        message.chat.id, texts.help_results(query, found, page=page), markup
-    )
+        markup = kb._kb([[kb._btn("Помощь в личке", ce.INFO, url=f"https://t.me/{app.bot_username}?start=help")]])
+    await app.gw.send_message(message.chat.id, texts.help_results(query, found, page=page), markup)
 
 
 @router.message(F.text.func(kb.menu_text(kb.BTN_GROUPS)))
 @router.message(Command("setup"))
 async def my_groups(message: Message, app: AppContext, state: FSMContext) -> None:
+    if message.from_user is None:
+        return
     await state.clear()
-    await app.repo.mark_started(
-        message.from_user.id, message.from_user.full_name, message.from_user.username
-    )
+    await app.repo.mark_started(message.from_user.id, message.from_user.full_name, message.from_user.username)
     groups = await admin_groups(app, message.from_user.id)
+    if (message.text or "").startswith("/setup "):
+        query = (message.text or "")[7:].strip().casefold()[:128]
+        groups = [g for g in groups if query in g.title.casefold() or query == str(g.chat_id)]
+        if not groups:
+            await app.gw.send_message(message.chat.id, "Среди доступных групп совпадений нет.", kb.to_groups())
+            return
+        await state.update_data(group_query=query)
     if is_developer(app, message.from_user.id) and len(groups) < len(await app.repo.list_groups()):
         # Владелец бота — обычный участник: в части групп у него нет ранга для настроек.
         await app.gw.send_message(message.chat.id, texts.SELF_SETUP_HINT)
@@ -338,12 +408,18 @@ async def my_groups(message: Message, app: AppContext, state: FSMContext) -> Non
     if len(groups) == 1:
         await send_panel(app, message.chat.id, groups[0].chat_id)
         return
-    await app.gw.send_message(message.chat.id, texts.choose_group(), kb.groups(groups))
+    await app.gw.send_message(
+        message.chat.id,
+        f"Мои группы · {len(groups)}\nПоиск · /setup название или ID",
+        kb.groups(groups, username=app.bot_username),
+    )
 
 
 @router.message(F.text.func(kb.menu_text(kb.BTN_STATUS)))
 @router.message(Command("status"))
 async def status(message: Message, app: AppContext, state: FSMContext) -> None:
+    if message.from_user is None:
+        return
     await state.clear()
     groups = await admin_groups(app, message.from_user.id)
     if not groups:
@@ -356,6 +432,8 @@ async def status(message: Message, app: AppContext, state: FSMContext) -> None:
 # ---------- выбор чата встроенным окном Telegram ----------
 @router.message(F.chat_shared)
 async def chat_shared(message: Message, app: AppContext, state: FSMContext, bot: Bot) -> None:
+    if message.from_user is None or message.chat_shared is None:
+        return
     shared = message.chat_shared
     user_id = message.from_user.id
 
@@ -403,6 +481,8 @@ async def chat_shared(message: Message, app: AppContext, state: FSMContext, bot:
 
 @router.message(F.users_shared)
 async def users_shared(message: Message, app: AppContext, state: FSMContext) -> None:
+    if message.from_user is None or message.users_shared is None:
+        return
     if await state.get_state() != PanelInput.trusted.state:
         await app.tidy.transient(message.chat.id, texts.NOT_IN_INPUT)
         return
@@ -423,6 +503,8 @@ async def users_shared(message: Message, app: AppContext, state: FSMContext) -> 
 # ---------- ввод значений из панели ----------
 async def _target_group(message: Message, app: AppContext, state: FSMContext) -> int | None:
     """ID группы из состояния, если пользователю всё ещё доступны её настройки."""
+    if message.from_user is None:
+        return None
     gid = (await state.get_data()).get("group_id")
     if gid is None or not await can_configure(app, gid, message.from_user.id):
         picker = await state.get_state() in PICKER_STATES
@@ -439,7 +521,7 @@ async def _set_journal(message: Message, app: AppContext, state: FSMContext, log
     gid = await _target_group(message, app, state)
     if gid is None:
         return
-    group = await app.repo.get_group(gid)
+    group = require_group(await app.repo.get_group(gid))
     # Пробная запись: заодно проверяем, что бот может писать в этот чат.
     if await app.gw.send_message(log_chat_id, texts.journal_test(group.title)) is None:
         await app.tidy.transient(message.chat.id, texts.error(texts.JOURNAL_FAILED), delay=8)
@@ -450,6 +532,8 @@ async def _set_journal(message: Message, app: AppContext, state: FSMContext, log
 
 
 async def _add_resource(message: Message, app: AppContext, state: FSMContext, bot: Bot, ident: int | str) -> None:
+    if message.from_user is None:
+        return
     gid = await _target_group(message, app, state)
     if gid is None:
         return
@@ -475,6 +559,8 @@ async def input_resource(message: Message, app: AppContext, state: FSMContext, b
 
 @router.message(PanelInput.adallow)
 async def input_adallow(message: Message, app: AppContext, state: FSMContext) -> None:
+    if message.from_user is None:
+        return
     gid = await _target_group(message, app, state)
     if gid is None:
         return
@@ -482,9 +568,10 @@ async def input_adallow(message: Message, app: AppContext, state: FSMContext) ->
         await state.clear()
         return
     values = (message.text or "").split()
-    if values != ["0"] and (not 1 <= len(values) <= 100 or any(
-            not v.isascii() or not v.isdecimal() or len(v) > 16 or not 0 < int(v) < 2**52
-            for v in values)):
+    if values != ["0"] and (
+        not 1 <= len(values) <= 100
+        or any(not v.isascii() or not v.isdecimal() or len(v) > 16 or not 0 < int(v) < 2**52 for v in values)
+    ):
         await app.tidy.transient(message.chat.id, "Нужны числовые ID ботов через пробел или 0.")
         return
     ids = "" if values == ["0"] else " ".join(dict.fromkeys(str(int(v)) for v in values))
@@ -494,6 +581,8 @@ async def input_adallow(message: Message, app: AppContext, state: FSMContext) ->
 
 @router.message(PanelInput.trusted)
 async def input_trusted(message: Message, app: AppContext, state: FSMContext) -> None:
+    if message.from_user is None:
+        return
     gid = await _target_group(message, app, state)
     if gid is None:
         return
@@ -508,7 +597,7 @@ async def input_trusted(message: Message, app: AppContext, state: FSMContext) ->
             delay=8,
         )
         return
-    elif (message.text or "").strip().isdigit():
+    elif message.text and message.text.strip().isdecimal() and len(message.text.strip()) <= 16:
         user_id = int(message.text.strip())
     if not user_id:
         await app.tidy.transient(message.chat.id, texts.PICK_TRUSTED, delay=8)
@@ -547,11 +636,11 @@ async def input_captcha(message: Message, app: AppContext, state: FSMContext) ->
     gid = await _target_group(message, app, state)
     if gid is None:
         return
-    group = await app.repo.get_group(gid)
+    group = require_group(await app.repo.get_group(gid))
     values = _two_ints(message.text)
     problem = validate_captcha(group, *values) if values else texts.ASK_CAPTCHA_NUMBERS
-    if problem:
-        await app.tidy.transient(message.chat.id, texts.error(problem), delay=8)
+    if problem or values is None:
+        await app.tidy.transient(message.chat.id, texts.error(problem or texts.ASK_CAPTCHA_NUMBERS), delay=8)
         return
     await app.repo.update_group(gid, captcha_threshold=values[0], flood_window=values[1])
     await _back_to_panel(message, app, state, gid, texts.CAPTCHA_SAVED)
@@ -562,11 +651,99 @@ async def input_mute(message: Message, app: AppContext, state: FSMContext) -> No
     gid = await _target_group(message, app, state)
     if gid is None:
         return
-    group = await app.repo.get_group(gid)
+    group = require_group(await app.repo.get_group(gid))
     values = _two_ints(message.text)
     problem = validate_mute(group, *values) if values else texts.ASK_MUTE_NUMBERS
-    if problem:
-        await app.tidy.transient(message.chat.id, texts.error(problem), delay=8)
+    if problem or values is None:
+        await app.tidy.transient(message.chat.id, texts.error(problem or texts.ASK_MUTE_NUMBERS), delay=8)
         return
     await app.repo.update_group(gid, mute_threshold=values[0], mute_minutes=values[1])
     await _back_to_panel(message, app, state, gid, texts.MUTE_SAVED)
+
+
+def catalog_card_kb(spec, source=""):
+    page = commands.PUBLIC.index(spec) // 8
+    section = help_docs.BY_ACTION.get(spec.name) or help_docs.BY_KEY.get(help_docs.TOPICS.get(spec.name, spec.name))
+    suffix = f":{source}" if source else ""
+    row = [kb._btn("Все алиасы", callback_data=f"aliases:{spec.name}{suffix}")]
+    if section:
+        row.append(kb._btn("Подробнее", callback_data=f"hs:{section.key}"))
+    return kb._kb(
+        [
+            row,
+            [
+                kb._btn("Назад", callback_data=f"category:{source}" if source else f"catalog:{page}"),
+                kb._btn("Меню", callback_data="home:show"),
+            ],
+        ]
+    )
+
+
+@router.callback_query(F.data.regexp(r"^(catalog|command|aliases):"))
+async def catalog(cb, app: AppContext):
+    if not cb.message or cb.message.chat.type != "private":
+        await cb.answer(texts.HELP_ONLY_PRIVATE, show_alert=True)
+        return
+    mode, key = cb.data.split(":", 1)
+    key, _, source = key.partition(":")
+    if source and source not in commands.CATEGORIES:
+        await cb.answer(texts.HELP_SECTION_MISSING)
+        return
+    if mode == "catalog" and key.isdecimal() and len(key) < 4:
+        page = int(key)
+        items = commands.PUBLIC[page * 8 : page * 8 + 8]
+        if not items:
+            await cb.answer(texts.HELP_SECTION_MISSING)
+            return
+        text = f"<h4>Команды · {page + 1}/{(len(commands.PUBLIC) + 7) // 8}</h4>" + "".join(
+            f"<p><code>/{c.name}</code> · {c.description}</p>" for c in items
+        )
+        buttons = [kb._btn("/" + c.name, callback_data="command:" + c.name) for c in items]
+        rows = [buttons[i : i + 2] for i in range(0, len(buttons), 2)]
+        arrows = []
+        if page:
+            arrows.append(kb._btn("‹", callback_data=f"catalog:{page - 1}"))
+        if (page + 1) * 8 < len(commands.PUBLIC):
+            arrows.append(kb._btn("›", callback_data=f"catalog:{page + 1}"))
+        rows += [arrows, [kb._btn("Назад", callback_data="help:home"), kb._btn("Меню", callback_data="home:show")]]
+        markup = kb._kb(rows)
+    else:
+        spec = commands.BY_NAME.get(key)
+        if not spec or spec.owner_only:
+            await cb.answer(texts.HELP_SECTION_MISSING)
+            return
+        text = "<h4>Команда</h4><p>" + commands.card(spec, mode == "aliases") + "</p>"
+        suffix = f":{source}" if source else ""
+        markup = (
+            catalog_card_kb(spec, source)
+            if mode == "command"
+            else kb._kb(
+                [
+                    [
+                        kb._btn("Назад", callback_data=f"command:{spec.name}{suffix}"),
+                        kb._btn("Меню", callback_data="home:show"),
+                    ]
+                ]
+            )
+        )
+    await app.gw.edit_message(cb.message.chat.id, cb.message.message_id, text, markup)
+    await cb.answer()
+
+
+@router.callback_query(F.data.startswith("category:"))
+async def help_category(cb, app: AppContext):
+    key = cb.data.partition(":")[2]
+    if not cb.message or cb.message.chat.type != "private" or key not in commands.CATEGORIES:
+        await cb.answer(texts.HELP_SECTION_MISSING)
+        return
+    specs = [s for s in commands.PUBLIC if s.category == key]
+    buttons = [kb._btn("/" + s.name, callback_data=f"command:{s.name}:{key}") for s in specs]
+    rows = [buttons[i : i + 2] for i in range(0, len(buttons), 2)]
+    rows.append(
+        [kb._btn("Назад", ce.BACK, callback_data="help:home"), kb._btn("Меню", ce.GEAR, callback_data="home:show")]
+    )
+    body = "".join(f"<p><code>/{s.name}</code> · {s.description}</p>" for s in specs)
+    await app.gw.edit_message(
+        cb.message.chat.id, cb.message.message_id, f"<h4>{commands.CATEGORIES[key]}</h4>" + body, kb._kb(rows)
+    )
+    await cb.answer()

@@ -21,19 +21,77 @@ world = test_e2e.world  # общая фикстура
 
 # ---------- распознавание ----------
 def test_mat_found_and_masked_words():
-    for text in ("пиздец", "заебал", "ну бля", "нахуй", "х у й", "xуй", "х*й", "ёб твою", "fuck it",
-                 "сука", "сучка", "сучий", "пидор", "пидарас", "педик", "гандон", "мудак", "мудила",
-                 "долбоёб", "далбаёб", "залупа", "херня", "ебанутый", "уёбок", "распиздяй",
-                 "suka", "sukа", "сyка", "cyka", "pizdec", "blyat", "pidor", "dolboeb", "f*ck",
-                 "с*ка", "пизд*ц", "бл*ть"):
+    for text in (
+        "пиздец",
+        "заебал",
+        "ну бля",
+        "нахуй",
+        "х у й",
+        "xуй",
+        "х*й",
+        "ёб твою",
+        "fuck it",
+        "сука",
+        "сучка",
+        "сучий",
+        "пидор",
+        "пидарас",
+        "педик",
+        "гандон",
+        "мудак",
+        "мудила",
+        "долбоёб",
+        "далбаёб",
+        "залупа",
+        "херня",
+        "ебанутый",
+        "уёбок",
+        "распиздяй",
+        "suka",
+        "sukа",
+        "сyка",
+        "cyka",
+        "pizdec",
+        "blyat",
+        "pidor",
+        "dolboeb",
+        "f*ck",
+        "с*ка",
+        "пизд*ц",
+        "бл*ть",
+    ):
         assert mat_word(text), text
 
 
 def test_ordinary_words_are_not_mat():
-    for text in ("небо", "хлеб", "ребёнок", "команда", "застрахуй машину", "оскорбление", "рубля",
-                 "бляха ремня", "хулиган", "употреблять", "учебник", "сабля", "я и ты",
-                 "себя", "люби себя", "веб-сайт", "педикюр", "педикулёз", "сукно", "сучок",
-                 "херсон", "херувим", "мудрость", "два рубля", "колебание", "скребок"):
+    for text in (
+        "небо",
+        "хлеб",
+        "ребёнок",
+        "команда",
+        "застрахуй машину",
+        "оскорбление",
+        "рубля",
+        "бляха ремня",
+        "хулиган",
+        "употреблять",
+        "учебник",
+        "сабля",
+        "я и ты",
+        "себя",
+        "люби себя",
+        "веб-сайт",
+        "педикюр",
+        "педикулёз",
+        "сукно",
+        "сучок",
+        "херсон",
+        "херувим",
+        "мудрость",
+        "два рубля",
+        "колебание",
+        "скребок",
+    ):
         assert mat_word(text) is None, text
 
 
@@ -52,25 +110,41 @@ def test_nsfw_text_and_sites():
 
 def test_media_metadata_is_checked():
     msg = Message(
-        message_id=1, date=dt.datetime.now(), chat=Chat(id=GROUP, type="supergroup"),
+        message_id=1,
+        date=dt.datetime.now(),
+        chat=Chat(id=GROUP, type="supergroup"),
         from_user=User(id=USER, is_bot=False, first_name="u"),
-        video=Video(file_id="v", file_unique_id="vu", width=1, height=1, duration=1,
-                    file_name="porn_video.mp4"))
+        video=Video(file_id="v", file_unique_id="vu", width=1, height=1, duration=1, file_name="porn_video.mp4"),
+    )
     assert nsfw_reason(message_text(msg)).startswith("porn")
     # Фото без подписи: метаданных, по которым можно понять содержание, нет.
     photo = Message(
-        message_id=2, date=dt.datetime.now(), chat=Chat(id=GROUP, type="supergroup"),
+        message_id=2,
+        date=dt.datetime.now(),
+        chat=Chat(id=GROUP, type="supergroup"),
         from_user=User(id=USER, is_bot=False, first_name="u"),
-        photo=[PhotoSize(file_id="p", file_unique_id="pu", width=1, height=1)])
+        photo=[PhotoSize(file_id="p", file_unique_id="pu", width=1, height=1)],
+    )
     assert nsfw_reason(message_text(photo)) is None
 
 
 def test_video_sticker_has_no_duration_field():
     msg = Message(
-        message_id=3, date=dt.datetime.now(), chat=Chat(id=GROUP, type="supergroup"),
+        message_id=3,
+        date=dt.datetime.now(),
+        chat=Chat(id=GROUP, type="supergroup"),
         from_user=User(id=USER, is_bot=False, first_name="u"),
-        sticker=Sticker(file_id="s", file_unique_id="su", type="regular", width=512, height=512,
-                        is_animated=False, is_video=True, set_name="porn_pack"))
+        sticker=Sticker(
+            file_id="s",
+            file_unique_id="su",
+            type="regular",
+            width=512,
+            height=512,
+            is_animated=False,
+            is_video=True,
+            set_name="porn_pack",
+        ),
+    )
     # У Sticker в Bot API нет duration: не должно быть AttributeError.
     assert media_info(msg) == ("s", "su", "video", "video/webm", None)
     assert nsfw_reason(message_text(msg)).startswith("porn")
@@ -79,19 +153,35 @@ def test_video_sticker_has_no_duration_field():
 def test_animated_sticker_uses_thumbnail_and_media_has_fallback():
     thumb = PhotoSize(file_id="th", file_unique_id="thu", width=32, height=32)
     msg = Message(
-        message_id=4, date=dt.datetime.now(), chat=Chat(id=GROUP, type="supergroup"),
+        message_id=4,
+        date=dt.datetime.now(),
+        chat=Chat(id=GROUP, type="supergroup"),
         from_user=User(id=USER, is_bot=False, first_name="u"),
-        sticker=Sticker(file_id="a", file_unique_id="au", type="regular", width=512, height=512,
-                        is_animated=True, is_video=False, thumbnail=thumb))
+        sticker=Sticker(
+            file_id="a",
+            file_unique_id="au",
+            type="regular",
+            width=512,
+            height=512,
+            is_animated=True,
+            is_video=False,
+            thumbnail=thumb,
+        ),
+    )
     # .tgs-анимацию ffmpeg не читает — проверяем статичное превью Telegram.
     assert media_info(msg) == ("th", "thu", "image", "image/webp", None)
     assert media_thumbnail(msg) == ("th", "thu")
 
-    video = Video(file_id="v", file_unique_id="vu", width=10, height=10, duration=2,
-                  mime_type="video/mp4", thumbnail=thumb)
+    video = Video(
+        file_id="v", file_unique_id="vu", width=10, height=10, duration=2, mime_type="video/mp4", thumbnail=thumb
+    )
     video_msg = Message(
-        message_id=5, date=dt.datetime.now(), chat=Chat(id=GROUP, type="supergroup"),
-        from_user=User(id=USER, is_bot=False, first_name="u"), video=video)
+        message_id=5,
+        date=dt.datetime.now(),
+        chat=Chat(id=GROUP, type="supergroup"),
+        from_user=User(id=USER, is_bot=False, first_name="u"),
+        video=video,
+    )
     assert media_info(video_msg) == ("v", "vu", "video", "video/mp4", 2)
     assert media_thumbnail(video_msg) == ("th", "thu")
 
@@ -151,14 +241,19 @@ async def test_unsubscribed_gets_subscription_notice_not_mat(env):
 
 # ---------- панель ----------
 def _cb(data: str, cid: str) -> dict:
-    return {"callback_query": CallbackQuery(
-        id=cid, from_user=User(id=ADMIN, is_bot=False, first_name="Админ"), chat_instance="x", data=data,
-        message=Message(message_id=1, date=dt.datetime.now(), chat=Chat(id=ADMIN, type="private")),
-    )}
+    return {
+        "callback_query": CallbackQuery(
+            id=cid,
+            from_user=User(id=ADMIN, is_bot=False, first_name="Админ"),
+            chat_instance="x",
+            data=data,
+            message=Message(message_id=1, date=dt.datetime.now(), chat=Chat(id=ADMIN, type="private")),
+        )
+    }
 
 
 async def test_panel_toggles(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     await feed(_cb(f"pa:{GROUP}:tmat", "c1"))
     await feed(_cb(f"pa:{GROUP}:tnsfw", "c2"))
     group = await app.repo.get_group(GROUP)
@@ -187,20 +282,25 @@ class FakeSpeech:
 
 
 def _voice(user_id: int, mid: int, duration: int = 5) -> dict:
-    return {"message": Message(
-        message_id=mid, date=dt.datetime.now(), chat=Chat(id=GROUP, type="supergroup", title="Группа"),
-        from_user=User(id=user_id, is_bot=False, first_name="Вася"),
-        voice=Voice(file_id="f1", file_unique_id="u1", duration=duration),
-    )}
+    return {
+        "message": Message(
+            message_id=mid,
+            date=dt.datetime.now(),
+            chat=Chat(id=GROUP, type="supergroup", title="Группа"),
+            from_user=User(id=user_id, is_bot=False, first_name="Вася"),
+            voice=Voice(file_id="f1", file_unique_id="u1", duration=duration),
+        )
+    }
 
 
 async def _run_voice(world, text, duration=5, enabled=True, mat=False):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     session.statuses[(CHANNEL, USER)] = "member"
     app.speech = FakeSpeech(text)
 
     async def download(file, destination=None, **kw):
         destination.write(b"OggS")
+
     app.gw.bot.download = download
     await app.repo.update_group(GROUP, voice_text_enabled=enabled, mat_enabled=mat)
     await feed(_voice(USER, 900, duration))
@@ -210,14 +310,14 @@ async def _run_voice(world, text, duration=5, enabled=True, mat=False):
 
 
 async def test_voice_is_transcribed_as_reply(world):
-    app, replies = await _run_voice(world, "привет всем")
+    _app, replies = await _run_voice(world, "привет всем")
     assert len(replies) == 1
     assert replies[0].reply_parameters.message_id == 900
     assert "привет всем" in replies[0].text and "<blockquote expandable>" in replies[0].text
 
 
 async def test_voice_mat_is_masked_when_filter_on(world):
-    app, replies = await _run_voice(world, "ну бля", mat=True)
+    _app, replies = await _run_voice(world, "ну бля", mat=True)
     assert "б**" in replies[0].text and "бля" not in replies[0].text
 
 
@@ -232,7 +332,7 @@ async def test_voice_too_long_is_skipped(world):
 
 
 async def test_deleted_voice_is_not_transcribed(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     app.speech = FakeSpeech("текст")
     await app.repo.update_group(GROUP, voice_text_enabled=True)
     await feed(_voice(USER, 901))  # не подписан — удаляется
@@ -245,6 +345,7 @@ async def test_speech_client_sends_form_and_reads_text():
     from aiohttp import web
 
     from bot.services.speech import SpeechToText
+
     got = {}
 
     async def handle(request):
@@ -288,13 +389,19 @@ async def test_edited_message_with_mat_is_deleted(world):
 
 # ---------- фото и видео: подпись проверяется, картинка — нет ----------
 def _media(user: int, **fields) -> dict:
-    return {"message": Message(
-        message_id=777, date=dt.datetime.now(), chat=Chat(id=GROUP, type="supergroup", title="Группа"),
-        from_user=User(id=user, is_bot=False, first_name="Вася"), **fields)}
+    return {
+        "message": Message(
+            message_id=777,
+            date=dt.datetime.now(),
+            chat=Chat(id=GROUP, type="supergroup", title="Группа"),
+            from_user=User(id=user, is_bot=False, first_name="Вася"),
+            **fields,
+        )
+    }
 
 
 async def test_nsfw_photo_and_video_captions_are_deleted(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     session.statuses[(CHANNEL, USER)] = "member"
     await app.repo.update_group(GROUP, nsfw_enabled=True)
     photo = [PhotoSize(file_id="p1", file_unique_id="pu1", width=10, height=10)]
@@ -318,8 +425,9 @@ class FakeVision:
         self.verdict = verdict
         self.calls: list[tuple[str, str]] = []
 
-    async def nsfw(self, key: str, data: bytes, kind: str, mime: str = "image/jpeg",
-                   duration: int | None = None) -> bool | None:
+    async def nsfw(
+        self, key: str, data: bytes, kind: str, mime: str = "image/jpeg", duration: int | None = None
+    ) -> bool | None:
         self.calls.append((key, kind))
         return self.verdict
 
@@ -329,8 +437,9 @@ class SequenceVision(FakeVision):
         super().__init__(None)
         self.verdicts = list(verdicts)
 
-    async def nsfw(self, key: str, data: bytes, kind: str, mime: str = "image/jpeg",
-                   duration: int | None = None) -> bool | None:
+    async def nsfw(
+        self, key: str, data: bytes, kind: str, mime: str = "image/jpeg", duration: int | None = None
+    ) -> bool | None:
         self.calls.append((key, kind))
         return self.verdicts[min(len(self.calls) - 1, len(self.verdicts) - 1)]
 
@@ -368,8 +477,9 @@ async def test_nsfw_video_is_checked_by_vision(env):
     vision = FakeVision(True)
     env.app.guard.vision = vision
 
-    verdict = await env.send(file_id="video1", file_unique_id="vu1", media_kind="video",
-                             media_mime="video/mp4", media_duration=2)
+    verdict = await env.send(
+        file_id="video1", file_unique_id="vu1", media_kind="video", media_mime="video/mp4", media_duration=2
+    )
 
     assert verdict is Verdict.BLOCKED_NSFW
     assert vision.calls == [("vu1", "video")]
@@ -383,8 +493,9 @@ async def test_nsfw_video_falls_back_to_thumbnail(env):
     vision = FakeVision(True)
     env.app.guard.vision = vision
 
-    verdict = await env.send(file_id="missing-video", file_unique_id="vu2", media_kind="video",
-                             thumb_file_id="thumb1", thumb_unique_id="tu1")
+    verdict = await env.send(
+        file_id="missing-video", file_unique_id="vu2", media_kind="video", thumb_file_id="thumb1", thumb_unique_id="tu1"
+    )
 
     assert verdict is Verdict.BLOCKED_NSFW
     # Видео скачать не удалось — проверяется превью как картинка.
@@ -400,8 +511,9 @@ async def test_nsfw_video_failure_then_thumbnail_nsfw(env):
     vision = SequenceVision([None, True])
     env.app.guard.vision = vision
 
-    verdict = await env.send(file_id="video2", file_unique_id="vu3", media_kind="video",
-                             thumb_file_id="thumb2", thumb_unique_id="tu2")
+    verdict = await env.send(
+        file_id="video2", file_unique_id="vu3", media_kind="video", thumb_file_id="thumb2", thumb_unique_id="tu2"
+    )
 
     assert verdict is Verdict.BLOCKED_NSFW
     assert vision.calls == [("vu3", "video"), ("tu2", "image")]
@@ -439,7 +551,6 @@ async def test_vision_failure_is_not_cached():
 
     async def failing_image(data, mime="image/jpeg"):
         calls.append(data)
-        return None
 
     vision = VisionModerator("key")
     vision._image = failing_image  # type: ignore[method-assign]
@@ -457,9 +568,21 @@ async def test_video_frames_are_extracted(tmp_path):
     if not shutil.which("ffmpeg"):
         return
     src = tmp_path / "sample.mp4"
-    subprocess.run(
-        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=64x64:d=2",
-         "-pix_fmt", "yuv420p", "-y", str(src)],
+    await asyncio.to_thread(
+        subprocess.run,
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=64x64:d=2",
+            "-pix_fmt",
+            "yuv420p",
+            "-y",
+            str(src),
+        ],
         check=True,
     )
     frames = await _video_frames(src.read_bytes(), 2)
@@ -475,9 +598,21 @@ async def test_vision_video_checks_extracted_frames(tmp_path):
     if not shutil.which("ffmpeg"):
         return
     src = tmp_path / "sample.mp4"
-    subprocess.run(
-        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=64x64:d=2",
-         "-pix_fmt", "yuv420p", "-y", str(src)],
+    await asyncio.to_thread(
+        subprocess.run,
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=64x64:d=2",
+            "-pix_fmt",
+            "yuv420p",
+            "-y",
+            str(src),
+        ],
         check=True,
     )
     calls = []
@@ -494,7 +629,7 @@ async def test_vision_video_checks_extracted_frames(tmp_path):
 
 
 async def test_photo_without_caption_is_checked_when_vision_on(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     session.statuses[(CHANNEL, USER)] = "member"
     await app.repo.update_group(GROUP, nsfw_enabled=True)
     app.vision = FakeVision(True)
@@ -513,7 +648,7 @@ async def test_photo_without_caption_is_checked_when_vision_on(world):
 
 
 async def test_video_and_animated_sticker_are_checked_from_message(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     session.statuses[(CHANNEL, USER)] = "member"
     await app.repo.update_group(GROUP, nsfw_enabled=True)
     app.vision = FakeVision(True)
@@ -525,15 +660,22 @@ async def test_video_and_animated_sticker_are_checked_from_message(world):
     app.gw.download_file = download  # type: ignore[method-assign]
     before = len(session.of(DeleteMessage))
 
-    video = Video(file_id="v3", file_unique_id="vu4", width=10, height=10, duration=2,
-                  mime_type="video/mp4")
+    video = Video(file_id="v3", file_unique_id="vu4", width=10, height=10, duration=2, mime_type="video/mp4")
     await feed(_media(USER, video=video))
     assert len(session.of(DeleteMessage)) == before + 1
     assert app.vision.calls[-1] == ("vu4", "video")
 
     thumb = PhotoSize(file_id="th3", file_unique_id="thu3", width=32, height=32)
-    sticker = Sticker(file_id="a3", file_unique_id="au3", type="regular", width=512, height=512,
-                      is_animated=True, is_video=False, thumbnail=thumb)
+    sticker = Sticker(
+        file_id="a3",
+        file_unique_id="au3",
+        type="regular",
+        width=512,
+        height=512,
+        is_animated=True,
+        is_video=False,
+        thumbnail=thumb,
+    )
     await feed(_media(USER, sticker=sticker))
     assert len(session.of(DeleteMessage)) == before + 2
     assert app.vision.calls[-1] == ("thu3", "image")

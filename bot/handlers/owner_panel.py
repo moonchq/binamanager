@@ -25,17 +25,14 @@ from ..context import AppContext
 from ..rich import esc
 from ..services.punishments import (
     ACTIONS,
-    MUTE_ACTIONS,
-    BAN_ACTIONS,
+    VIOLATIONS,
     Level,
     Rules,
     describe_level,
     dump_levels,
-    parse_levels,
     rules_from_setting,
-    VIOLATIONS,
 )
-from .common import owns_group, is_developer, is_main_bot
+from .common import is_developer, is_main_bot, owns_group, require_group
 
 log = logging.getLogger(__name__)
 router = Router(name="owner_panel")
@@ -70,6 +67,9 @@ async def _authorized(cb: CallbackQuery, app: AppContext) -> bool:
 
 
 async def _edit(cb: CallbackQuery, app: AppContext, text: str, markup) -> None:
+    if cb.message is None:
+        await cb.answer("Экран устарел. Откройте раздел заново.")
+        return
     await app.gw.edit_message(cb.message.chat.id, cb.message.message_id, text, markup)
 
 
@@ -83,7 +83,8 @@ async def can_configure(app: AppContext, gid: int, user_id: int) -> bool:
     Ограничиваемся принадлежностью группы текущему боту, чтобы даже владелец
     не мог адресовать действие группе персонального/соседнего бота.
     """
-    return owns_group(app, await app.repo.get_group(gid))
+    group = await app.repo.get_group(gid)
+    return group is not None and owns_group(app, group)
 
 
 async def _home_data(app: AppContext, user_id: int):
@@ -108,18 +109,18 @@ async def open_owner_hub(app: AppContext, chat_id: int, user_id: int, name: str 
 
 async def _render_home(cb: CallbackQuery, app: AppContext) -> None:
     groups, bots, balance, stats = await _home_data(app, cb.from_user.id)
-    await _edit(cb, app,
-                texts.owner_home(cb.from_user.full_name, len(groups), len(bots), balance,
-                                 stats, app.bot_username),
-                kb.owner_home_kb())
+    await _edit(
+        cb,
+        app,
+        texts.owner_home(cb.from_user.full_name, len(groups), len(bots), balance, stats, app.bot_username),
+        kb.owner_home_kb(),
+    )
 
 
 async def _render_groups(cb: CallbackQuery, app: AppContext, page: int = 0) -> None:
     groups = await _groups(app, cb.from_user.id)
     page = max(0, min(page, max(0, (len(groups) - 1) // 8)))
-    await _edit(
-        cb, app, texts.owner_groups_list(groups, page), kb.owner_groups_kb(groups, page)
-    )
+    await _edit(cb, app, texts.owner_groups_list(groups, page), kb.owner_groups_kb(groups, page))
 
 
 async def _render_group(cb: CallbackQuery, app: AppContext, gid: int) -> bool:
@@ -132,8 +133,7 @@ async def _render_group(cb: CallbackQuery, app: AppContext, gid: int) -> bool:
         return False
     trusted = await app.repo.count_trusted(gid)
     bots = len(await app.repo.list_bot_groups_by_group(gid))
-    await _edit(cb, app, texts.owner_group_hub(group, trusted, bots, bool(group.log_chat_id)),
-                kb.owner_group_kb(group))
+    await _edit(cb, app, texts.owner_group_hub(group, trusted, bots, bool(group.log_chat_id)), kb.owner_group_kb(group))
     return True
 
 
@@ -145,6 +145,7 @@ async def _render_section(cb: CallbackQuery, app: AppContext, field: str) -> Non
 
 def ce_icon(field: str):
     from .. import emoji as ce
+
     return {"mat": ce.STOP, "nsfw": ce.LOCK, "ads": ce.TRASH, "flood": ce.SHIELD}.get(field, ce.GEAR)
 
 
@@ -174,7 +175,7 @@ async def _render_punish(cb: CallbackQuery, app: AppContext, gid: int) -> bool:
     if not await can_configure(app, gid, cb.from_user.id):
         await cb.answer(texts.NOT_SETTINGS_SHORT, show_alert=True)
         return False
-    group = await app.repo.get_group(gid)
+    group = require_group(await app.repo.get_group(gid))
     rows = []
     for kind in KINDS_ORDER:
         rows.append((kind, VIOLATIONS[kind], _summary(await _rules(app, gid, kind))))
@@ -193,16 +194,16 @@ async def _render_kind(cb: CallbackQuery, app: AppContext, gid: int, kind: str) 
     if not await can_configure(app, gid, cb.from_user.id):
         await cb.answer(texts.NOT_SETTINGS_SHORT, show_alert=True)
         return False
-    group = await app.repo.get_group(gid)
+    group = require_group(await app.repo.get_group(gid))
     rules = await _rules(app, gid, kind)
     lines = []
     for n in range(1, max(len(rules.levels), 4) + 1):
         level = rules.level_for(n)
         lines.append(f"<tr><td>{n}</td><td>{describe_level(level)}</td></tr>")
     await _edit(
-        cb, app,
-        texts.owner_punish_kind(group, kind, VIOLATIONS[kind], "".join(lines),
-                                _reset_text(rules.reset_interval)),
+        cb,
+        app,
+        texts.owner_punish_kind(group, kind, VIOLATIONS[kind], "".join(lines), _reset_text(rules.reset_interval)),
         kb.punish_kind_kb(gid, kind),
     )
     return True
@@ -212,11 +213,15 @@ async def _render_level(cb: CallbackQuery, app: AppContext, gid: int, kind: str,
     if not await can_configure(app, gid, cb.from_user.id):
         await cb.answer(texts.NOT_SETTINGS_SHORT, show_alert=True)
         return False
-    group = await app.repo.get_group(gid)
+    group = require_group(await app.repo.get_group(gid))
     rules = await _rules(app, gid, kind)
     level = rules.level_for(number)
-    await _edit(cb, app, texts.owner_punish_level(group, VIOLATIONS[kind], number, describe_level(level)),
-                kb.punish_level_kb(gid, kind, number, level.action, level.warn_limit))
+    await _edit(
+        cb,
+        app,
+        texts.owner_punish_level(group, VIOLATIONS[kind], number, describe_level(level)),
+        kb.punish_level_kb(gid, kind, number, level.action, level.warn_limit),
+    )
     return True
 
 
@@ -239,9 +244,15 @@ async def _save_level(app: AppContext, gid: int, kind: str, number: int, **chang
     reset = rules.reset_interval
     first = levels[0]
     await app.repo.upsert_punishment_setting(
-        gid, kind, action=first.action, mute_duration=first.mute_duration,
-        ban_duration=first.ban_duration, warn_limit=first.warn_limit,
-        reset_interval=reset, enabled=True, levels=dump_levels(levels),
+        gid,
+        kind,
+        action=first.action,
+        mute_duration=first.mute_duration,
+        ban_duration=first.ban_duration,
+        warn_limit=first.warn_limit,
+        reset_interval=reset,
+        enabled=True,
+        levels=dump_levels(levels),
     )
     return level
 
@@ -258,6 +269,9 @@ async def ow_home(cb: CallbackQuery, app: AppContext, state: FSMContext) -> None
 @router.callback_query(F.data == "ow:g")
 @router.callback_query(F.data.startswith("ow:g:"))
 async def ow_groups(cb: CallbackQuery, app: AppContext, state: FSMContext) -> None:
+    if cb.data is None:
+        await cb.answer("Экран устарел. Откройте раздел заново.")
+        return
     if not await _authorized(cb, app):
         return
     await state.clear()
@@ -274,6 +288,9 @@ async def ow_groups(cb: CallbackQuery, app: AppContext, state: FSMContext) -> No
 
 @router.callback_query(F.data.startswith("ow:o:"))
 async def ow_group(cb: CallbackQuery, app: AppContext, state: FSMContext) -> None:
+    if cb.data is None:
+        await cb.answer("Экран устарел. Откройте раздел заново.")
+        return
     if not await _authorized(cb, app):
         return
     await state.clear()
@@ -284,6 +301,9 @@ async def ow_group(cb: CallbackQuery, app: AppContext, state: FSMContext) -> Non
 
 @router.callback_query(F.data.startswith("ow:sec:"))
 async def ow_section(cb: CallbackQuery, app: AppContext) -> None:
+    if cb.data is None:
+        await cb.answer("Экран устарел. Откройте раздел заново.")
+        return
     if not await _authorized(cb, app):
         return
     field = cb.data.split(":")[2]
@@ -296,6 +316,9 @@ async def ow_section(cb: CallbackQuery, app: AppContext) -> None:
 
 @router.callback_query(F.data.startswith("ow:t:"))
 async def ow_toggle(cb: CallbackQuery, app: AppContext) -> None:
+    if cb.data is None:
+        await cb.answer("Экран устарел. Откройте раздел заново.")
+        return
     if not await _authorized(cb, app):
         return
     try:
@@ -335,6 +358,9 @@ async def ow_punish(cb: CallbackQuery, app: AppContext, state: FSMContext) -> No
 
 @router.callback_query(F.data.startswith("ow:p:"))
 async def ow_punish_group(cb: CallbackQuery, app: AppContext) -> None:
+    if cb.data is None:
+        await cb.answer("Экран устарел. Откройте раздел заново.")
+        return
     if not await _authorized(cb, app):
         return
     gid = int(cb.data.split(":")[2])
@@ -344,6 +370,9 @@ async def ow_punish_group(cb: CallbackQuery, app: AppContext) -> None:
 
 @router.callback_query(F.data.startswith("ow:k:"))
 async def ow_kind(cb: CallbackQuery, app: AppContext) -> None:
+    if cb.data is None:
+        await cb.answer("Экран устарел. Откройте раздел заново.")
+        return
     if not await _authorized(cb, app):
         return
     _, _, gid_s, kind = cb.data.split(":")
@@ -353,6 +382,9 @@ async def ow_kind(cb: CallbackQuery, app: AppContext) -> None:
 
 @router.callback_query(F.data.startswith("ow:e:"))
 async def ow_level(cb: CallbackQuery, app: AppContext) -> None:
+    if cb.data is None:
+        await cb.answer("Экран устарел. Откройте раздел заново.")
+        return
     if not await _authorized(cb, app):
         return
     _, _, gid_s, kind, n_s = cb.data.split(":")
@@ -362,6 +394,9 @@ async def ow_level(cb: CallbackQuery, app: AppContext) -> None:
 
 @router.callback_query(F.data.startswith("ow:la:"))
 async def ow_level_action(cb: CallbackQuery, app: AppContext) -> None:
+    if cb.data is None:
+        await cb.answer("Экран устарел. Откройте раздел заново.")
+        return
     if not await _authorized(cb, app):
         return
     try:
@@ -384,6 +419,9 @@ async def ow_level_action(cb: CallbackQuery, app: AppContext) -> None:
 
 @router.callback_query(F.data.startswith("ow:lm:"))
 async def ow_level_mute(cb: CallbackQuery, app: AppContext) -> None:
+    if cb.data is None:
+        await cb.answer("Экран устарел. Откройте раздел заново.")
+        return
     if not await _authorized(cb, app):
         return
     try:
@@ -405,6 +443,9 @@ async def ow_level_mute(cb: CallbackQuery, app: AppContext) -> None:
 
 @router.callback_query(F.data.startswith("ow:lb:"))
 async def ow_level_ban(cb: CallbackQuery, app: AppContext) -> None:
+    if cb.data is None:
+        await cb.answer("Экран устарел. Откройте раздел заново.")
+        return
     if not await _authorized(cb, app):
         return
     try:
@@ -426,6 +467,9 @@ async def ow_level_ban(cb: CallbackQuery, app: AppContext) -> None:
 
 @router.callback_query(F.data.startswith("ow:lw:"))
 async def ow_level_warn_limit(cb: CallbackQuery, app: AppContext) -> None:
+    if cb.data is None:
+        await cb.answer("Экран устарел. Откройте раздел заново.")
+        return
     if not await _authorized(cb, app):
         return
     try:
@@ -447,6 +491,9 @@ async def ow_level_warn_limit(cb: CallbackQuery, app: AppContext) -> None:
 
 @router.callback_query(F.data.startswith("ow:rs:"))
 async def ow_reset(cb: CallbackQuery, app: AppContext) -> None:
+    if cb.data is None:
+        await cb.answer("Экран устарел. Откройте раздел заново.")
+        return
     if not await _authorized(cb, app):
         return
     try:
@@ -463,9 +510,14 @@ async def ow_reset(cb: CallbackQuery, app: AppContext) -> None:
     levels = list(rules.levels)
     first = levels[0] if levels else Level("delete_only")
     await app.repo.upsert_punishment_setting(
-        gid, kind, action=first.action, mute_duration=first.mute_duration,
-        ban_duration=first.ban_duration, warn_limit=first.warn_limit,
-        reset_interval=max(0, seconds), enabled=True,
+        gid,
+        kind,
+        action=first.action,
+        mute_duration=first.mute_duration,
+        ban_duration=first.ban_duration,
+        warn_limit=first.warn_limit,
+        reset_interval=max(0, seconds),
+        enabled=True,
         levels=dump_levels(levels) if len(levels) > 1 else setting.levels if setting else None,
     )
     await _render_kind(cb, app, gid, kind)
@@ -492,6 +544,9 @@ async def ow_journal_groups(cb: CallbackQuery, app: AppContext) -> None:
 
 @router.callback_query(F.data.startswith("ow:tr:"))
 async def ow_trusted(cb: CallbackQuery, app: AppContext, state: FSMContext) -> None:
+    if cb.data is None or cb.message is None:
+        await cb.answer("Экран устарел. Откройте раздел заново.")
+        return
     if not await _authorized(cb, app):
         return
     from .private import PanelInput
@@ -503,13 +558,17 @@ async def ow_trusted(cb: CallbackQuery, app: AppContext, state: FSMContext) -> N
     await state.set_state(PanelInput.trusted)
     await state.update_data(group_id=gid)
     await _edit(cb, app, texts.ASK_TRUSTED, kb.back(gid))
-    app.tidy.junk(cb.message.chat.id,
-                  await app.gw.send_message(cb.message.chat.id, texts.PICK_TRUSTED, kb.pick_trusted()))
+    app.tidy.junk(
+        cb.message.chat.id, await app.gw.send_message(cb.message.chat.id, texts.PICK_TRUSTED, kb.pick_trusted())
+    )
     await cb.answer()
 
 
 @router.callback_query(F.data.startswith("ow:jl:"))
 async def ow_journal(cb: CallbackQuery, app: AppContext, state: FSMContext) -> None:
+    if cb.data is None or cb.message is None:
+        await cb.answer("Экран устарел. Откройте раздел заново.")
+        return
     if not await _authorized(cb, app):
         return
     from .private import PanelInput
@@ -518,12 +577,11 @@ async def ow_journal(cb: CallbackQuery, app: AppContext, state: FSMContext) -> N
     if not await can_configure(app, gid, cb.from_user.id):
         await cb.answer(texts.NOT_SETTINGS_SHORT, show_alert=True)
         return
-    group = await app.repo.get_group(gid)
+    group = require_group(await app.repo.get_group(gid))
     await state.set_state(PanelInput.journal)
     await state.update_data(group_id=gid)
     await _edit(cb, app, texts.journal_view(group), kb.journal(group))
-    app.tidy.junk(cb.message.chat.id,
-                  await app.gw.send_message(cb.message.chat.id, texts.PICK_LOG, kb.pick_log()))
+    app.tidy.junk(cb.message.chat.id, await app.gw.send_message(cb.message.chat.id, texts.PICK_LOG, kb.pick_log()))
     await cb.answer()
 
 
@@ -549,10 +607,12 @@ async def ow_settings(cb: CallbackQuery, app: AppContext) -> None:
     bot_id = None if is_main_bot(app) else app.gw.bot_id
     stats = await app.repo.bot_stats(now - 86400, now - 30 * 86400, bot_id=bot_id)
     db_mb = app.db_path.stat().st_size / 2**20 if app.db_path and app.db_path.exists() else None
-    await _edit(cb, app,
-                texts.owner_stats(stats, time.monotonic() - app.started, _memory_mb(),
-                                  db_mb, app.bot_username),
-                kb.owner_settings_kb(is_main_bot(app)))
+    await _edit(
+        cb,
+        app,
+        texts.owner_stats(stats, time.monotonic() - app.started, _memory_mb(), db_mb, app.bot_username),
+        kb.owner_settings_kb(is_main_bot(app)),
+    )
     await cb.answer()
 
 
@@ -561,8 +621,9 @@ def _users_markup(rows, page: int, total: int):
     for row in rows:
         name = row.first_name or str(row.user_id)
         handle = f"@{row.username}" if row.username else texts.OWNER_NO_USERNAME
-        buttons.append([kb._btn(f"{name[:28]} · {handle[:20]}", ce_icon("other"),
-                                callback_data=f"ow:usr:{row.user_id}")])
+        buttons.append(
+            [kb._btn(f"{name[:28]} · {handle[:20]}", ce_icon("other"), callback_data=f"ow:usr:{row.user_id}")]
+        )
     nav = []
     if page:
         nav.append(kb._btn(texts.OWNER_BTN_PREV, kb.ce.BACK, callback_data=f"ow:users:{page - 1}"))
@@ -581,21 +642,27 @@ async def _render_users(cb: CallbackQuery, app: AppContext, state: FSMContext, p
     total = await app.repo.count_bot_users(query)
     page = max(0, min(page, max(0, (total - 1) // 10)))
     rows = await app.repo.list_bot_users(query, limit=10, offset=page * 10)
-    await _edit(cb, app, texts.owner_users_view(total, query, page, bool(rows)),
-                _users_markup(rows, page, total))
+    await _edit(cb, app, texts.owner_users_view(total, query, page, bool(rows)), _users_markup(rows, page, total))
 
 
 @router.callback_query(F.data == "ow:users")
 @router.callback_query(F.data.startswith("ow:users:"))
 async def ow_users(cb: CallbackQuery, app: AppContext, state: FSMContext) -> None:
+    if cb.data is None:
+        await cb.answer("Экран устарел. Откройте раздел заново.")
+        return
     if not await _authorized(cb, app):
         return
     parts = cb.data.split(":")
     if len(parts) == 3 and parts[2] == "search":
         await state.set_state(OwnerSearch.query)
         await state.update_data(owner_user_query=None)
-        await _edit(cb, app, texts.OWNER_SEARCH_PROMPT,
-                    kb._kb([[kb._btn(texts.OWNER_BTN_CANCEL, kb.ce.CROSS, callback_data="ow:users")]]))
+        await _edit(
+            cb,
+            app,
+            texts.OWNER_SEARCH_PROMPT,
+            kb._kb([[kb._btn(texts.OWNER_BTN_CANCEL, kb.ce.CROSS, callback_data="ow:users")]]),
+        )
         await cb.answer()
         return
     try:
@@ -612,6 +679,8 @@ async def ow_users(cb: CallbackQuery, app: AppContext, state: FSMContext) -> Non
 
 @router.message(OwnerSearch.query, F.chat.type == "private")
 async def owner_user_search(message: Message, app: AppContext, state: FSMContext) -> None:
+    if message.from_user is None:
+        return
     if not is_developer(app, message.from_user.id):
         await state.clear()
         await app.tidy.transient(message.chat.id, texts.DEV_PANEL_ONLY_OWNER)
@@ -624,12 +693,16 @@ async def owner_user_search(message: Message, app: AppContext, state: FSMContext
     await state.update_data(owner_user_query=query)
     total = await app.repo.count_bot_users(query)
     rows = await app.repo.list_bot_users(query, limit=10)
-    await app.gw.send_message(message.chat.id, texts.owner_search_results(query, total, bool(rows)),
-                              _users_markup(rows, 0, total))
+    await app.gw.send_message(
+        message.chat.id, texts.owner_search_results(query, total, bool(rows)), _users_markup(rows, 0, total)
+    )
 
 
 @router.callback_query(F.data.startswith("ow:usr:"))
 async def ow_user_detail(cb: CallbackQuery, app: AppContext) -> None:
+    if cb.data is None:
+        await cb.answer("Экран устарел. Откройте раздел заново.")
+        return
     if not await _authorized(cb, app):
         return
     try:
@@ -643,7 +716,9 @@ async def ow_user_detail(cb: CallbackQuery, app: AppContext) -> None:
         return
     user = rows[0]
     history = await app.repo.user_punishment_history(user_id, limit=8)
-    started = time.strftime("%d.%m.%Y", time.localtime(user.started_at)) if user.started_at else texts.OWNER_ROLE_UNKNOWN
+    started = (
+        time.strftime("%d.%m.%Y", time.localtime(user.started_at)) if user.started_at else texts.OWNER_ROLE_UNKNOWN
+    )
     recent = []
     for item in history:
         group = await app.repo.get_group(item.group_id)
@@ -651,19 +726,35 @@ async def ow_user_detail(cb: CallbackQuery, app: AppContext) -> None:
         kind = VIOLATIONS.get(item.violation_kind, item.violation_kind)
         recent.append(f"<li>{esc(group_name)} · {esc(kind)} · #{item.violation_number} · {esc(item.reason)}</li>")
     html = texts.owner_user_detail(
-        user.user_id, user.first_name, user.username, started,
-        await app.repo.user_group_count(user_id), await app.repo.luna_balance(user_id), recent,
+        user.user_id,
+        user.first_name,
+        user.username,
+        started,
+        await app.repo.user_group_count(user_id),
+        await app.repo.luna_balance(user_id),
+        recent,
     )
-    await _edit(cb, app, html, kb._kb([
-        [kb._btn(texts.OWNER_BTN_TO_USERS, kb.ce.BACK, callback_data="ow:users")],
-        [kb._btn(texts.OWNER_BTN_TO_PANEL, kb.ce.GEAR, callback_data="ow:home")],
-    ]))
+    await _edit(
+        cb,
+        app,
+        html,
+        kb._kb(
+            [
+                [kb._btn(texts.OWNER_BTN_TO_USERS, kb.ce.BACK, callback_data="ow:users")],
+                [kb._btn(texts.OWNER_BTN_TO_PANEL, kb.ce.GEAR, callback_data="ow:home")],
+            ]
+        ),
+    )
     await cb.answer()
 
 
-@router.message(F.chat.type == "private",
-                F.text.func(lambda t: isinstance(t, str) and t.strip().lower() in {texts.OWNER_WORD, texts.OWNER_WORD_ALT}))
+@router.message(
+    F.chat.type == "private",
+    F.text.func(lambda t: isinstance(t, str) and t.strip().lower() in {texts.OWNER_WORD, texts.OWNER_WORD_ALT}),
+)
 async def owner_word(message: Message, app: AppContext) -> None:
+    if message.from_user is None:
+        return
     if not is_developer(app, message.from_user.id):
         await app.tidy.transient(message.chat.id, texts.DEV_PANEL_ONLY_OWNER)
         return

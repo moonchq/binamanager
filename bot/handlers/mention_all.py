@@ -16,13 +16,13 @@ from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.filters import Filter, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, Message, MessageOriginUser
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message, MessageOriginUser
 
 from .. import emoji as ce
 from .. import keyboards as kb
 from .. import texts
 from ..context import AppContext
-from ..rich import esc, mention
+from ..rich import mention
 from ..services.cache import TTLCache
 from ..services.mentions import (
     MediaRef,
@@ -33,7 +33,7 @@ from ..services.mentions import (
     parse_template_input,
 )
 from ..services.ranks import TITLES, Rank
-from .common import can_configure, owns_group
+from .common import can_configure, owns_group, require_group
 from .moderation import _journal, _name, _tell
 
 log = logging.getLogger(__name__)
@@ -65,8 +65,8 @@ def _parse(text: str | None, bot_username: str) -> str | None:
     t = text.strip()
     low = t.lower()
     for p in PHRASES:
-        if low == p or low.startswith(p + " ") or low.startswith(p + "\n") or low.startswith(p + "!"):
-            return t[len(p):].lstrip(" !\n")
+        if low == p or low.startswith((p + " ", p + "\n", p + "!")):
+            return t[len(p) :].lstrip(" !\n")
     parts = t.split(maxsplit=1)
     head = parts[0].lower()
     if head[:1] in "/!.":
@@ -103,16 +103,25 @@ class AllFilter(Filter):
 
 async def _record(app: AppContext, group, actor, result, template, media, extra: str) -> None:
     await app.repo.add_mention_log(
-        group.chat_id, actor.id, _name(actor), result.found, result.sent, result.messages,
-        result.errors, template_name=(template.name if template else None),
+        group.chat_id,
+        actor.id,
+        _name(actor),
+        result.found,
+        result.sent,
+        result.messages,
+        result.errors,
+        template_name=(template.name if template else None),
         media_kind=(media.kind if media is not None else None),
         text_preview=extra or (template.body if template else ""),
-        coverage_known=result.coverage_known, coverage_total=result.coverage_total,
+        coverage_known=result.coverage_known,
+        coverage_total=result.coverage_total,
     )
 
 
 @router.message(AllFilter())
 async def mention_all(message: Message, app: AppContext, rest: str) -> None:
+    if message.from_user is None:
+        return
     chat_id, actor = message.chat.id, message.from_user
     group = await app.repo.get_group(chat_id)
     if group is None or not owns_group(app, group):
@@ -154,26 +163,32 @@ async def mention_all(message: Message, app: AppContext, rest: str) -> None:
 
     now = app.repo.now()
     cooldown = max(0, int(group.mention_cooldown or 0))
-    until = _paused.get(chat_id) if cooldown else None
+    until = _paused.get((app.gw.bot_id, chat_id)) if cooldown else None
     if until is not None and until > now:
         await _tell(app, message, texts.all_wait(max(1, (until - now + 59) // 60)))
         return
 
     media = media_from_command(message) if group.mention_media_enabled else None
-    if (media is None and template is not None and group.mention_media_enabled
-            and template.media_kind and template.media_file_id):
+    if (
+        media is None
+        and template is not None
+        and group.mention_media_enabled
+        and template.media_kind
+        and template.media_file_id
+    ):
         # Медиа из шаблона тоже попадает в журнал и подпись уведомления.
         media = MediaRef(template.media_kind, template.media_file_id)
     who = mention(actor.id, _name(actor))
+    if app.mentions.initiator(chat_id) is not None:
+        await _tell(app, message, "Призыв уже идёт. Чтобы остановить, отправьте /stopall.")
+        return
     if cooldown:
-        _paused.set(chat_id, now + cooldown, cooldown)
-    result = await app.mentions.summon(
-        app.gw, group, actor.id, who, template=template, extra=extra, media=media
-    )
+        _paused.set((app.gw.bot_id, chat_id), now + cooldown, cooldown)
+    result = await app.mentions.summon(app.gw, group, actor.id, who, template=template, extra=extra, media=media)
     await _record(app, group, actor, result, template, media, extra)
     if result.found == 0:
         if cooldown:
-            _paused.pop(chat_id)  # некого звать — паузу не тратим
+            _paused.pop((app.gw.bot_id, chat_id))  # некого звать — паузу не тратим
         await _tell(app, message, texts.ALL_NOBODY)
         return
 
@@ -195,8 +210,15 @@ async def mention_all(message: Message, app: AppContext, rest: str) -> None:
     await _journal(app, message, "all", None, *lines)
     if result.sent == 0 and result.errors:
         await _tell(app, message, texts.error(texts.AL_SEND_FAILED))
-    log.info("/all в %s от %s: найдено %s, отправлено %s, сообщений %s, ошибок %s",
-             chat_id, actor.id, result.found, result.sent, result.messages, result.errors)
+    log.info(
+        "/all в %s от %s: найдено %s, отправлено %s, сообщений %s, ошибок %s",
+        chat_id,
+        actor.id,
+        result.found,
+        result.sent,
+        result.messages,
+        result.errors,
+    )
 
 
 # =====================================================================
@@ -223,11 +245,14 @@ async def _panel_auth(cb: CallbackQuery, app: AppContext, gid: int) -> bool:
 
 
 async def _edit(cb: CallbackQuery, app: AppContext, text: str, markup) -> None:
+    if cb.message is None:
+        await cb.answer("Экран устарел. Откройте раздел заново.")
+        return
     await app.gw.edit_message(cb.message.chat.id, cb.message.message_id, text, markup)
 
 
-async def _main_view(app: AppContext, gid: int) -> tuple[str, object]:
-    group = await app.repo.get_group(gid)
+async def _main_view(app: AppContext, gid: int) -> tuple[str, InlineKeyboardMarkup]:
+    group = require_group(await app.repo.get_group(gid))
     known = await app.repo.count_group_members(gid)
     total = await app.mentions.member_count(app.gw, gid)
     templates = await app.repo.list_mention_templates(gid)
@@ -236,47 +261,55 @@ async def _main_view(app: AppContext, gid: int) -> tuple[str, object]:
     allowed = parse_allowed_ids(group.mention_allowed_ids)
     need = await app.ranks.required(gid, "all")
     text = texts.mentions_view(
-        group, known=known, total=total, templates=len(templates), exclusions=len(exclusions),
-        optouts=optouts, allowed=len(allowed), rank_title=TITLES[need],
+        group,
+        known=known,
+        total=total,
+        templates=len(templates),
+        exclusions=len(exclusions),
+        optouts=optouts,
+        allowed=len(allowed),
+        rank_title=TITLES[need],
     )
     return text, kb.mention_menu(group)
 
 
-async def _templates_view(app: AppContext, gid: int) -> tuple[str, object]:
-    group = await app.repo.get_group(gid)
+async def _templates_view(app: AppContext, gid: int) -> tuple[str, InlineKeyboardMarkup]:
+    group = require_group(await app.repo.get_group(gid))
     items = await app.repo.list_mention_templates(gid)
     return texts.mentions_templates_view(group, items), kb.mention_templates_kb(gid, items)
 
 
-async def _exclusions_view(app: AppContext, gid: int) -> tuple[str, object]:
-    group = await app.repo.get_group(gid)
+async def _exclusions_view(app: AppContext, gid: int) -> tuple[str, InlineKeyboardMarkup]:
+    group = require_group(await app.repo.get_group(gid))
     exclusions = await app.repo.list_mention_exclusions(gid)
     optouts = await app.repo.count_mention_optouts(gid)
-    return (texts.mentions_exclusions_view(group, exclusions, optouts),
-            kb.mention_exclusions_kb(group, exclusions))
+    return (texts.mentions_exclusions_view(group, exclusions, optouts), kb.mention_exclusions_kb(group, exclusions))
 
 
-async def _allowed_view(app: AppContext, gid: int) -> tuple[str, object]:
-    group = await app.repo.get_group(gid)
+async def _allowed_view(app: AppContext, gid: int) -> tuple[str, InlineKeyboardMarkup]:
+    group = require_group(await app.repo.get_group(gid))
     ids = parse_allowed_ids(group.mention_allowed_ids)
     need = await app.ranks.required(gid, "all")
     return texts.mentions_allowed_view(group, ids, TITLES[need]), kb.mention_allowed_kb(gid, ids)
 
 
-async def _delays_view(app: AppContext, gid: int) -> tuple[str, object]:
-    group = await app.repo.get_group(gid)
+async def _delays_view(app: AppContext, gid: int) -> tuple[str, InlineKeyboardMarkup]:
+    group = require_group(await app.repo.get_group(gid))
     return texts.mentions_delays_view(group), kb.mention_delays_kb(group)
 
 
 @router.callback_query(F.data.func(_is_mention_cb))
 async def mention_panel_cb(cb: CallbackQuery, app: AppContext, state: FSMContext) -> None:
+    if cb.data is None:
+        await cb.answer("Экран устарел. Откройте раздел заново.")
+        return
     _, gid_s, action = cb.data.split(":", 2)
     gid = int(gid_s)
     if not await _panel_auth(cb, app, gid):
         return
     await state.clear()
     name, _, arg = action.partition(":")
-    group = await app.repo.get_group(gid)
+    group = require_group(await app.repo.get_group(gid))
 
     if name == "al":
         text, markup = await _main_view(app, gid)
@@ -284,13 +317,13 @@ async def mention_panel_cb(cb: CallbackQuery, app: AppContext, state: FSMContext
         await cb.answer()
         return
     if name == "al_toggle":
-        new = await app.repo.update_group(gid, mention_enabled=not group.mention_enabled)
+        new = require_group(await app.repo.update_group(gid, mention_enabled=not group.mention_enabled))
         text, markup = await _main_view(app, gid)
         await _edit(cb, app, text, markup)
         await cb.answer(texts.AL_TOGGLE_ON if new.mention_enabled else texts.AL_TOGGLE_OFF)
         return
     if name == "al_media":
-        new = await app.repo.update_group(gid, mention_media_enabled=not group.mention_media_enabled)
+        new = require_group(await app.repo.update_group(gid, mention_media_enabled=not group.mention_media_enabled))
         text, markup = await _main_view(app, gid)
         await _edit(cb, app, text, markup)
         await cb.answer(texts.AL_MEDIA_ON if new.mention_media_enabled else texts.AL_MEDIA_OFF)
@@ -308,7 +341,7 @@ async def mention_panel_cb(cb: CallbackQuery, app: AppContext, state: FSMContext
         await app.repo.update_group(gid, **{field: not getattr(group, field)})
         text, markup = await _exclusions_view(app, gid)
         await _edit(cb, app, text, markup)
-        fresh = await app.repo.get_group(gid)
+        fresh = require_group(await app.repo.get_group(gid))
         await cb.answer(texts.al_exclude_answer(label, bool(getattr(fresh, field))))
         return
     if name == "al_tpls":
@@ -428,6 +461,8 @@ async def mention_panel_cb(cb: CallbackQuery, app: AppContext, state: FSMContext
 
 # ---------- ввод из панели ----------
 async def _state_group(message: Message, app: AppContext, state: FSMContext) -> int | None:
+    if message.from_user is None:
+        return None
     gid = (await state.get_data()).get("group_id")
     if gid is None or not await can_configure(app, gid, message.from_user.id):
         await state.clear()
@@ -476,19 +511,27 @@ async def _send_mention_panel(app: AppContext, chat_id: int, gid: int, view: str
 
 @router.message(StateFilter(MentionInput.template), F.chat.type == "private")
 async def input_template(message: Message, app: AppContext, state: FSMContext) -> None:
+    if message.from_user is None:
+        return
     if await _cancel_input(message, app, state):
         return
     gid = await _state_group(message, app, state)
     if gid is None:
         return
     data, problem = parse_template_input(message.text or message.caption)
-    if problem:
-        await app.tidy.transient(message.chat.id, texts.error(problem), delay=8)
+    if problem or data is None:
+        await app.tidy.transient(message.chat.id, texts.error(problem or "Проверьте шаблон"), delay=8)
         return
     media = media_from_message(message)
     tpl = await app.repo.save_mention_template(
-        gid, data["name"], data["title"], data["body"], emoji=data["emoji"],
-        style=data["style"], mention_mode=data["mention_mode"], layout=data["layout"],
+        gid,
+        data["name"],
+        data["title"],
+        data["body"],
+        emoji=data["emoji"],
+        style=data["style"],
+        mention_mode=data["mention_mode"],
+        layout=data["layout"],
         media_kind=(media.kind if media else None),
         media_file_id=(media.file_id if media else None),
         created_by=message.from_user.id,
@@ -500,6 +543,8 @@ async def input_template(message: Message, app: AppContext, state: FSMContext) -
 
 @router.message(StateFilter(MentionInput.exclusion), F.chat.type == "private")
 async def input_exclusion(message: Message, app: AppContext, state: FSMContext) -> None:
+    if message.from_user is None:
+        return
     if await _cancel_input(message, app, state):
         return
     gid = await _state_group(message, app, state)
@@ -539,11 +584,9 @@ async def input_allowed(message: Message, app: AppContext, state: FSMContext) ->
     uid, _ = found
     info = await app.perms.member(gid, uid, fresh=True)
     if info is None or not info.is_admin:
-        await app.tidy.transient(
-            message.chat.id, texts.error(texts.AL_ALLOW_ONLY_ADMIN), delay=8
-        )
+        await app.tidy.transient(message.chat.id, texts.error(texts.AL_ALLOW_ONLY_ADMIN), delay=8)
         return
-    group = await app.repo.get_group(gid)
+    group = require_group(await app.repo.get_group(gid))
     ids = parse_allowed_ids(group.mention_allowed_ids)
     if uid not in ids:
         ids.append(uid)

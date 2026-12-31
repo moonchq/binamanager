@@ -16,7 +16,7 @@ from ..telegram_gateway import ChatUnavailable, Gateway
 log = logging.getLogger(__name__)
 
 _USERNAME = re.compile(r"^(?:@|(?:https?://)?(?:t|telegram)\.me/)([A-Za-z][A-Za-z0-9_]{3,31})/?$")
-_INVITE = re.compile(r"(?:t|telegram)\.me/(?:\+|joinchat/)", re.I)
+_INVITE = re.compile(r"(?:t|telegram)\.me/(?:\+|joinchat/)", re.IGNORECASE)
 
 
 class ResourceError(Exception):

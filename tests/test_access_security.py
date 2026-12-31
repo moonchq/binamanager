@@ -53,8 +53,9 @@ async def test_private_dev_commands_and_callbacks_closed_for_non_dev(world, tmp_
         # Ни одна dev-кнопка не изменила сообщение и не выполнила действие.
         assert len(session.of(EditMessageText)) == before_edits
         alerts = [a for a in session.of(AnswerCallbackQuery) if a.show_alert]
-        assert alerts and all("владельцу" in (a.text or "").lower() or "только" in (a.text or "").lower()
-                              for a in alerts[-6:])
+        assert alerts and all(
+            "владельцу" in (a.text or "").lower() or "только" in (a.text or "").lower() for a in alerts[-6:]
+        )
         assert not is_developer(app, user_id)
 
     # Разработчик с пустым OWNER_IDS всё равно имеет доступ.
@@ -98,8 +99,12 @@ async def test_multibot_owner_does_not_get_dev_panel(world):
     app.dev_id = OWNER
     # Пользователь владеет собственным мультиботом, но это не даёт dev-доступа.
     await app.repo.create_personal_bot(
-        owner_id=USER, bot_token_hash="hash-user-bot", bot_name="User bot",
-        bot_username="user_bot", encrypted_token="encrypted", telegram_bot_id=555,
+        owner_id=USER,
+        bot_token_hash="hash-user-bot",
+        bot_name="User bot",
+        bot_username="user_bot",
+        encrypted_token="encrypted",
+        telegram_bot_id=555,
     )
     assert (await app.repo.list_personal_bots(USER))[0].owner_id == USER
 
@@ -115,7 +120,7 @@ async def test_multibot_owner_does_not_get_dev_panel(world):
 
 
 async def test_dev_callbacks_require_private_chat(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     app.dev_id = OWNER
     before = len(session.of(EditMessageText))
     await feed(_cb(OWNER, "ow:home", chat_id=GROUP, chat_type="supergroup"))

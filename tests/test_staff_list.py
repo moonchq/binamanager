@@ -15,7 +15,7 @@ MOD = 77
 
 
 async def test_admins_word_lists_quietly(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     await app.repo.set_rank(GROUP, MOD, Rank.MODERATOR, ADMIN, name="Петя")
     await app.repo.remember_username("petya_mod", MOD)
     for uid in (ADMIN, MOD):

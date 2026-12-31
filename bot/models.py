@@ -1,8 +1,8 @@
-"""Таблицы SQLite (SQLAlchemy 2.x, декларативный стиль)."""
+"""Таблицы PostgreSQL и SQLite (SQLAlchemy 2.x, декларативный стиль)."""
 
 from __future__ import annotations
 
-from sqlalchemy import BigInteger, Boolean, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -15,7 +15,7 @@ class Group(Base):
 
     __tablename__ = "groups"
 
-    chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     title: Mapped[str] = mapped_column(String(255), default="")
     sub_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     flood_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -27,9 +27,11 @@ class Group(Base):
     mute_threshold: Mapped[int] = mapped_column(Integer, default=14)
     mute_minutes: Mapped[int] = mapped_column(Integer, default=30)
     # Удалять рекламу из сообщений других ботов.
+    command_prefixes: Mapped[str] = mapped_column(String(2), default="!.", server_default="!.")
+    bare_commands: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     ads_level: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     ads_observe: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
-    ads_allow: Mapped[str] = mapped_column(Text, default="", server_default="''")
+    ads_allow: Mapped[str] = mapped_column(Text, default="", server_default="")
     ads_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     # Антимат и анти-18+ (текст, подписи, пересылки, наборы стикеров). По умолчанию выключены.
     mat_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
@@ -60,7 +62,7 @@ class Group(Base):
     mention_cooldown: Mapped[int] = mapped_column(Integer, default=300, server_default="300")
     mention_media_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     # Категория участников: active — писавшие за mention_window_days; all — все известные.
-    mention_category: Mapped[str] = mapped_column(String(16), default="active", server_default="'active'")
+    mention_category: Mapped[str] = mapped_column(String(16), default="active", server_default="active")
     mention_window_days: Mapped[int] = mapped_column(Integer, default=30, server_default="30")
     mention_exclude_admins: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     mention_exclude_bots: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
@@ -94,8 +96,8 @@ class Resource(Base):
 class TrustedUser(Base):
     __tablename__ = "trusted_users"
 
-    group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     added_by: Mapped[int] = mapped_column(BigInteger)
     created_at: Mapped[int] = mapped_column(BigInteger, default=0)
 
@@ -105,7 +107,7 @@ class BotUser(Base):
 
     __tablename__ = "bot_users"
 
-    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     started_at: Mapped[int] = mapped_column(BigInteger, default=0)
     first_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
     username: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
@@ -116,8 +118,8 @@ class MemberState(Base):
 
     __tablename__ = "member_states"
 
-    group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     flood_state: Mapped[str] = mapped_column(String(16), default="normal")  # normal | suspicious
     last_sub_block_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     updated_at: Mapped[int] = mapped_column(BigInteger, default=0)
@@ -179,8 +181,8 @@ class StaffRank(Base):
 
     __tablename__ = "staff_ranks"
 
-    group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     rank: Mapped[int] = mapped_column(Integer)
     name: Mapped[str | None] = mapped_column(String(128), nullable=True)  # имя на момент назначения
     assigned_by: Mapped[int] = mapped_column(BigInteger)
@@ -220,7 +222,7 @@ class AdMark(Base):
     __tablename__ = "ad_marks"
 
     target: Mapped[str] = mapped_column(String(64), primary_key=True)  # в нижнем регистре
-    group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     bot_id: Mapped[int] = mapped_column(BigInteger)  # кто разместил
     created_at: Mapped[int] = mapped_column(BigInteger)
 
@@ -231,8 +233,8 @@ class GroupMember(Base):
     __tablename__ = "group_members"
     __table_args__ = (Index("ix_group_members_seen", "group_id", "last_seen"),)
 
-    group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     name: Mapped[str] = mapped_column(String(128), default="")
     username: Mapped[str | None] = mapped_column(String(64), nullable=True)
     is_bot: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
@@ -269,8 +271,8 @@ class MentionOptOut(Base):
 
     __tablename__ = "mention_optouts"
 
-    group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     created_at: Mapped[int] = mapped_column(BigInteger, default=0)
 
 
@@ -279,8 +281,8 @@ class MentionExclusion(Base):
 
     __tablename__ = "mention_exclusions"
 
-    group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     name: Mapped[str | None] = mapped_column(String(128), nullable=True)
     added_by: Mapped[int] = mapped_column(BigInteger, default=0)
     created_at: Mapped[int] = mapped_column(BigInteger, default=0)
@@ -313,8 +315,8 @@ class _Sanction:
     поэтому бот ведёт их сам: свои наказания и события chat_member (вручную в
     Telegram и другими ботами). Истёкшие по сроку просто не показываются."""
 
-    group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     name: Mapped[str | None] = mapped_column(String(128), nullable=True)
     until: Mapped[int] = mapped_column(BigInteger, default=0)  # 0 — навсегда
     reason: Mapped[str] = mapped_column(String(255), default="")
@@ -334,9 +336,10 @@ class Wallet(Base):
     """Баланс Luna. Один кошелёк на пользователя, независимо от групп."""
 
     __tablename__ = "wallets"
+    __table_args__ = (CheckConstraint("balance >= 0", name="wallet_balance_nonnegative"),)
 
-    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    balance: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    balance: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     updated_at: Mapped[int] = mapped_column(BigInteger, default=0)
 
 
@@ -347,8 +350,8 @@ class LunaTx(Base):
     __table_args__ = (Index("ix_luna_user", "user_id", "created_at"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = mapped_column(BigInteger)
-    amount: Mapped[int] = mapped_column(Integer)
+    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("wallets.user_id"))
+    amount: Mapped[int] = mapped_column(BigInteger)
     kind: Mapped[str] = mapped_column(String(32))  # purchase | duel_win | duel_loss | ...
     reason: Mapped[str] = mapped_column(String(255), default="")
     # ID платежа Telegram: защита от повторного зачисления.
@@ -429,7 +432,7 @@ class PersonalBot(Base):
     # Токен (зашифрованный)
     encrypted_token: Mapped[str] = mapped_column(Text)
     # ID бота в Telegram
-    telegram_bot_id: Mapped[int] = mapped_column(BigInteger)
+    telegram_bot_id: Mapped[int] = mapped_column(BigInteger, unique=True)
     # Активен ли бот
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     # Описание бота
@@ -482,7 +485,7 @@ class BotJoinEvent(Base):
 
     __tablename__ = "bot_join_events"
 
-    chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     user_id: Mapped[int] = mapped_column(BigInteger)
     user_name: Mapped[str] = mapped_column(String(128), default="")
     created_at: Mapped[int] = mapped_column(BigInteger, default=0)
@@ -498,7 +501,7 @@ class BotTransaction(Base):
     __tablename__ = "bot_transactions"
     __table_args__ = (
         Index("ix_bot_tx_user", "user_id", "created_at"),
-        Index("ix_bot_tx_external", "external_id"),
+        Index("ix_bot_tx_external", "external_id", unique=True),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -506,7 +509,7 @@ class BotTransaction(Base):
     # Внешний ID транзакции (для защиты от повторного списания)
     external_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     # Количество лун
-    amount: Mapped[int] = mapped_column(Integer)
+    amount: Mapped[int] = mapped_column(BigInteger)
     # Тип транзакции: bot_creation | refund
     kind: Mapped[str] = mapped_column(String(32))
     # ID созданного бота (если применимо)

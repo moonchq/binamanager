@@ -9,7 +9,9 @@ from .conftest import ADMIN, CHANNEL, GROUP, USER, FakeClock, FakeGateway, make_
 
 async def test_10_settings_survive_restart(env):
     repo = env.app.repo
-    await repo.update_group(GROUP, sub_enabled=False, flood_window=20, captcha_threshold=5, mute_threshold=9, mute_minutes=60)
+    await repo.update_group(
+        GROUP, sub_enabled=False, flood_window=20, captcha_threshold=5, mute_threshold=9, mute_minutes=60
+    )
     await repo.add_trusted(GROUP, 555, ADMIN)
     await repo.mark_started(USER)
     await repo.set_flood_state(GROUP, USER, "suspicious")
@@ -21,7 +23,11 @@ async def test_10_settings_survive_restart(env):
     try:
         g = await app2.repo.get_group(GROUP)
         assert (g.sub_enabled, g.flood_window, g.captcha_threshold, g.mute_threshold, g.mute_minutes) == (
-            False, 20, 5, 9, 60
+            False,
+            20,
+            5,
+            9,
+            60,
         )
         assert [r.chat_id for r in await app2.repo.list_resources(GROUP)] == [CHANNEL]
         assert await app2.repo.is_trusted(GROUP, 555)

@@ -17,6 +17,11 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ..context import AppContext
+
 import asyncio
 import contextlib
 import logging
@@ -27,6 +32,7 @@ from dataclasses import dataclass
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.exceptions import (
+    TelegramAPIError,
     TelegramConflictError,
     TelegramForbiddenError,
     TelegramNetworkError,
@@ -35,9 +41,8 @@ from aiogram.exceptions import (
     TelegramUnauthorizedError,
 )
 
-from ..telegram_gateway import AiogramGateway, RateLimitMiddleware
-
 from .. import texts
+from ..telegram_gateway import AiogramGateway, RateLimitMiddleware
 
 log = logging.getLogger(__name__)
 
@@ -55,7 +60,14 @@ TRANSIENT_ALERT_AFTER = 30.0
 
 def safe_error(exc: object) -> str:
     """Человекочитаемая ошибка без токенов и секретов (для логов/БД/чата)."""
-    text = f"{type(exc).__name__}: {exc}"
+    text = type(exc).__name__
+    if isinstance(exc, str):
+        text = exc
+    elif _TOKEN_RE.search(str(exc)):
+        text += " ***"
+    elif isinstance(exc, TelegramServerError) and "Bad Gateway" in str(exc):
+        text += " Bad Gateway"
+    text = re.sub(r"\w+(?:\+\w+)?://[^\s]+", "***", text)
     text = _TOKEN_RE.sub("***", text)
     return text[:500]
 
@@ -64,15 +76,23 @@ def safe_error(exc: object) -> str:
 class RunningBot:
     task: asyncio.Task
     bot: Bot
-    app: object
+    app: AppContext
     owner_id: int
     username: str
 
 
 class MultiBotManager:
-    def __init__(self, repo, cipher, context_factory, dispatcher_factory,
-                 main_bot_id: int | None = None, api_rps: float = 25.0, notify=None,
-                 max_running_bots: int = MAX_RUNNING_DEFAULT) -> None:
+    def __init__(
+        self,
+        repo,
+        cipher,
+        context_factory,
+        dispatcher_factory,
+        main_bot_id: int | None = None,
+        api_rps: float = 25.0,
+        notify=None,
+        max_running_bots: int = MAX_RUNNING_DEFAULT,
+    ) -> None:
         self.repo = repo
         self.cipher = cipher
         self._context_factory = context_factory
@@ -116,17 +136,19 @@ class MultiBotManager:
                 return False
             if self.main_bot_id is not None and row.telegram_bot_id == self.main_bot_id:
                 await self._record_error(
-                    bot_id, "error", texts.MB_RT_MAIN_TOKEN,
+                    bot_id,
+                    "error",
+                    texts.MB_RT_MAIN_TOKEN,
                     notify_user=row.owner_id,
                 )
                 return False
             if self.cipher is None:
-                await self._record_error(bot_id, "error", texts.MB_RT_NO_CIPHER,
-                                         notify_user=row.owner_id)
+                await self._record_error(bot_id, "error", texts.MB_RT_NO_CIPHER, notify_user=row.owner_id)
                 return False
             if len(self.running_ids()) >= self.max_running_bots:
                 await self._record_error(
-                    bot_id, "error",
+                    bot_id,
+                    "error",
                     f"{texts.MB_RT_LIMIT_PREFIX} ({self.max_running_bots}).",
                     notify_user=row.owner_id,
                 )
@@ -135,13 +157,17 @@ class MultiBotManager:
                 token = self.cipher.decrypt(row.encrypted_token)
             except Exception:  # noqa: BLE001
                 await self._record_error(
-                    bot_id, "error", texts.MB_RT_TOKEN_DAMAGED,
+                    bot_id,
+                    "error",
+                    texts.MB_RT_TOKEN_DAMAGED,
                     notify_user=row.owner_id,
                 )
                 return False
             if not self.cipher.verify_fingerprint(token, row.bot_token_hash):
                 await self._record_error(
-                    bot_id, "error", texts.MB_RT_TOKEN_FINGERPRINT,
+                    bot_id,
+                    "error",
+                    texts.MB_RT_TOKEN_FINGERPRINT,
                     notify_user=row.owner_id,
                 )
                 return False
@@ -154,17 +180,21 @@ class MultiBotManager:
                 await bot.session.close()
                 err = safe_error(e)
                 log.warning("Персональный бот %s (@%s): getMe %s", bot_id, row.bot_username, err)
-                message = (texts.MB_RT_TOKEN_REJECTED if isinstance(e, TelegramUnauthorizedError)
-                           else texts.MB_RT_TOKEN_UNREACHABLE)
-                await self._record_error(bot_id, "error", f"{message} {err}",
-                                         notify_user=row.owner_id)
+                message = (
+                    texts.MB_RT_TOKEN_REJECTED
+                    if isinstance(e, TelegramUnauthorizedError)
+                    else texts.MB_RT_TOKEN_UNREACHABLE
+                )
+                await self._record_error(bot_id, "error", f"{message} {err}", notify_user=row.owner_id)
                 return False
 
             # Защита от конфликта двух запущенных копий одного Telegram-бота.
             if self.main_bot_id is not None and me.id == self.main_bot_id:
                 await self._close(bot, None)
                 await self._record_error(
-                    bot_id, "error", texts.MB_RT_MAIN_OWNER,
+                    bot_id,
+                    "error",
+                    texts.MB_RT_MAIN_OWNER,
                     notify_user=row.owner_id,
                 )
                 return False
@@ -174,7 +204,9 @@ class MultiBotManager:
                 if getattr(entry.app, "gw", None) is not None and entry.app.gw.bot_id == me.id:
                     await self._close(bot, None)
                     await self._record_error(
-                        bot_id, "error", texts.MB_RT_ALREADY_RUNNING,
+                        bot_id,
+                        "error",
+                        texts.MB_RT_ALREADY_RUNNING,
                         notify_user=row.owner_id,
                     )
                     return False
@@ -186,13 +218,14 @@ class MultiBotManager:
             except Exception as e:  # noqa: BLE001
                 await bot.session.close()
                 err = safe_error(e)
-                await self._record_error(bot_id, "error", f"{texts.MB_RT_WEBHOOK_FAILED}{err}",
-                                         notify_user=row.owner_id)
+                await self._record_error(
+                    bot_id, "error", f"{texts.MB_RT_WEBHOOK_FAILED}{err}", notify_user=row.owner_id
+                )
                 return False
 
             try:
                 await bot.set_my_settings(can_communicate_with_bots=True)
-            except Exception as exc:
+            except (TelegramAPIError, OSError, RuntimeError, ValueError, AttributeError) as exc:
                 log.warning("Bot-to-Bot %s: %s, проверьте @BotFather", me.id, type(exc).__name__)
 
             gw = AiogramGateway(bot, me.id, me.username or "")
@@ -201,8 +234,9 @@ class MultiBotManager:
             except Exception as e:  # noqa: BLE001
                 await bot.session.close()
                 err = safe_error(e)
-                await self._record_error(bot_id, "error", f"{texts.MB_RT_CONTEXT_FAILED}{err}",
-                                         notify_user=row.owner_id)
+                await self._record_error(
+                    bot_id, "error", f"{texts.MB_RT_CONTEXT_FAILED}{err}", notify_user=row.owner_id
+                )
                 return False
             if app is not None:
                 app.main_bot_id = self.main_bot_id
@@ -214,26 +248,28 @@ class MultiBotManager:
             except Exception as e:  # noqa: BLE001
                 await self._close(bot, app)
                 err = safe_error(e)
-                await self._record_error(bot_id, "error", f"{texts.MB_RT_DISPATCHER_FAILED}{err}",
-                                         notify_user=row.owner_id)
+                await self._record_error(
+                    bot_id, "error", f"{texts.MB_RT_DISPATCHER_FAILED}{err}", notify_user=row.owner_id
+                )
                 return False
 
             try:
                 await self.repo.set_bot_runtime(bot_id, "starting")
                 await self.repo.set_bot_runtime(bot_id, "running", started=True)
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                log.warning("event=secondary_operation_failed error_code=%s", type(exc).__name__)
             task = asyncio.create_task(
-                self._supervise(bot, dp, app, allowed, row.id, row.owner_id,
-                                row.bot_username, me.id),
+                self._supervise(bot, dp, app, allowed, row.id, row.owner_id, row.bot_username, me.id),
                 name=f"personal-bot-{bot_id}",
             )
             self._running[bot_id] = RunningBot(
-                task=task, bot=bot, app=app, owner_id=row.owner_id,
+                task=task,
+                bot=bot,
+                app=app,
+                owner_id=row.owner_id,
                 username=row.bot_username,
             )
-            log.info("Запущен персональный бот %s (@%s), updates: %s",
-                     bot_id, me.username, ", ".join(allowed))
+            log.info("Запущен персональный бот %s (@%s), updates: %s", bot_id, me.username, ", ".join(allowed))
             return True
 
     async def stop_by_id(self, bot_id: int) -> None:
@@ -255,8 +291,9 @@ class MultiBotManager:
         for bot_id in list(self._running):
             await self.stop_by_id(bot_id)
 
-    async def _supervise(self, bot: Bot, dp: Dispatcher, app, allowed, bot_id: int,
-                         owner_id: int, username: str, telegram_id: int) -> None:
+    async def _supervise(
+        self, bot: Bot, dp: Dispatcher, app, allowed, bot_id: int, owner_id: int, username: str, telegram_id: int
+    ) -> None:
         attempt = 0
         try:
             while True:
@@ -267,40 +304,55 @@ class MultiBotManager:
                         with contextlib.suppress(Exception):
                             await self.repo.set_bot_runtime(bot_id, "running", started=True)
                     await self._poll_loop(
-                        bot, dp, app, allowed,
-                        bot_id=bot_id, owner_id=owner_id, username=username,
+                        bot,
+                        dp,
+                        app,
+                        allowed,
+                        bot_id=bot_id,
+                        owner_id=owner_id,
+                        username=username,
                     )
                     await self.repo.set_bot_runtime(bot_id, "stopped", stopped=True)
                     return
                 except asyncio.CancelledError:
                     raise
                 except TelegramUnauthorizedError as e:
-                    await self._fail(bot_id, owner_id, username,
-                                     texts.MB_RT_UNAUTHORIZED, e)
+                    await self._fail(bot_id, owner_id, username, texts.MB_RT_UNAUTHORIZED, e)
                     return
                 except TelegramForbiddenError as e:
-                    await self._fail(bot_id, owner_id, username,
-                                     texts.MB_RT_FORBIDDEN, e)
+                    await self._fail(bot_id, owner_id, username, texts.MB_RT_FORBIDDEN, e)
                     return
-                except (TelegramRetryAfter, TelegramConflictError, TelegramNetworkError,
-                        TelegramServerError, asyncio.TimeoutError, OSError) as e:
+                except (
+                    TimeoutError,
+                    TelegramRetryAfter,
+                    TelegramConflictError,
+                    TelegramNetworkError,
+                    TelegramServerError,
+                    OSError,
+                ) as e:
                     attempt += 1
                     if isinstance(e, TelegramRetryAfter):
                         delay = min(MAX_RESTART_BACKOFF, max(1.0, float(e.retry_after) + 1.0))
                         err = f"{texts.MB_RT_WAIT_PREFIX}{e.retry_after}{texts.MB_RT_WAIT_SUFFIX}"
                     elif isinstance(e, TelegramConflictError):
-                        delay = min(MAX_RESTART_BACKOFF,
-                                    INITIAL_RESTART_BACKOFF * (2 ** (attempt - 1)))
+                        delay = min(MAX_RESTART_BACKOFF, INITIAL_RESTART_BACKOFF * (2 ** (attempt - 1)))
                         err = texts.MB_RT_CONFLICT
                     else:
-                        delay = min(MAX_RESTART_BACKOFF,
-                                    INITIAL_RESTART_BACKOFF * (2 ** (attempt - 1)))
+                        delay = min(MAX_RESTART_BACKOFF, INITIAL_RESTART_BACKOFF * (2 ** (attempt - 1)))
                         err = safe_error(e)
-                    log.warning("Персональный бот %s (@%s): временный сбой (%s), "
-                                "перезапуск через %.0f с (попытка %s)",
-                                bot_id, username, err, delay, attempt)
+                    log.warning(
+                        "Персональный бот %s (@%s): временный сбой (%s), перезапуск через %.0f с (попытка %s)",
+                        bot_id,
+                        username,
+                        err,
+                        delay,
+                        attempt,
+                    )
                     await self._record_error(
-                        bot_id, "restarting", err, notify_user=owner_id,
+                        bot_id,
+                        "restarting",
+                        err,
+                        notify_user=owner_id,
                         increment_restart=True,
                     )
                     await self._notify(
@@ -309,17 +361,24 @@ class MultiBotManager:
                     )
                     await asyncio.sleep(delay)
                 except Exception as e:  # noqa: BLE001 — неожиданная ошибка: не крутим цикл
-                    await self._fail(bot_id, owner_id, username,
-                                     texts.MB_RT_STOPPED_ERROR, e)
+                    await self._fail(bot_id, owner_id, username, texts.MB_RT_STOPPED_ERROR, e)
                     return
         except asyncio.CancelledError:
             with contextlib.suppress(Exception):
                 await self.repo.set_bot_runtime(bot_id, "stopped", stopped=True)
             raise
 
-    async def _poll_loop(self, bot: Bot, dp: Dispatcher, app, allowed, *,
-                         bot_id: int | None = None, owner_id: int | None = None,
-                         username: str = "") -> None:
+    async def _poll_loop(
+        self,
+        bot: Bot,
+        dp: Dispatcher,
+        app,
+        allowed,
+        *,
+        bot_id: int | None = None,
+        owner_id: int | None = None,
+        username: str = "",
+    ) -> None:
         """Long-polling с явной обработкой ошибок.
 
         Временные сбои Telegram (5xx/сеть/таймаут/429) пережидаем внутри цикла
@@ -343,7 +402,7 @@ class MultiBotManager:
                 await dp.feed_update(bot, update, app=app)
             except asyncio.CancelledError:
                 raise
-            except Exception:  # noqa: BLE001 — ошибка одного апдейта не роняет бота
+            except Exception:
                 log.exception("Ошибка обработки обновления персонального бота")
 
         try:
@@ -355,8 +414,7 @@ class MultiBotManager:
                         allowed_updates=allowed,
                         request_timeout=POLLING_TIMEOUT + 5,
                     )
-                except (TelegramRetryAfter, TelegramNetworkError, TelegramServerError,
-                        asyncio.TimeoutError, OSError) as e:
+                except (TimeoutError, TelegramRetryAfter, TelegramNetworkError, TelegramServerError, OSError) as e:
                     now = time.monotonic()
                     if outage_started is None:
                         outage_started = now
@@ -372,10 +430,12 @@ class MultiBotManager:
                         err = safe_error(e)
                     log.warning(
                         "Персональный бот %s (@%s): временный сбой опроса (%s), повтор через %.0f с",
-                        bot_id, username, err, delay,
+                        bot_id,
+                        username,
+                        err,
+                        delay,
                     )
-                    if (bot_id is not None and not outage_alerted
-                            and now - outage_started >= TRANSIENT_ALERT_AFTER):
+                    if bot_id is not None and not outage_alerted and now - outage_started >= TRANSIENT_ALERT_AFTER:
                         outage_alerted = True
                         await self._record_error(bot_id, "restarting", err, notify_user=owner_id)
                         if owner_id is not None:
@@ -391,17 +451,14 @@ class MultiBotManager:
                     outage_started = None
                     outage_alerted = False
                     transient_failures = 0
-                    log.info("Персональный бот %s (@%s): связь с Telegram восстановлена",
-                             bot_id, username)
+                    log.info("Персональный бот %s (@%s): связь с Telegram восстановлена", bot_id, username)
                     if bot_id is not None:
                         with contextlib.suppress(Exception):
                             await self.repo.set_bot_runtime(bot_id, "running", clear_error=True)
 
                 for update in updates or ():
                     while len(pending) >= MAX_CONCURRENT_UPDATES:
-                        done, _ = await asyncio.wait(
-                            pending, return_when=asyncio.FIRST_COMPLETED
-                        )
+                        done, _ = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
                         pending.difference_update(done)
                     offset = update.update_id + 1
                     task = asyncio.create_task(handle(update))
@@ -413,26 +470,24 @@ class MultiBotManager:
             if pending:
                 await asyncio.gather(*pending, return_exceptions=True)
 
-    async def _fail(self, bot_id: int, owner_id: int, username: str,
-                    message: str, exc: Exception) -> None:
+    async def _fail(self, bot_id: int, owner_id: int, username: str, message: str, exc: Exception) -> None:
         err = f"{message} {safe_error(exc)}"
         log.error("Персональный бот %s (@%s): %s", bot_id, username, err)
         await self._record_error(bot_id, "error", err, notify_user=owner_id)
         await self._notify(owner_id, f"{texts.MB_RT_NOTIFY_PREFIX}{username}: {message}")
 
-    async def _record_error(self, bot_id: int, status: str, error: str,
-                            notify_user: int | None = None, increment_restart: bool = False) -> None:
+    async def _record_error(
+        self, bot_id: int, status: str, error: str, notify_user: int | None = None, increment_restart: bool = False
+    ) -> None:
         error = error[:1000]
         try:
             await self.repo.add_bot_error(bot_id, error)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            log.warning("event=secondary_operation_failed error_code=%s", type(exc).__name__)
         try:
-            await self.repo.set_bot_runtime(
-                bot_id, status, error=error, increment_restart=increment_restart
-            )
-        except Exception:  # noqa: BLE001
-            pass
+            await self.repo.set_bot_runtime(bot_id, status, error=error, increment_restart=increment_restart)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("event=secondary_operation_failed error_code=%s", type(exc).__name__)
 
     async def _close(self, bot: Bot, app) -> None:
         if app is not None:
@@ -450,8 +505,7 @@ class MultiBotManager:
             return None
         return entry
 
-    async def apply_commands(self, bot_id: int, commands=None, reset: bool = False
-                             ) -> tuple[bool, str]:
+    async def apply_commands(self, bot_id: int, commands=None, reset: bool = False) -> tuple[bool, str]:
         entry = self._live(bot_id)
         if entry is None:
             return False, texts.MB_RT_NOT_RUNNING
@@ -484,8 +538,7 @@ class MultiBotManager:
             await self._record_error(bot_id, "running", safe_error(e))
             return None
 
-    async def apply_profile(self, bot_id: int, name: str, description: str,
-                            short_description: str) -> tuple[bool, str]:
+    async def apply_profile(self, bot_id: int, name: str, description: str, short_description: str) -> tuple[bool, str]:
         entry = self._live(bot_id)
         if entry is None:
             return False, texts.MB_RT_NOT_RUNNING

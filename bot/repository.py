@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import time
-from typing import Callable
+from collections.abc import Callable
 
 from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
@@ -21,11 +21,11 @@ from .models import (
     BotUser,
     Captcha,
     Group,
+    GroupMember,
     KeyValue,
     KnownUser,
     LunaTx,
     MemberState,
-    GroupMember,
     MentionExclusion,
     MentionLog,
     MentionOptOut,
@@ -58,7 +58,12 @@ GROUP_FIELDS = {
     "captcha_threshold",
     "mute_threshold",
     "mute_minutes",
-    "ads_enabled", "ads_level", "ads_observe", "ads_allow",
+    "command_prefixes",
+    "bare_commands",
+    "ads_enabled",
+    "ads_level",
+    "ads_observe",
+    "ads_allow",
     "mat_enabled",
     "nsfw_enabled",
     "voice_text_enabled",
@@ -83,6 +88,10 @@ GROUP_FIELDS = {
     "mention_interval",
     "mention_allowed_ids",
 }
+
+
+class InsufficientFunds(Exception):
+    """На момент записи средств уже недостаточно."""
 
 
 class Repository:
@@ -116,18 +125,28 @@ class Repository:
         self._groups[chat_id] = group
         return group
 
-    async def register_group(self, chat_id: int, title: str, owner_bot_id: int | None = None,
-                             added_by: int | None = None,
-                             added_by_name: str | None = None) -> Group:
+    async def register_group(
+        self,
+        chat_id: int,
+        title: str,
+        owner_bot_id: int | None = None,
+        added_by: int | None = None,
+        added_by_name: str | None = None,
+    ) -> Group:
         async with self._sm() as s, s.begin():
             group = await s.get(Group, chat_id)
             if group is None:
                 pending = await s.get(BotJoinEvent, chat_id)
-                group = Group(chat_id=chat_id, title=title, owner_bot_id=owner_bot_id,
-                              added_by=added_by, added_by_name=(added_by_name or "")[:128] or None,
-                              bot_added_by=(pending.user_id if pending else None),
-                              bot_added_by_name=((pending.user_name or "")[:128] or None) if pending else None,
-                              created_at=self.now())
+                group = Group(
+                    chat_id=chat_id,
+                    title=title,
+                    owner_bot_id=owner_bot_id,
+                    added_by=added_by,
+                    added_by_name=(added_by_name or "")[:128] or None,
+                    bot_added_by=(pending.user_id if pending else None),
+                    bot_added_by_name=((pending.user_name or "")[:128] or None) if pending else None,
+                    created_at=self.now(),
+                )
                 s.add(group)
                 if pending is not None:
                     await s.delete(pending)
@@ -149,6 +168,35 @@ class Repository:
             await s.execute(update(Group).where(Group.chat_id == chat_id).values(**fields))
         self._groups.pop(chat_id, None)
         return await self.get_group(chat_id)
+
+    async def replace_permissions(self, group: Group, value: str | None) -> bool:
+        """Не затирать параллельную правку прав."""
+        async with self._sm() as s, s.begin():
+            updated = await s.scalar(
+                update(Group)
+                .where(
+                    Group.chat_id == group.chat_id,
+                    Group.created_at == group.created_at,
+                    Group.perms.is_not_distinct_from(group.perms),
+                )
+                .values(perms=value)
+                .returning(Group.chat_id)
+            )
+        self._groups.pop(group.chat_id, None)
+        return updated is not None
+
+    async def groups_with_rank(self, bot_id: int, main: bool, user_id: int):
+        owned = Group.owner_bot_id == bot_id
+        if main:
+            owned = or_(owned, Group.owner_bot_id.is_(None))
+        query = (
+            select(Group, StaffRank.rank)
+            .outerjoin(StaffRank, and_(StaffRank.group_id == Group.chat_id, StaffRank.user_id == user_id))
+            .where(owned)
+            .order_by(Group.title, Group.chat_id)
+        )
+        async with self._sm() as s:
+            return (await s.execute(query)).all()
 
     async def list_groups(self) -> list[Group]:
         async with self._sm() as s:
@@ -199,18 +247,16 @@ class Repository:
         async with self._sm() as s, s.begin():
             row = await s.get(BotJoinEvent, chat_id)
             if row is None:
-                s.add(BotJoinEvent(
-                    chat_id=chat_id, user_id=user_id, user_name=(name or "")[:128], created_at=self.now()
-                ))
+                s.add(
+                    BotJoinEvent(chat_id=chat_id, user_id=user_id, user_name=(name or "")[:128], created_at=self.now())
+                )
             else:
                 row.user_id, row.user_name, row.created_at = user_id, (name or "")[:128], self.now()
 
     async def list_resources(self, group_id: int) -> list[Resource]:
         if group_id not in self._resources:
             async with self._sm() as s:
-                rows = await s.scalars(
-                    select(Resource).where(Resource.group_id == group_id).order_by(Resource.id)
-                )
+                rows = await s.scalars(select(Resource).where(Resource.group_id == group_id).order_by(Resource.id))
                 self._resources[group_id] = list(rows.all())
         return self._resources[group_id]
 
@@ -224,18 +270,14 @@ class Repository:
             )
             if exists:
                 return None
-            res = Resource(
-                group_id=group_id, chat_id=chat_id, kind=kind, title=title, url=url, added_by=added_by
-            )
+            res = Resource(group_id=group_id, chat_id=chat_id, kind=kind, title=title, url=url, added_by=added_by)
             s.add(res)
         self._invalidate_resources(group_id)
         return res
 
     async def delete_resource(self, group_id: int, resource_id: int) -> bool:
         async with self._sm() as s, s.begin():
-            result = await s.execute(
-                delete(Resource).where(Resource.group_id == group_id, Resource.id == resource_id)
-            )
+            result = await s.execute(delete(Resource).where(Resource.group_id == group_id, Resource.id == resource_id))
         self._invalidate_resources(group_id)
         return (result.rowcount or 0) > 0
 
@@ -285,6 +327,17 @@ class Repository:
         self._trusted[(group_id, user_id)] = False
         return (result.rowcount or 0) > 0
 
+    async def trusted_ids(self, group_id: int) -> list[int]:
+        async with self._sm() as s:
+            return list(
+                await s.scalars(
+                    select(TrustedUser.user_id)
+                    .where(TrustedUser.group_id == group_id)
+                    .order_by(TrustedUser.user_id)
+                    .limit(30)
+                )
+            )
+
     async def count_trusted(self, group_id: int) -> int:
         async with self._sm() as s:
             return int(
@@ -293,8 +346,7 @@ class Repository:
             )
 
     # ---------- пользователи, запустившие бота ----------
-    async def mark_started(self, user_id: int, first_name: str | None = None,
-                           username: str | None = None) -> bool:
+    async def mark_started(self, user_id: int, first_name: str | None = None, username: str | None = None) -> bool:
         """True — пользователь запустил бота впервые."""
         async with self._sm() as s, s.begin():
             row = await s.get(BotUser, user_id)
@@ -305,11 +357,14 @@ class Repository:
                     row.username = username.lstrip("@").lower()[:64] or None
                 self._started.add(user_id)
                 return False
-            s.add(BotUser(
-                user_id=user_id, started_at=self.now(),
-                first_name=(first_name or "")[:128] or None,
-                username=(username or "").lstrip("@").lower()[:64] or None,
-            ))
+            s.add(
+                BotUser(
+                    user_id=user_id,
+                    started_at=self.now(),
+                    first_name=(first_name or "")[:128] or None,
+                    username=(username or "").lstrip("@").lower()[:64] or None,
+                )
+            )
         self._started.add(user_id)
         self._not_started.discard(user_id)
         return True
@@ -320,8 +375,7 @@ class Repository:
             row = await s.get(BotUser, user_id)
             return int(row.started_at) if row is not None else None
 
-    async def list_bot_users(self, query: str | None = None, limit: int = 20,
-                             offset: int = 0) -> list[BotUser]:
+    async def list_bot_users(self, query: str | None = None, limit: int = 20, offset: int = 0) -> list[BotUser]:
         stmt = select(BotUser)
         q = (query or "").strip().lstrip("@").lower()
         if q:
@@ -349,17 +403,18 @@ class Repository:
     async def user_group_count(self, user_id: int) -> int:
         """Число групп, где пользователь известен из сообщений/chat_member."""
         async with self._sm() as s:
-            return int(await s.scalar(
-                select(func.count()).select_from(GroupMember).where(GroupMember.user_id == user_id)
-            ) or 0)
+            return int(
+                await s.scalar(select(func.count()).select_from(GroupMember).where(GroupMember.user_id == user_id)) or 0
+            )
 
-    async def user_punishment_history(self, user_id: int, limit: int = 10,
-                                      offset: int = 0) -> list[PunishmentHistory]:
+    async def user_punishment_history(self, user_id: int, limit: int = 10, offset: int = 0) -> list[PunishmentHistory]:
         async with self._sm() as s:
             rows = await s.scalars(
-                select(PunishmentHistory).where(PunishmentHistory.user_id == user_id)
+                select(PunishmentHistory)
+                .where(PunishmentHistory.user_id == user_id)
                 .order_by(PunishmentHistory.created_at.desc())
-                .offset(max(0, offset)).limit(max(1, min(50, limit)))
+                .offset(max(0, offset))
+                .limit(max(1, min(50, limit)))
             )
             return list(rows.all())
 
@@ -369,8 +424,9 @@ class Repository:
             wallet = await s.get(Wallet, user_id)
             return int(wallet.balance) if wallet else 0
 
-    async def luna_credit(self, user_id: int, amount: int, kind: str, reason: str = "",
-                          external_id: str | None = None) -> bool:
+    async def luna_credit(
+        self, user_id: int, amount: int, kind: str, reason: str = "", external_id: str | None = None
+    ) -> bool:
         """Зачислить Luna. False — сумма некорректна или платёж уже учтён."""
         if amount <= 0:
             return False
@@ -381,14 +437,26 @@ class Repository:
                     if found is not None:
                         return False
                 now = self.now()
-                wallet = await s.get(Wallet, user_id)
-                if wallet is None:
-                    s.add(Wallet(user_id=user_id, balance=amount, updated_at=now))
-                else:
-                    wallet.balance += amount
-                    wallet.updated_at = now
-                s.add(LunaTx(user_id=user_id, amount=amount, kind=kind, reason=reason[:255],
-                             external_id=external_id, created_at=now))
+                from sqlalchemy.dialects import postgresql, sqlite
+
+                dialect = postgresql if s.get_bind().dialect.name == "postgresql" else sqlite
+                stmt = dialect.insert(Wallet).values(user_id=user_id, balance=amount, updated_at=now)
+                await s.execute(
+                    stmt.on_conflict_do_update(
+                        index_elements=[Wallet.user_id],
+                        set_={"balance": Wallet.balance + amount, "updated_at": now},
+                    )
+                )
+                s.add(
+                    LunaTx(
+                        user_id=user_id,
+                        amount=amount,
+                        kind=kind,
+                        reason=reason[:255],
+                        external_id=external_id,
+                        created_at=now,
+                    )
+                )
         except IntegrityError:
             # Параллельный запрос с тем же external_id успел первым.
             return False
@@ -396,17 +464,8 @@ class Repository:
 
     async def luna_debit(self, user_id: int, amount: int, kind: str, reason: str = "") -> bool:
         """Списать Luna, если хватает. False — не хватает или сумма некорректна."""
-        if amount <= 0:
-            return False
-        async with self._sm() as s, s.begin():
-            wallet = await s.get(Wallet, user_id)
-            if wallet is None or wallet.balance < amount:
-                return False
-            now = self.now()
-            wallet.balance -= amount
-            wallet.updated_at = now
-            s.add(LunaTx(user_id=user_id, amount=-amount, kind=kind, reason=reason[:255], created_at=now))
-        return True
+        success, _ = await self.luna_debit_external(user_id, amount, kind, reason)
+        return success
 
     async def luna_debit_external(
         self, user_id: int, amount: int, kind: str, reason: str = "", external_id: str | None = None
@@ -423,23 +482,34 @@ class Repository:
                     found = await s.scalar(select(LunaTx.id).where(LunaTx.external_id == external_id))
                     if found is not None:
                         return False, True
-                wallet = await s.get(Wallet, user_id)
-                if wallet is None or wallet.balance < amount:
-                    return False, False
                 now = self.now()
-                wallet.balance -= amount
-                wallet.updated_at = now
-                s.add(LunaTx(user_id=user_id, amount=-amount, kind=kind, reason=reason[:255],
-                             external_id=external_id, created_at=now))
+                changed = await s.scalar(
+                    update(Wallet)
+                    .where(Wallet.user_id == user_id, Wallet.balance >= amount)
+                    .values(balance=Wallet.balance - amount, updated_at=now)
+                    .returning(Wallet.user_id)
+                )
+                if changed is None:
+                    return False, False
+                s.add(
+                    LunaTx(
+                        user_id=user_id,
+                        amount=-amount,
+                        kind=kind,
+                        reason=reason[:255],
+                        external_id=external_id,
+                        created_at=now,
+                    )
+                )
         except IntegrityError:
             # Гонка: тот же external_id вставил параллельный запрос.
             return False, True
         return True, False
 
-    async def luna_history(self, user_id: int, limit: int = 10) -> list[LunaTx]:
+    async def luna_history(self, user_id: int, limit: int = 10, offset: int = 0) -> list[LunaTx]:
         async with self._sm() as s:
             rows = await s.scalars(
-                select(LunaTx).where(LunaTx.user_id == user_id).order_by(LunaTx.id.desc()).limit(limit)
+                select(LunaTx).where(LunaTx.user_id == user_id).order_by(LunaTx.id.desc()).offset(offset).limit(limit)
             )
             return list(rows)
 
@@ -540,9 +610,7 @@ class Repository:
         """Атомарно переводит CAPTCHA из pending в status. False — уже использована."""
         async with self._sm() as s, s.begin():
             result = await s.execute(
-                update(Captcha)
-                .where(Captcha.id == captcha_id, Captcha.status == "pending")
-                .values(status=status)
+                update(Captcha).where(Captcha.id == captcha_id, Captcha.status == "pending").values(status=status)
             )
         return (result.rowcount or 0) == 1
 
@@ -591,16 +659,42 @@ class Repository:
         async with self._sm() as s, s.begin():
             s.add(AdDeletion(group_id=group_id, created_at=self.now()))
 
+    async def group_counts(self, gid: int, since: int) -> tuple[int, int, int, int]:
+        """Сводка экрана группы за один запрос, включая старые отметки рекламы."""
+        trusted = select(func.count()).select_from(TrustedUser).where(TrustedUser.group_id == gid)
+        ads = (
+            select(func.count())
+            .select_from(AdDeletion)
+            .where(AdDeletion.group_id == gid, AdDeletion.created_at >= since)
+        )
+
+        def events(kind: str):
+            return func.count().filter(Punishment.kind == kind)
+
+        query = select(
+            trusted.scalar_subquery(), events("mute"), events("captcha"), events("ad") + ads.scalar_subquery()
+        ).where(Punishment.group_id == gid, Punishment.created_at >= since)
+        async with self._sm() as s:
+            a, b, c, d = (await s.execute(query)).one()
+            return a, b, c, d
+
     async def count_ad_deletions(self, group_id: int, since: int) -> int:
         legacy = await self.count_punishments(group_id, "ad", since)
         async with self._sm() as s:
-            return legacy + int(await s.scalar(select(func.count()).select_from(AdDeletion).where(
-                AdDeletion.group_id == group_id, AdDeletion.created_at >= since
-            )) or 0)
+            return legacy + int(
+                await s.scalar(
+                    select(func.count())
+                    .select_from(AdDeletion)
+                    .where(AdDeletion.group_id == group_id, AdDeletion.created_at >= since)
+                )
+                or 0
+            )
 
     async def count_punishments(self, group_id: int, kind: str | None = None, since: int = 0) -> int:
-        q = select(func.count()).select_from(Punishment).where(
-            Punishment.group_id == group_id, Punishment.created_at >= since
+        q = (
+            select(func.count())
+            .select_from(Punishment)
+            .where(Punishment.group_id == group_id, Punishment.created_at >= since)
         )
         if kind:
             q = q.where(Punishment.kind == kind)
@@ -608,8 +702,7 @@ class Repository:
             return int(await s.scalar(q) or 0)
 
     # ---------- статистика бота (админ-меню владельца) ----------
-    async def bot_stats(self, since: int, active_since: int,
-                        bot_id: int | None = None) -> dict[str, int]:
+    async def bot_stats(self, since: int, active_since: int, bot_id: int | None = None) -> dict[str, int]:
         """Цифры по группам: сколько групп, люди, активные, наказания.
 
         bot_id=None — все группы (панель основного Bina). Иначе — только
@@ -621,23 +714,29 @@ class Repository:
                     "groups": int(await s.scalar(select(func.count()).select_from(Group)) or 0),
                     "users": int(await s.scalar(select(func.count()).select_from(BotUser)) or 0),
                     "bots": int(await s.scalar(select(func.count()).select_from(PersonalBot)) or 0),
-                    "active": int(await s.scalar(
-                        select(func.count(func.distinct(GroupMember.user_id)))
-                        .where(GroupMember.last_seen >= active_since)
-                    ) or 0),
-                    "warns": int(await s.scalar(
-                        select(func.count()).select_from(Warn).where(Warn.created_at >= since)
-                    ) or 0),
-                    "punishments": int(await s.scalar(
-                        select(func.count()).select_from(Punishment)
-                    ) or 0),
-                    "purchases": int(await s.scalar(
-                        select(func.count()).select_from(LunaTx).where(LunaTx.kind == "purchase")
-                    ) or 0),
-                    "luna_turnover": int(await s.scalar(
-                        select(func.coalesce(func.sum(LunaTx.amount), 0))
-                        .where(LunaTx.kind == "purchase", LunaTx.amount > 0)
-                    ) or 0),
+                    "active": int(
+                        await s.scalar(
+                            select(func.count(func.distinct(GroupMember.user_id))).where(
+                                GroupMember.last_seen >= active_since
+                            )
+                        )
+                        or 0
+                    ),
+                    "warns": int(
+                        await s.scalar(select(func.count()).select_from(Warn).where(Warn.created_at >= since)) or 0
+                    ),
+                    "punishments": int(await s.scalar(select(func.count()).select_from(Punishment)) or 0),
+                    "purchases": int(
+                        await s.scalar(select(func.count()).select_from(LunaTx).where(LunaTx.kind == "purchase")) or 0
+                    ),
+                    "luna_turnover": int(
+                        await s.scalar(
+                            select(func.coalesce(func.sum(LunaTx.amount), 0)).where(
+                                LunaTx.kind == "purchase", LunaTx.amount > 0
+                            )
+                        )
+                        or 0
+                    ),
                 }
                 rows = await s.execute(
                     select(Punishment.kind, func.count())
@@ -647,26 +746,40 @@ class Repository:
             else:
                 groups = select(Group.chat_id).where(Group.owner_bot_id == bot_id)
                 out = {
-                    "groups": int(await s.scalar(
-                        select(func.count()).select_from(Group).where(Group.owner_bot_id == bot_id)
-                    ) or 0),
+                    "groups": int(
+                        await s.scalar(select(func.count()).select_from(Group).where(Group.owner_bot_id == bot_id)) or 0
+                    ),
                     "bots": 1,
-                    "users": int(await s.scalar(
-                        select(func.count(func.distinct(GroupMember.user_id)))
-                        .where(GroupMember.group_id.in_(groups))
-                    ) or 0),
-                    "active": int(await s.scalar(
-                        select(func.count(func.distinct(GroupMember.user_id)))
-                        .where(GroupMember.group_id.in_(groups),
-                               GroupMember.last_seen >= active_since)
-                    ) or 0),
-                    "warns": int(await s.scalar(
-                        select(func.count()).select_from(Warn)
-                        .where(Warn.group_id.in_(groups), Warn.created_at >= since)
-                    ) or 0),
-                    "punishments": int(await s.scalar(
-                        select(func.count()).select_from(Punishment).where(Punishment.group_id.in_(groups))
-                    ) or 0),
+                    "users": int(
+                        await s.scalar(
+                            select(func.count(func.distinct(GroupMember.user_id))).where(
+                                GroupMember.group_id.in_(groups)
+                            )
+                        )
+                        or 0
+                    ),
+                    "active": int(
+                        await s.scalar(
+                            select(func.count(func.distinct(GroupMember.user_id))).where(
+                                GroupMember.group_id.in_(groups), GroupMember.last_seen >= active_since
+                            )
+                        )
+                        or 0
+                    ),
+                    "warns": int(
+                        await s.scalar(
+                            select(func.count())
+                            .select_from(Warn)
+                            .where(Warn.group_id.in_(groups), Warn.created_at >= since)
+                        )
+                        or 0
+                    ),
+                    "punishments": int(
+                        await s.scalar(
+                            select(func.count()).select_from(Punishment).where(Punishment.group_id.in_(groups))
+                        )
+                        or 0
+                    ),
                     "purchases": 0,
                     "luna_turnover": 0,
                 }
@@ -684,8 +797,9 @@ class Repository:
         return out
 
     # ---------- база участников (для /all) ----------
-    async def note_member(self, group_id: int, user_id: int, name: str,
-                          username: str | None = None, is_bot: bool = False) -> None:
+    async def note_member(
+        self, group_id: int, user_id: int, name: str, username: str | None = None, is_bot: bool = False
+    ) -> None:
         """Запомнить участника (писал, вступил, повышён). В БД — не чаще раза
         в SEEN_EVERY на человека; username храним без @ в нижнем регистре."""
         now = self.now()
@@ -699,8 +813,16 @@ class Repository:
         async with self._sm() as s, s.begin():
             row = await s.get(GroupMember, key)
             if row is None:
-                s.add(GroupMember(group_id=group_id, user_id=user_id, name=name[:128],
-                                  username=uname, is_bot=bool(is_bot), last_seen=now))
+                s.add(
+                    GroupMember(
+                        group_id=group_id,
+                        user_id=user_id,
+                        name=name[:128],
+                        username=uname,
+                        is_bot=bool(is_bot),
+                        last_seen=now,
+                    )
+                )
             else:
                 row.name, row.last_seen = name[:128], now
                 row.username, row.is_bot = uname, bool(is_bot)
@@ -708,20 +830,21 @@ class Repository:
     async def forget_member(self, group_id: int, user_id: int) -> None:
         self._seen.pop((group_id, user_id), None)
         async with self._sm() as s, s.begin():
-            await s.execute(delete(GroupMember).where(GroupMember.group_id == group_id,
-                                                      GroupMember.user_id == user_id))
+            await s.execute(delete(GroupMember).where(GroupMember.group_id == group_id, GroupMember.user_id == user_id))
 
     async def recent_members(self, group_id: int, since: int, limit: int) -> list[tuple[int, str]]:
         """(id, имя) писавших с момента since, недавние первыми (совместимость)."""
         rows = await self.mention_members(group_id, since, limit)
         return [(uid, name) for uid, name, _, _, _ in rows]
 
-    async def mention_members(self, group_id: int, since: int | None,
-                              limit: int = 0) -> list[tuple[int, str, str | None, bool, int]]:
+    async def mention_members(
+        self, group_id: int, since: int | None, limit: int = 0
+    ) -> list[tuple[int, str, str | None, bool, int]]:
         """Участники из накопленной базы: (id, имя, username, is_bot, last_seen).
         since=None — все известные; иначе только активные с момента since."""
-        q = select(GroupMember.user_id, GroupMember.name, GroupMember.username,
-                   GroupMember.is_bot, GroupMember.last_seen).where(GroupMember.group_id == group_id)
+        q = select(
+            GroupMember.user_id, GroupMember.name, GroupMember.username, GroupMember.is_bot, GroupMember.last_seen
+        ).where(GroupMember.group_id == group_id)
         if since is not None:
             q = q.where(GroupMember.last_seen >= since)
         q = q.order_by(GroupMember.last_seen.desc())
@@ -729,8 +852,7 @@ class Repository:
             q = q.limit(limit)
         async with self._sm() as s:
             rows = await s.execute(q)
-            return [(int(uid), name or "", uname, bool(bot), int(seen))
-                    for uid, name, uname, bot, seen in rows.all()]
+            return [(int(uid), name or "", uname, bool(bot), int(seen)) for uid, name, uname, bot, seen in rows.all()]
 
     async def count_group_members(self, group_id: int, since: int | None = None) -> int:
         q = select(func.count()).select_from(GroupMember).where(GroupMember.group_id == group_id)
@@ -751,8 +873,9 @@ class Repository:
                 return True
             if row is None:
                 return False
-            await s.execute(delete(MentionOptOut).where(MentionOptOut.group_id == group_id,
-                                                        MentionOptOut.user_id == user_id))
+            await s.execute(
+                delete(MentionOptOut).where(MentionOptOut.group_id == group_id, MentionOptOut.user_id == user_id)
+            )
             return True
 
     async def is_mention_opted_out(self, group_id: int, user_id: int) -> bool:
@@ -766,32 +889,44 @@ class Repository:
 
     async def count_mention_optouts(self, group_id: int) -> int:
         async with self._sm() as s:
-            return int(await s.scalar(
-                select(func.count()).select_from(MentionOptOut).where(MentionOptOut.group_id == group_id)
-            ) or 0)
+            return int(
+                await s.scalar(
+                    select(func.count()).select_from(MentionOptOut).where(MentionOptOut.group_id == group_id)
+                )
+                or 0
+            )
 
     # ---------- ручные исключения из призывов ----------
-    async def add_mention_exclusion(self, group_id: int, user_id: int, name: str | None,
-                                    added_by: int) -> bool:
+    async def add_mention_exclusion(self, group_id: int, user_id: int, name: str | None, added_by: int) -> bool:
         """False — уже был в исключениях."""
         async with self._sm() as s, s.begin():
             if await s.get(MentionExclusion, (group_id, user_id)) is not None:
                 return False
-            s.add(MentionExclusion(group_id=group_id, user_id=user_id, name=(name or "")[:128] or None,
-                                   added_by=added_by, created_at=self.now()))
+            s.add(
+                MentionExclusion(
+                    group_id=group_id,
+                    user_id=user_id,
+                    name=(name or "")[:128] or None,
+                    added_by=added_by,
+                    created_at=self.now(),
+                )
+            )
         return True
 
     async def remove_mention_exclusion(self, group_id: int, user_id: int) -> bool:
         async with self._sm() as s, s.begin():
-            result = await s.execute(delete(MentionExclusion).where(
-                MentionExclusion.group_id == group_id, MentionExclusion.user_id == user_id
-            ))
+            result = await s.execute(
+                delete(MentionExclusion).where(
+                    MentionExclusion.group_id == group_id, MentionExclusion.user_id == user_id
+                )
+            )
         return (result.rowcount or 0) > 0
 
     async def list_mention_exclusions(self, group_id: int) -> list[MentionExclusion]:
         async with self._sm() as s:
             rows = await s.scalars(
-                select(MentionExclusion).where(MentionExclusion.group_id == group_id)
+                select(MentionExclusion)
+                .where(MentionExclusion.group_id == group_id)
                 .order_by(MentionExclusion.created_at.desc())
             )
             return list(rows.all())
@@ -803,18 +938,27 @@ class Repository:
 
     # ---------- шаблоны призыва ----------
     async def save_mention_template(
-        self, group_id: int, name: str, title: str, body: str, *, emoji: str = "📢",
-        style: str = "banner", mention_mode: str = "auto", layout: str = "inline",
-        media_kind: str | None = None, media_file_id: str | None = None,
+        self,
+        group_id: int,
+        name: str,
+        title: str,
+        body: str,
+        *,
+        emoji: str = "📢",
+        style: str = "banner",
+        mention_mode: str = "auto",
+        layout: str = "inline",
+        media_kind: str | None = None,
+        media_file_id: str | None = None,
         created_by: int = 0,
     ) -> MentionTemplate:
         """Создать или заменить шаблон с тем же именем в группе."""
         key = name.strip().lower()[:64]
         now = self.now()
         async with self._sm() as s, s.begin():
-            row = await s.scalar(select(MentionTemplate).where(
-                MentionTemplate.group_id == group_id, MentionTemplate.name == key
-            ))
+            row = await s.scalar(
+                select(MentionTemplate).where(MentionTemplate.group_id == group_id, MentionTemplate.name == key)
+            )
             if row is None:
                 row = MentionTemplate(group_id=group_id, name=key, created_by=created_by, created_at=now)
                 s.add(row)
@@ -833,9 +977,9 @@ class Repository:
     async def get_mention_template(self, group_id: int, name: str) -> MentionTemplate | None:
         key = name.strip().lstrip("@").lower()[:64]
         async with self._sm() as s:
-            return await s.scalar(select(MentionTemplate).where(
-                MentionTemplate.group_id == group_id, MentionTemplate.name == key
-            ))
+            return await s.scalar(
+                select(MentionTemplate).where(MentionTemplate.group_id == group_id, MentionTemplate.name == key)
+            )
 
     async def get_mention_template_by_id(self, group_id: int, template_id: int) -> MentionTemplate | None:
         async with self._sm() as s:
@@ -845,35 +989,48 @@ class Repository:
     async def list_mention_templates(self, group_id: int) -> list[MentionTemplate]:
         async with self._sm() as s:
             rows = await s.scalars(
-                select(MentionTemplate).where(MentionTemplate.group_id == group_id)
-                .order_by(MentionTemplate.name)
+                select(MentionTemplate).where(MentionTemplate.group_id == group_id).order_by(MentionTemplate.name)
             )
             return list(rows.all())
 
     async def delete_mention_template(self, group_id: int, template_id: int) -> bool:
         async with self._sm() as s, s.begin():
-            result = await s.execute(delete(MentionTemplate).where(
-                MentionTemplate.group_id == group_id, MentionTemplate.id == template_id
-            ))
+            result = await s.execute(
+                delete(MentionTemplate).where(MentionTemplate.group_id == group_id, MentionTemplate.id == template_id)
+            )
         return (result.rowcount or 0) > 0
 
     # ---------- история призывов ----------
     async def add_mention_log(
-        self, group_id: int, actor_id: int, actor_name: str, found_count: int,
-        sent_count: int, message_count: int, error_count: int, *,
-        template_name: str | None = None, media_kind: str | None = None,
-        text_preview: str | None = None, coverage_known: int = 0,
+        self,
+        group_id: int,
+        actor_id: int,
+        actor_name: str,
+        found_count: int,
+        sent_count: int,
+        message_count: int,
+        error_count: int,
+        *,
+        template_name: str | None = None,
+        media_kind: str | None = None,
+        text_preview: str | None = None,
+        coverage_known: int = 0,
         coverage_total: int | None = None,
     ) -> int:
         async with self._sm() as s, s.begin():
             row = MentionLog(
-                group_id=group_id, actor_id=actor_id, actor_name=(actor_name or "")[:128],
+                group_id=group_id,
+                actor_id=actor_id,
+                actor_name=(actor_name or "")[:128],
                 template_name=(template_name or "")[:64] or None,
-                found_count=int(found_count), sent_count=int(sent_count),
-                message_count=int(message_count), error_count=int(error_count),
+                found_count=int(found_count),
+                sent_count=int(sent_count),
+                message_count=int(message_count),
+                error_count=int(error_count),
                 media_kind=media_kind,
                 text_preview=(text_preview or "")[:255] or None,
-                coverage_known=int(coverage_known), coverage_total=coverage_total,
+                coverage_known=int(coverage_known),
+                coverage_total=coverage_total,
                 created_at=self.now(),
             )
             s.add(row)
@@ -883,8 +1040,7 @@ class Repository:
     async def list_mention_logs(self, group_id: int, limit: int = 10) -> list[MentionLog]:
         async with self._sm() as s:
             rows = await s.scalars(
-                select(MentionLog).where(MentionLog.group_id == group_id)
-                .order_by(MentionLog.id.desc()).limit(limit)
+                select(MentionLog).where(MentionLog.group_id == group_id).order_by(MentionLog.id.desc()).limit(limit)
             )
             return list(rows.all())
 
@@ -908,8 +1064,12 @@ class Repository:
     async def username_of(self, user_id: int) -> str | None:
         """Последний известный @username пользователя (без @) или None."""
         async with self._sm() as s:
-            row = await s.scalar(select(KnownUser.username).where(KnownUser.user_id == user_id)
-                                 .order_by(KnownUser.updated_at.desc()).limit(1))
+            row = await s.scalar(
+                select(KnownUser.username)
+                .where(KnownUser.user_id == user_id)
+                .order_by(KnownUser.updated_at.desc())
+                .limit(1)
+            )
         return row
 
     async def user_by_username(self, username: str) -> int | None:
@@ -934,14 +1094,20 @@ class Repository:
             self._ranks[key] = row.rank if row else None
         return self._ranks[key]
 
-    async def set_rank(
-        self, group_id: int, user_id: int, rank: int, assigned_by: int, name: str | None = None
-    ) -> None:
+    async def set_rank(self, group_id: int, user_id: int, rank: int, assigned_by: int, name: str | None = None) -> None:
         async with self._sm() as s, s.begin():
             row = await s.get(StaffRank, (group_id, user_id))
             if row is None:
-                s.add(StaffRank(group_id=group_id, user_id=user_id, rank=rank, assigned_by=assigned_by,
-                                name=(name or "")[:128] or None, updated_at=self.now()))
+                s.add(
+                    StaffRank(
+                        group_id=group_id,
+                        user_id=user_id,
+                        rank=rank,
+                        assigned_by=assigned_by,
+                        name=(name or "")[:128] or None,
+                        updated_at=self.now(),
+                    )
+                )
             else:
                 row.rank, row.assigned_by, row.updated_at = rank, assigned_by, self.now()
                 if name:
@@ -957,40 +1123,67 @@ class Repository:
             return list(rows.all())
 
     # ---------- предупреждения ----------
-    async def add_warn(self, group_id: int, user_id: int, issued_by: int, reason: str,
-                       name: str | None = None, seconds: int = WARN_DEFAULT) -> None:
+    async def add_warn(
+        self,
+        group_id: int,
+        user_id: int,
+        issued_by: int,
+        reason: str,
+        name: str | None = None,
+        seconds: int = WARN_DEFAULT,
+    ) -> None:
         now = self.now()
         async with self._sm() as s, s.begin():
-            s.add(Warn(group_id=group_id, user_id=user_id, issued_by=issued_by, reason=reason[:255],
-                       name=(name or "")[:128] or None, created_at=now, until=now + seconds))
+            s.add(
+                Warn(
+                    group_id=group_id,
+                    user_id=user_id,
+                    issued_by=issued_by,
+                    reason=reason[:255],
+                    name=(name or "")[:128] or None,
+                    created_at=now,
+                    until=now + seconds,
+                )
+            )
 
     @staticmethod
     def _warn_alive(now: int):
         """Действующее: не снято и не истекло (у старых записей без until — 30 дней)."""
-        return and_(Warn.active.is_(True), or_(
-            Warn.until > now, and_(Warn.until.is_(None), Warn.created_at >= now - WARN_DEFAULT)))
+        return and_(
+            Warn.active.is_(True),
+            or_(Warn.until > now, and_(Warn.until.is_(None), Warn.created_at >= now - WARN_DEFAULT)),
+        )
 
     async def active_warns(self, group_id: int, user_id: int, now: int) -> list[Warn]:
         async with self._sm() as s:
             rows = await s.scalars(
-                select(Warn).where(Warn.group_id == group_id, Warn.user_id == user_id, self._warn_alive(now))
-                .order_by(Warn.created_at)
+                select(Warn)
+                .where(Warn.group_id == group_id, Warn.user_id == user_id, self._warn_alive(now))
+                .order_by(Warn.created_at, Warn.id)
             )
             return list(rows.all())
 
     async def remove_last_warn(self, group_id: int, user_id: int, now: int) -> bool:
-        warns = await self.active_warns(group_id, user_id, now)
-        if not warns:
-            return False
+        latest = (
+            select(Warn.id)
+            .where(Warn.group_id == group_id, Warn.user_id == user_id, self._warn_alive(now))
+            .order_by(Warn.created_at.desc(), Warn.id.desc())
+            .limit(1)
+            .scalar_subquery()
+        )
         async with self._sm() as s, s.begin():
-            await s.execute(update(Warn).where(Warn.id == warns[-1].id).values(active=False))
-        return True
+            removed = await s.scalar(
+                update(Warn)
+                .where(Warn.id == latest, Warn.active.is_(True))
+                .values(active=False)
+                .returning(Warn.id)
+                .execution_options(synchronize_session=False)
+            )
+            return removed is not None
 
     async def clear_warns(self, group_id: int, user_id: int) -> None:
         async with self._sm() as s, s.begin():
-            await s.execute(
-                update(Warn).where(Warn.group_id == group_id, Warn.user_id == user_id).values(active=False)
-            )
+            await s.execute(update(Warn).where(Warn.group_id == group_id, Warn.user_id == user_id).values(active=False))
 
     # ---------- служебные значения ----------
     async def kv_get(self, key: str) -> str | None:
@@ -1032,7 +1225,8 @@ class Repository:
         if self._learned is None or self._learned[0] <= self.now():
             async with self._sm() as s:
                 rows = await s.scalars(
-                    select(AdMark.target).group_by(AdMark.target)
+                    select(AdMark.target)
+                    .group_by(AdMark.target)
                     .having(func.count(func.distinct(AdMark.group_id)) >= LEARN_GROUPS)
                 )
                 self._learned = (self.now() + LEARN_CACHE, frozenset(rows.all()))
@@ -1050,8 +1244,16 @@ class Repository:
         self._sub_block_at.clear()
 
     # ---------- банлист и мутлист ----------
-    async def add_ban(self, group_id: int, user_id: int, name: str | None, until: int, reason: str = "",
-                      banned_by: int | None = None, overwrite: bool = True) -> None:
+    async def add_ban(
+        self,
+        group_id: int,
+        user_id: int,
+        name: str | None,
+        until: int,
+        reason: str = "",
+        banned_by: int | None = None,
+        overwrite: bool = True,
+    ) -> None:
         await self._add_sanction(Ban, group_id, user_id, name, until, reason, banned_by, overwrite)
 
     async def remove_ban(self, group_id: int, user_id: int) -> None:
@@ -1060,8 +1262,16 @@ class Repository:
     async def active_bans(self, group_id: int) -> list[Ban]:
         return await self._active_sanctions(Ban, group_id)
 
-    async def add_mute(self, group_id: int, user_id: int, name: str | None, until: int, reason: str = "",
-                       muted_by: int | None = None, overwrite: bool = True) -> None:
+    async def add_mute(
+        self,
+        group_id: int,
+        user_id: int,
+        name: str | None,
+        until: int,
+        reason: str = "",
+        muted_by: int | None = None,
+        overwrite: bool = True,
+    ) -> None:
         await self._add_sanction(Mute, group_id, user_id, name, until, reason, muted_by, overwrite)
 
     async def remove_mute(self, group_id: int, user_id: int) -> None:
@@ -1070,15 +1280,33 @@ class Repository:
     async def active_mutes(self, group_id: int) -> list[Mute]:
         return await self._active_sanctions(Mute, group_id)
 
-    async def _add_sanction(self, model, group_id: int, user_id: int, name: str | None, until: int,
-                            reason: str, by: int | None, overwrite: bool) -> None:
+    async def _add_sanction(
+        self,
+        model,
+        group_id: int,
+        user_id: int,
+        name: str | None,
+        until: int,
+        reason: str,
+        by: int | None,
+        overwrite: bool,
+    ) -> None:
         """overwrite=False — событие chat_member: не затирать причину и автора,
         если бот уже записал наказание сам."""
         async with self._sm() as s, s.begin():
             row = await s.get(model, (group_id, user_id))
             if row is None:
-                s.add(model(group_id=group_id, user_id=user_id, name=(name or "")[:128] or None, until=until,
-                            reason=reason[:255], banned_by=by, created_at=self.now()))
+                s.add(
+                    model(
+                        group_id=group_id,
+                        user_id=user_id,
+                        name=(name or "")[:128] or None,
+                        until=until,
+                        reason=reason[:255],
+                        banned_by=by,
+                        created_at=self.now(),
+                    )
+                )
                 return
             row.until = until
             if name:
@@ -1094,7 +1322,8 @@ class Repository:
         now = self.now()
         async with self._sm() as s:
             rows = await s.scalars(
-                select(model).where(model.group_id == group_id, or_(model.until == 0, model.until > now))
+                select(model)
+                .where(model.group_id == group_id, or_(model.until == 0, model.until > now))
                 .order_by(model.created_at.desc())
             )
             return list(rows)
@@ -1103,10 +1332,13 @@ class Repository:
     async def warned_members(self, group_id: int, now: int) -> list[tuple[int, str | None, int, list[str]]]:
         """(user_id, имя, сколько действующих варнов, причины — новые первыми), больше варнов — выше."""
         async with self._sm() as s:
-            rows = list(await s.scalars(
-                select(Warn).where(Warn.group_id == group_id, self._warn_alive(now))
-                .order_by(Warn.created_at.desc())
-            ))
+            rows = list(
+                await s.scalars(
+                    select(Warn)
+                    .where(Warn.group_id == group_id, self._warn_alive(now))
+                    .order_by(Warn.created_at.desc(), Warn.id.desc())
+                )
+            )
         out: dict[int, list] = {}
         for w in rows:
             item = out.setdefault(w.user_id, [w.user_id, w.name, 0, []])
@@ -1198,28 +1430,32 @@ class Repository:
 
     async def count_violations(self, group_id: int, user_id: int, violation_kind: str, now: int) -> int:
         """Подсчитать количество нарушений с учётом срока действия."""
-        q = select(func.count()).select_from(PunishmentHistory).where(
-            PunishmentHistory.group_id == group_id,
-            PunishmentHistory.user_id == user_id,
-            PunishmentHistory.violation_kind == violation_kind,
-            or_(
-                PunishmentHistory.expires_at.is_(None),
-                PunishmentHistory.expires_at > now,
-            ),
+        q = (
+            select(func.count())
+            .select_from(PunishmentHistory)
+            .where(
+                PunishmentHistory.group_id == group_id,
+                PunishmentHistory.user_id == user_id,
+                PunishmentHistory.violation_kind == violation_kind,
+                or_(
+                    PunishmentHistory.expires_at.is_(None),
+                    PunishmentHistory.expires_at > now,
+                ),
+            )
         )
         async with self._sm() as s:
             return int(await s.scalar(q) or 0)
 
-    async def get_latest_violation(
-        self, group_id: int, user_id: int, violation_kind: str
-    ) -> PunishmentHistory | None:
+    async def get_latest_violation(self, group_id: int, user_id: int, violation_kind: str) -> PunishmentHistory | None:
         async with self._sm() as s:
             return await s.scalar(
-                select(PunishmentHistory).where(
+                select(PunishmentHistory)
+                .where(
                     PunishmentHistory.group_id == group_id,
                     PunishmentHistory.user_id == user_id,
                     PunishmentHistory.violation_kind == violation_kind,
-                ).order_by(PunishmentHistory.created_at.desc())
+                )
+                .order_by(PunishmentHistory.created_at.desc())
             )
 
     # ---------- персональные боты ----------
@@ -1232,6 +1468,8 @@ class Repository:
         encrypted_token: str,
         telegram_bot_id: int,
         description: str | None = None,
+        purchase_id: int | None = None,
+        reason: str = "",
     ) -> PersonalBot:
         now = self.now()
         async with self._sm() as s, s.begin():
@@ -1248,6 +1486,41 @@ class Repository:
                 updated_at=now,
             )
             s.add(bot)
+            if purchase_id is not None:
+                await s.flush()
+                tx = await s.scalar(
+                    select(BotTransaction)
+                    .where(
+                        BotTransaction.id == purchase_id,
+                        BotTransaction.user_id == owner_id,
+                        BotTransaction.kind == "bot_creation",
+                        BotTransaction.status == "pending",
+                        BotTransaction.amount < 0,
+                        BotTransaction.external_id.is_not(None),
+                    )
+                    .with_for_update()
+                )
+                if not tx:
+                    raise ValueError("Недействительная операция")
+                wallet = await s.scalar(
+                    update(Wallet)
+                    .where(Wallet.user_id == owner_id, Wallet.balance >= -tx.amount)
+                    .values(balance=Wallet.balance + tx.amount, updated_at=now)
+                    .returning(Wallet.user_id)
+                )
+                if wallet is None:
+                    raise InsufficientFunds()
+                s.add(
+                    LunaTx(
+                        user_id=owner_id,
+                        amount=tx.amount,
+                        kind=tx.kind,
+                        reason=reason[:255],
+                        external_id=tx.external_id,
+                        created_at=now,
+                    )
+                )
+                tx.bot_id, tx.status = bot.id, "completed"
         return bot
 
     async def get_personal_bot(self, bot_id: int) -> PersonalBot | None:
@@ -1256,21 +1529,15 @@ class Repository:
 
     async def get_personal_bot_by_token_hash(self, token_hash: str) -> PersonalBot | None:
         async with self._sm() as s:
-            return await s.scalar(
-                select(PersonalBot).where(PersonalBot.bot_token_hash == token_hash)
-            )
+            return await s.scalar(select(PersonalBot).where(PersonalBot.bot_token_hash == token_hash))
 
     async def get_personal_bot_by_telegram_id(self, telegram_bot_id: int) -> PersonalBot | None:
         async with self._sm() as s:
-            return await s.scalar(
-                select(PersonalBot).where(PersonalBot.telegram_bot_id == telegram_bot_id)
-            )
+            return await s.scalar(select(PersonalBot).where(PersonalBot.telegram_bot_id == telegram_bot_id))
 
     async def list_personal_bots(self, owner_id: int) -> list[PersonalBot]:
         async with self._sm() as s:
-            rows = await s.scalars(
-                select(PersonalBot).where(PersonalBot.owner_id == owner_id)
-            )
+            rows = await s.scalars(select(PersonalBot).where(PersonalBot.owner_id == owner_id))
             return list(rows)
 
     async def list_all_active_personal_bots(self) -> list[PersonalBot]:
@@ -1290,9 +1557,18 @@ class Repository:
         **fields,
     ) -> PersonalBot | None:
         allowed = {
-            "bot_name", "bot_username", "encrypted_token", "bot_token_hash",
-            "telegram_bot_id", "description", "is_active", "updated_at",
-            "runtime_status", "last_error", "last_started_at", "last_stopped_at",
+            "bot_name",
+            "bot_username",
+            "encrypted_token",
+            "bot_token_hash",
+            "telegram_bot_id",
+            "description",
+            "is_active",
+            "updated_at",
+            "runtime_status",
+            "last_error",
+            "last_started_at",
+            "last_stopped_at",
             "restart_count",
         }
         unknown = set(fields) - allowed
@@ -1336,9 +1612,9 @@ class Repository:
         async with self._sm() as s, s.begin():
             if increment_restart:
                 await s.execute(
-                    update(PersonalBot).where(PersonalBot.id == bot_id).values(
-                        restart_count=PersonalBot.restart_count + 1
-                    )
+                    update(PersonalBot)
+                    .where(PersonalBot.id == bot_id)
+                    .values(restart_count=PersonalBot.restart_count + 1)
                 )
             await s.execute(update(PersonalBot).where(PersonalBot.id == bot_id).values(**values))
 
@@ -1351,16 +1627,13 @@ class Repository:
     async def list_bot_errors(self, bot_id: int, limit: int = 10) -> list[BotError]:
         async with self._sm() as s:
             rows = await s.scalars(
-                select(BotError).where(BotError.bot_id == bot_id)
-                .order_by(BotError.id.desc()).limit(limit)
+                select(BotError).where(BotError.bot_id == bot_id).order_by(BotError.id.desc()).limit(limit)
             )
             return list(rows)
 
     async def count_bot_errors(self, bot_id: int) -> int:
         async with self._sm() as s:
-            return int(await s.scalar(
-                select(func.count()).select_from(BotError).where(BotError.bot_id == bot_id)
-            ) or 0)
+            return int(await s.scalar(select(func.count()).select_from(BotError).where(BotError.bot_id == bot_id)) or 0)
 
     async def delete_bot_errors(self, bot_id: int) -> int:
         async with self._sm() as s, s.begin():
@@ -1369,9 +1642,7 @@ class Repository:
 
     async def count_bot_groups(self, bot_id: int) -> int:
         async with self._sm() as s:
-            return int(await s.scalar(
-                select(func.count()).select_from(BotGroup).where(BotGroup.bot_id == bot_id)
-            ) or 0)
+            return int(await s.scalar(select(func.count()).select_from(BotGroup).where(BotGroup.bot_id == bot_id)) or 0)
 
     # ---------- группы персональных ботов ----------
     async def add_bot_group(
@@ -1384,9 +1655,7 @@ class Repository:
     ) -> BotGroup | None:
         """None — уже добавлен."""
         async with self._sm() as s, s.begin():
-            exists = await s.scalar(
-                select(BotGroup.id).where(BotGroup.bot_id == bot_id, BotGroup.group_id == group_id)
-            )
+            exists = await s.scalar(select(BotGroup.id).where(BotGroup.bot_id == bot_id, BotGroup.group_id == group_id))
             if exists:
                 return None
             bg = BotGroup(
@@ -1401,9 +1670,7 @@ class Repository:
 
     async def remove_bot_group(self, bot_id: int, group_id: int) -> bool:
         async with self._sm() as s, s.begin():
-            result = await s.execute(
-                delete(BotGroup).where(BotGroup.bot_id == bot_id, BotGroup.group_id == group_id)
-            )
+            result = await s.execute(delete(BotGroup).where(BotGroup.bot_id == bot_id, BotGroup.group_id == group_id))
         return (result.rowcount or 0) > 0
 
     async def delete_bot_groups(self, bot_id: int) -> int:
@@ -1422,16 +1689,12 @@ class Repository:
 
     async def list_bot_groups(self, bot_id: int) -> list[BotGroup]:
         async with self._sm() as s:
-            rows = await s.scalars(
-                select(BotGroup).where(BotGroup.bot_id == bot_id)
-            )
+            rows = await s.scalars(select(BotGroup).where(BotGroup.bot_id == bot_id))
             return list(rows)
 
     async def list_bot_groups_by_group(self, group_id: int) -> list[BotGroup]:
         async with self._sm() as s:
-            rows = await s.scalars(
-                select(BotGroup).where(BotGroup.group_id == group_id)
-            )
+            rows = await s.scalars(select(BotGroup).where(BotGroup.group_id == group_id))
             return list(rows)
 
     # ---------- транзакции создания ботов ----------
@@ -1460,23 +1723,30 @@ class Repository:
             s.add(tx)
         return tx
 
+    async def finish_failed_purchase(self, tx_id: int) -> None:
+        # Сохраняем совместимость старой истории «refunded» при откате.
+        async with self._sm() as s, s.begin():
+            await s.execute(
+                update(BotTransaction)
+                .where(BotTransaction.id == tx_id, BotTransaction.status == "pending")
+                .values(status="refunded")
+            )
+
     async def get_bot_transaction(self, tx_id: int) -> BotTransaction | None:
         async with self._sm() as s:
             return await s.get(BotTransaction, tx_id)
 
     async def get_bot_transaction_by_external_id(self, external_id: str) -> BotTransaction | None:
         async with self._sm() as s:
-            return await s.scalar(
-                select(BotTransaction).where(BotTransaction.external_id == external_id)
-            )
+            return await s.scalar(select(BotTransaction).where(BotTransaction.external_id == external_id))
 
     async def count_bot_transactions_by_external_prefix(self, prefix: str) -> int:
         async with self._sm() as s:
             return int(
                 await s.scalar(
-                    select(func.count()).select_from(BotTransaction).where(
-                        BotTransaction.external_id.like(prefix + "%")
-                    )
+                    select(func.count())
+                    .select_from(BotTransaction)
+                    .where(BotTransaction.external_id.like(prefix + "%"))
                 )
                 or 0
             )
@@ -1484,9 +1754,10 @@ class Repository:
     async def list_bot_transactions(self, user_id: int, limit: int = 20) -> list[BotTransaction]:
         async with self._sm() as s:
             rows = await s.scalars(
-                select(BotTransaction).where(
-                    BotTransaction.user_id == user_id
-                ).order_by(BotTransaction.id.desc()).limit(limit)
+                select(BotTransaction)
+                .where(BotTransaction.user_id == user_id)
+                .order_by(BotTransaction.id.desc())
+                .limit(limit)
             )
             return list(rows)
 

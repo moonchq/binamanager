@@ -8,14 +8,13 @@ import pytest
 from aiogram import Bot
 from aiogram.client.session.base import BaseSession
 from aiogram.exceptions import TelegramBadRequest, TelegramMigrateToChat
+from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.methods import (
     AnswerCallbackQuery,
     AnswerInlineQuery,
     AnswerPreCheckoutQuery,
     BanChatMember,
     CreateChatInviteLink,
-    LeaveChat,
-    UnbanChatMember,
     DeleteMessage,
     EditMessageText,
     GetChat,
@@ -23,28 +22,29 @@ from aiogram.methods import (
     GetChatMember,
     GetChatMemberCount,
     GetMe,
+    LeaveChat,
+    RestrictChatMember,
     SendAnimation,
     SendAudio,
     SendDocument,
     SendInvoice,
+    SendMessage,
     SendPhoto,
+    SendRichMessage,
     SendSticker,
     SendVideo,
     SendVideoNote,
     SendVoice,
-    RestrictChatMember,
-    SendMessage,
-    SendRichMessage,
+    UnbanChatMember,
 )
-from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import (
     AcceptedGiftTypes,
     CallbackQuery,
-    ChatFullInfo,
     Chat,
+    ChatFullInfo,
     ChatInviteLink,
-    ChatMemberBanned,
     ChatMemberAdministrator,
+    ChatMemberBanned,
     ChatMemberLeft,
     ChatMemberMember,
     ChatMemberOwner,
@@ -67,14 +67,23 @@ DP = build_dispatcher()
 
 
 def _admin(user: User) -> ChatMemberAdministrator:
-    flags = dict(
-        can_be_edited=False, is_anonymous=False, can_manage_chat=True, can_delete_messages=True,
-        can_manage_video_chats=False, can_restrict_members=True, can_promote_members=False, can_change_info=False,
-        can_invite_users=True, can_post_stories=False, can_edit_stories=False, can_delete_stories=False,
-    )
+    flags = {
+        "can_be_edited": False,
+        "is_anonymous": False,
+        "can_manage_chat": True,
+        "can_delete_messages": True,
+        "can_manage_video_chats": False,
+        "can_restrict_members": True,
+        "can_promote_members": False,
+        "can_change_info": False,
+        "can_invite_users": True,
+        "can_post_stories": False,
+        "can_edit_stories": False,
+        "can_delete_stories": False,
+    }
     try:
         return ChatMemberAdministrator(user=user, **flags)
-    except Exception:  # новые обязательные поля в свежих версиях Bot API
+    except ValueError:  # новые обязательные поля в свежих версиях Bot API
         return ChatMemberAdministrator(user=user, can_send_welcome_messages=False, **flags)
 
 
@@ -114,34 +123,76 @@ class FakeSession(BaseSession):
         if isinstance(method, SendRichMessage) and self.reject_rich:
             raise TelegramBadRequest(method=method, message="Bad Request: can't parse rich message")
         if isinstance(method, CreateChatInviteLink):
-            return ChatInviteLink(invite_link=f"https://t.me/+inv{len(self.calls)}", creator=User(
-                id=BOT_ID, is_bot=True, first_name="Bot"), creates_join_request=False, is_primary=False,
-                is_revoked=False, name=method.name, member_limit=method.member_limit)
+            return ChatInviteLink(
+                invite_link=f"https://t.me/+inv{len(self.calls)}",
+                creator=User(id=BOT_ID, is_bot=True, first_name="Bot"),
+                creates_join_request=False,
+                is_primary=False,
+                is_revoked=False,
+                name=method.name,
+                member_limit=method.member_limit,
+            )
         if isinstance(method, GetMe):
             return User(id=BOT_ID, is_bot=True, first_name="Bot", username="testbot")
         if isinstance(method, GetChatMemberCount):
             return self.member_counts.get(method.chat_id, 0)
-        if isinstance(method, (SendRichMessage, SendMessage, SendDocument, SendInvoice, SendPhoto, SendVideo,
-                               SendAnimation, SendVoice, SendAudio, SendSticker, SendVideoNote)):
+        if isinstance(
+            method,
+            (
+                SendRichMessage,
+                SendMessage,
+                SendDocument,
+                SendInvoice,
+                SendPhoto,
+                SendVideo,
+                SendAnimation,
+                SendVoice,
+                SendAudio,
+                SendSticker,
+                SendVideoNote,
+            ),
+        ):
             self._mid += 1
             ctype = "private" if method.chat_id > 0 else "supergroup"
             return Message(message_id=self._mid, date=dt.datetime.now(), chat=Chat(id=method.chat_id, type=ctype))
-        if isinstance(method, (DeleteMessage, RestrictChatMember, AnswerCallbackQuery, AnswerPreCheckoutQuery,
-                               EditMessageText, BanChatMember, UnbanChatMember, AnswerInlineQuery, LeaveChat)):
+        if isinstance(
+            method,
+            (
+                DeleteMessage,
+                RestrictChatMember,
+                AnswerCallbackQuery,
+                AnswerPreCheckoutQuery,
+                EditMessageText,
+                BanChatMember,
+                UnbanChatMember,
+                AnswerInlineQuery,
+                LeaveChat,
+            ),
+        ):
             return True
         if isinstance(method, GetChat):
             if method.chat_id in self.migrated:
-                raise TelegramMigrateToChat(method=method, message="Bad Request: group chat was upgraded",
-                                            migrate_to_chat_id=self.migrated[method.chat_id])
+                raise TelegramMigrateToChat(
+                    method=method,
+                    message="Bad Request: group chat was upgraded",
+                    migrate_to_chat_id=self.migrated[method.chat_id],
+                )
             if method.chat_id not in self.chats:
                 raise TelegramBadRequest(method=method, message="Bad Request: chat not found")
             ctype, title, username = self.chats[method.chat_id]
             return ChatFullInfo(
-                id=method.chat_id, type=ctype, title=title, username=username, accent_color_id=0,
+                id=method.chat_id,
+                type=ctype,
+                title=title,
+                username=username,
+                accent_color_id=0,
                 max_reaction_count=0,
                 accepted_gift_types=AcceptedGiftTypes(
-                    unlimited_gifts=False, limited_gifts=False, unique_gifts=False,
-                    premium_subscription=False, gifts_from_channels=False,
+                    unlimited_gifts=False,
+                    limited_gifts=False,
+                    unique_gifts=False,
+                    premium_subscription=False,
+                    gifts_from_channels=False,
                 ),
             )
         raise AssertionError(f"Неожиданный запрос {type(method).__name__}")
@@ -165,8 +216,14 @@ async def world(tmp_path):
     app = build_context(repo, AiogramGateway(bot, BOT_ID, "testbot"), dev_id=7000000001)
     dp = DP
     DP.fsm.storage = MemoryStorage()  # состояние ввода не переходит между тестами
-    session.statuses.update({(GROUP, BOT_ID): "creator", (GROUP, ADMIN): "creator", (CHANNEL, BOT_ID): "creator",
-                             (CHANNEL, ADMIN): "member"})  # владелец группы подписан на свой канал
+    session.statuses.update(
+        {
+            (GROUP, BOT_ID): "creator",
+            (GROUP, ADMIN): "creator",
+            (CHANNEL, BOT_ID): "creator",
+            (CHANNEL, ADMIN): "member",
+        }
+    )  # владелец группы подписан на свой канал
     await repo.register_group(GROUP, "Группа")
     await repo.add_resource(GROUP, CHANNEL, "channel", "Канал", "https://t.me/chan", ADMIN)
     counter = {"u": 0, "m": 0}
@@ -194,7 +251,7 @@ async def world(tmp_path):
 
 
 async def test_group_message_from_unsubscribed_user(world):
-    session, app, feed, message = world
+    session, _app, feed, message = world
     await feed(message(GROUP, USER, "привет"))
     assert len(session.of(DeleteMessage)) == 1
     # Короткое уведомление в группе — обычное HTML-сообщение, не rich.
@@ -206,7 +263,7 @@ async def test_group_message_from_unsubscribed_user(world):
 
 
 async def test_group_message_from_subscribed_user(world):
-    session, app, feed, message = world
+    session, _app, feed, message = world
     session.statuses[(CHANNEL, USER)] = "member"
     await feed(message(GROUP, USER, "привет"))
     assert session.of(DeleteMessage) == [] and session.of(SendRichMessage) == []
@@ -222,7 +279,7 @@ async def test_start_sends_rich_welcome(world):
 
 
 async def test_rich_fallback_to_plain_html(world):
-    session, app, feed, message = world
+    session, _app, feed, message = world
     session.reject_rich = True
     await feed(message(USER, USER, "/help"))
     plain = session.of(SendMessage)
@@ -274,7 +331,7 @@ async def test_admin_setup_and_foreign_panel_button(world):
 
 
 async def test_non_admin_setup_is_treated_as_regular_message(world):
-    session, app, feed, message = world
+    session, _app, feed, message = world
     await feed(message(GROUP, USER, "/setup"))
     assert len(session.of(DeleteMessage)) == 1  # не подписан — удалено как обычное сообщение
 
@@ -292,9 +349,15 @@ async def test_asks_again_after_unsubscribing(world):
     user = User(id=USER, is_bot=False, first_name="Иван")
 
     def channel_event(old, new) -> dict:
-        return {"chat_member": ChatMemberUpdated(
-            chat=Chat(id=CHANNEL, type="channel", title="Канал"), from_user=user, date=dt.datetime.now(),
-            old_chat_member=old(user=user), new_chat_member=new(user=user))}
+        return {
+            "chat_member": ChatMemberUpdated(
+                chat=Chat(id=CHANNEL, type="channel", title="Канал"),
+                from_user=user,
+                date=dt.datetime.now(),
+                old_chat_member=old(user=user),
+                new_chat_member=new(user=user),
+            )
+        }
 
     def asks() -> int:
         return len([m for m in session.of(SendMessage) if m.chat_id == GROUP and "подпиш" in m.text])

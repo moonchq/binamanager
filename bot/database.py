@@ -1,4 +1,4 @@
-"""Подключение к SQLite."""
+"""PostgreSQL с Alembic и совместимость со старыми файлами SQLite."""
 
 from __future__ import annotations
 
@@ -13,13 +13,38 @@ from .models import Base
 def _ensure_dir(url: str) -> None:
     prefix = "sqlite+aiosqlite:///"
     if url.startswith(prefix):
-        path = url[len(prefix):]
+        path = url[len(prefix) :]
         if path and path != ":memory:":
             folder = os.path.dirname(os.path.abspath(path))
             os.makedirs(folder, exist_ok=True)
 
 
 async def create_engine(url: str) -> AsyncEngine:
+    if url.startswith("postgresql+asyncpg://"):
+        from alembic.config import Config
+        from alembic.script import ScriptDirectory
+        from sqlalchemy import text
+
+        engine = create_async_engine(
+            url,
+            pool_pre_ping=True,
+            pool_size=8,
+            max_overflow=8,
+            pool_timeout=10,
+            hide_parameters=True,
+            connect_args={"command_timeout": 30, "server_settings": {"timezone": "UTC"}},
+        )
+        try:
+            async with engine.connect() as conn:
+                version = await conn.scalar(text("SELECT version_num FROM alembic_version"))
+                if version != ScriptDirectory.from_config(Config("alembic.ini")).get_current_head():
+                    raise RuntimeError("Обновите схему командой alembic upgrade head")
+        except Exception:
+            await engine.dispose()
+            raise
+        return engine
+    if not url.startswith("sqlite+aiosqlite:///"):
+        raise ValueError("Ожидается DATABASE_URL для asyncpg или aiosqlite")
     _ensure_dir(url)
     engine = create_async_engine(url)
 
@@ -49,7 +74,8 @@ def _add_missing_columns(conn) -> None:
             if column.name in existing:
                 continue
             ddl = column.type.compile(dialect=conn.dialect)
-            default = f" DEFAULT {column.server_default.arg}" if column.server_default is not None else ""
+            value = conn.dialect.ddl_compiler(conn.dialect, None).get_column_default_string(column)
+            default = f" DEFAULT {value}" if value else ""
             conn.exec_driver_sql(f'ALTER TABLE "{table.name}" ADD COLUMN "{column.name}" {ddl}{default}')
 
 

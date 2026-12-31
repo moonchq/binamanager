@@ -16,11 +16,19 @@ import re
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, InputRichMessage, Message
+from aiogram.types import (
+    ForceReply,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    InputRichMessage,
+    Message,
+    ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
+)
 
 log = logging.getLogger(__name__)
 
-_RICH_TAGS = re.compile(r"<(?:h[1-6]|p|ul|ol|table|footer|hr|details|aside|tg-button)\b", re.I)
+_RICH_TAGS = re.compile(r"<(?:h[1-6]|p|ul|ol|table|footer|hr|details|aside|tg-button)\b", re.IGNORECASE)
 
 
 def esc(value: object) -> str:
@@ -51,16 +59,18 @@ async def send_html(bot: Bot, chat_id: int, text: str, keyboard=None) -> Message
             raise
         log.warning("sendRichMessage отклонён (%s), отправляю обычным HTML", e.message)
         plain, kb = to_legacy(text, keyboard)
-        return await bot.send_message(
-            chat_id, plain, reply_markup=kb, parse_mode="HTML", disable_web_page_preview=True
-        )
+        return await bot.send_message(chat_id, plain, reply_markup=kb, parse_mode="HTML", disable_web_page_preview=True)
 
 
 async def edit_html(bot: Bot, chat_id: int, message_id: int, text: str, keyboard=None) -> None:
     if not is_rich(text):
         await bot.edit_message_text(
-            text=text, chat_id=chat_id, message_id=message_id, reply_markup=keyboard,
-            parse_mode="HTML", disable_web_page_preview=True,
+            text=text,
+            chat_id=chat_id,
+            message_id=message_id,
+            reply_markup=keyboard,
+            parse_mode="HTML",
+            disable_web_page_preview=True,
         )
         return
     try:
@@ -72,9 +82,15 @@ async def edit_html(bot: Bot, chat_id: int, message_id: int, text: str, keyboard
             raise
         log.warning("editMessageText(rich) отклонён (%s), правлю обычным HTML", e.message)
         plain, kb = to_legacy(text, keyboard)
+        if kb is not None and not isinstance(kb, InlineKeyboardMarkup):
+            raise
         await bot.edit_message_text(
-            text=plain, chat_id=chat_id, message_id=message_id, reply_markup=kb,
-            parse_mode="HTML", disable_web_page_preview=True,
+            text=plain,
+            chat_id=chat_id,
+            message_id=message_id,
+            reply_markup=kb,
+            parse_mode="HTML",
+            disable_web_page_preview=True,
         )
 
 
@@ -84,11 +100,11 @@ def _is_chat_error(e: TelegramBadRequest) -> bool:
 
 
 # --- запасной вариант: Rich HTML -> обычный Telegram HTML ---
-_BUTTON = re.compile(r"<tg-button(?![-\w])([^>]*)>(.*?)</tg-button>", re.S | re.I)
-_ATTR_URL = re.compile(r'\burl="([^"]*)"', re.I)
-_ATTR_STYLE = re.compile(r'\bstyle="([^"]*)"', re.I)
-_EMOJI_ID = re.compile(r'<tg-emoji\s+emoji-id="(\d+)"', re.I)
-_EMOJI_TAG = re.compile(r"<tg-emoji\b[^>]*>.*?</tg-emoji>", re.S | re.I)
+_BUTTON = re.compile(r"<tg-button(?![-\w])([^>]*)>(.*?)</tg-button>", re.DOTALL | re.IGNORECASE)
+_ATTR_URL = re.compile(r'\burl="([^"]*)"', re.IGNORECASE)
+_ATTR_STYLE = re.compile(r'\bstyle="([^"]*)"', re.IGNORECASE)
+_EMOJI_ID = re.compile(r'<tg-emoji\s+emoji-id="(\d+)"', re.IGNORECASE)
+_EMOJI_TAG = re.compile(r"<tg-emoji\b[^>]*>.*?</tg-emoji>", re.DOTALL | re.IGNORECASE)
 
 _RULES: list[tuple[str, str]] = [
     (r"</?tg-button-row[^>]*>", ""),
@@ -108,7 +124,9 @@ _RULES: list[tuple[str, str]] = [
 ]
 
 
-def to_legacy(text: str, keyboard=None) -> tuple[str, object]:
+def to_legacy(
+    text: str, keyboard=None
+) -> tuple[str, InlineKeyboardMarkup | ReplyKeyboardMarkup | ReplyKeyboardRemove | ForceReply | None]:
     """Rich HTML -> (обычный HTML, клавиатура). Кнопки <tg-button type="url">
     становятся inline-кнопками (добавляются к уже имеющимся inline-кнопкам),
     а если у сообщения reply-клавиатура — ссылками в тексте."""
@@ -124,17 +142,20 @@ def to_legacy(text: str, keyboard=None) -> tuple[str, object]:
         if as_buttons:
             icon = _EMOJI_ID.search(m.group(2))
             style = _ATTR_STYLE.search(m.group(1))
-            buttons.append(InlineKeyboardButton(
-                text=_html.unescape(label), url=href,
-                icon_custom_emoji_id=icon.group(1) if icon else None,
-                style=style.group(1) if style and style.group(1) != "link" else None,
-            ))
+            buttons.append(
+                InlineKeyboardButton(
+                    text=_html.unescape(label),
+                    url=href,
+                    icon_custom_emoji_id=icon.group(1) if icon else None,
+                    style=style.group(1) if style and style.group(1) != "link" else None,
+                )
+            )
             return ""
         return f'\n<a href="{esc(href)}">{m.group(2).strip()}</a>'
 
     out = _BUTTON.sub(take, text)
     for pattern, repl in _RULES:
-        out = re.sub(pattern, repl, out, flags=re.S | re.I)
+        out = re.sub(pattern, repl, out, flags=re.DOTALL | re.IGNORECASE)
     out = re.sub(r"\n{3,}", "\n\n", out).strip()
     if buttons:
         existing = keyboard.inline_keyboard if isinstance(keyboard, InlineKeyboardMarkup) else []

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from .. import keyboards, navigation, texts
+from .. import keyboards, texts
 from ..context import AppContext
 from ..models import Group
-from ..services.permissions import missing_group_rights
 from ..rich import mention
+from ..services.permissions import missing_group_rights
 from ..services.ranks import REQUIRED, Rank
 
 
@@ -21,10 +21,7 @@ async def render_status(app: AppContext, group: Group) -> str:
         group,
         await app.repo.list_resources(group.chat_id),
         missing_group_rights(await app.perms.bot_rights(group.chat_id)),
-        await app.repo.count_trusted(group.chat_id),
-        await app.repo.count_punishments(group.chat_id, "mute", since),
-        await app.repo.count_punishments(group.chat_id, "captcha", since),
-        await app.repo.count_ad_deletions(group.chat_id, since),
+        *await app.repo.group_counts(group.chat_id, since),
     )
 
 
@@ -32,12 +29,23 @@ async def admin_groups(app: AppContext, user_id: int) -> list[Group]:
     """Подключённые группы, где пользователю доступны настройки (владелец, заместитель).
 
     В мультибот-режиме показываем только группы, которые обслуживает этот бот."""
-    result = []
-    for group in await app.repo.list_groups():
-        if not owns_group(app, group):
-            continue
-        if await app.ranks.of(group.chat_id, user_id) >= await app.ranks.required(group.chat_id, "settings"):
-            result.append(group)
+    import asyncio
+
+    from ..services.ranks import parse_perms
+
+    rows = await app.repo.groups_with_rank(app.gw.bot_id, is_main_bot(app), user_id)
+
+    async def accessible(group, stored):
+        info = await app.perms.member(group.chat_id, user_id)
+        rank = app.ranks.resolve(info, stored)
+        need = parse_perms(group.perms).get("settings", REQUIRED["settings"])
+        return rank >= need
+
+    result: list[Group] = []
+    for i in range(0, len(rows), 5):
+        batch = rows[i : i + 5]
+        allowed = await asyncio.gather(*(accessible(group, stored) for group, stored in batch))
+        result.extend(row[0] for row, ok in zip(batch, allowed, strict=True) if ok)
     return result
 
 
@@ -46,8 +54,11 @@ async def connect_group(app: AppContext, chat_id: int, title: str, user_id: int,
     заместителем, чтобы сразу открыть настройки."""
     is_new = await app.repo.get_group(chat_id) is None
     group = await app.repo.register_group(
-        chat_id, title, owner_bot_id=app.gw.bot_id,
-        added_by=user_id, added_by_name=name,
+        chat_id,
+        title,
+        owner_bot_id=app.gw.bot_id,
+        added_by=user_id,
+        added_by_name=name,
     )
     if is_new and await app.ranks.of(chat_id, user_id, fresh=True) < REQUIRED["settings"]:
         await app.repo.set_rank(chat_id, user_id, Rank.DEPUTY, user_id, name=name)
@@ -76,8 +87,9 @@ async def owner_mention(app: AppContext, chat_id: int) -> str | None:
 
 async def ask_owner_to_connect(app: AppContext, chat_id: int) -> None:
     """Бота добавил не владелец — просим владельца подключить защиту."""
-    await app.gw.send_message(chat_id, texts.group_added(await owner_mention(app, chat_id)),
-                              keyboards.group_connect(chat_id))
+    await app.gw.send_message(
+        chat_id, texts.group_added(await owner_mention(app, chat_id)), keyboards.group_connect(chat_id)
+    )
 
 
 async def group_invite(app: AppContext, group: Group, username: str | None = None) -> str | None:
@@ -95,7 +107,8 @@ async def group_invite(app: AppContext, group: Group, username: str | None = Non
 
 async def can_configure(app: AppContext, chat_id: int, user_id: int) -> bool:
     """Право на настройки и принадлежность группы этому боту."""
-    if not owns_group(app, await app.repo.get_group(chat_id)):
+    group = await app.repo.get_group(chat_id)
+    if group is None or not owns_group(app, group):
         return False
     return await app.ranks.allowed(chat_id, user_id, "settings")
 
@@ -131,3 +144,13 @@ def is_developer(app: AppContext, user_id: int | None) -> bool:
         return False
     dev_id = getattr(app, "dev_id", None)
     return dev_id is not None and int(dev_id) == int(user_id)
+
+
+class StaleGroupError(LookupError):
+    """Группа отключена после открытия панели."""
+
+
+def require_group(group: Group | None) -> Group:
+    if group is None:
+        raise StaleGroupError
+    return group

@@ -5,11 +5,20 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .punishments import PunishmentEngine
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .journal import Journal
+
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
-from typing import Callable
 
 from .. import keyboards, texts
 from ..models import Group, Resource
@@ -89,8 +98,8 @@ class GroupGuard:
         self._cooldowns: TTLCache[bool] = TTLCache(clock=mono)
         self._sticker_titles: TTLCache[str] = TTLCache(max_size=20_000, clock=mono)
         subs.on_resource_error = self._resource_error
-        self.journal = None  # services.journal.Journal, подключается в AppContext
-        self.punishments = None  # services.punishments.PunishmentEngine
+        self.journal: Journal | None = None  # services.journal.Journal, подключается в AppContext
+        self.punishments: PunishmentEngine | None = None  # services.punishments.PunishmentEngine
 
     # ---------- главное ----------
     async def handle(self, m: Incoming) -> Verdict:
@@ -141,8 +150,15 @@ class GroupGuard:
                 if self.punishments is not None and setting is not None and setting.enabled:
                     # Владелец настроил наказания за спам — применяем их лестницу.
                     result = await self.punishments.apply(
-                        group, m.user_id, m.user_name, m.message_id, "flood",
-                        texts.GUARD_REASON_FLOOD_CONT, protect=False, delete=False, already_deleted=True,
+                        group,
+                        m.user_id,
+                        m.user_name,
+                        m.message_id,
+                        "flood",
+                        texts.GUARD_REASON_FLOOD_CONT,
+                        protect=False,
+                        delete=False,
+                        already_deleted=True,
                     )
                     self.flood.reset(m.group_id, m.user_id)
                     return Verdict.MUTED if (result.muted or result.banned) else Verdict.RESTRICTED
@@ -187,8 +203,9 @@ class GroupGuard:
         await self.repo.add_mute(m.group_id, m.user_id, m.user_name, until, texts.GUARD_REASON_FLOOD)
         log.info("Мут: %s в %s на %s мин", m.user_id, m.group_id, group.mute_minutes)
         if self.journal is not None:
-            await self.journal.write(group.chat_id, texts.log_flood_mute(group.title, m.user_id, m.user_name,
-                                                                         group.mute_minutes))
+            await self.journal.write(
+                group.chat_id, texts.log_flood_mute(group.title, m.user_id, m.user_name, group.mute_minutes)
+            )
 
     async def captcha_solved(self, group_id: int, user_id: int) -> None:
         await self.repo.set_flood_state(group_id, user_id, "normal")
@@ -246,19 +263,19 @@ class GroupGuard:
         if self.punishments is not None:
             # Универсальная система наказаний: удаление, предупреждение, мут или бан
             # по настройкам владельца. Удаление по умолчанию (совместимо с прежним поведением).
-            await self.punishments.apply(
-                group, m.user_id, m.user_name, m.message_id, kind, reason, protect=False
-            )
+            await self.punishments.apply(group, m.user_id, m.user_name, m.message_id, kind, reason, protect=False)
         else:
             await self._delete(group, m)
             await self.repo.add_punishment(m.group_id, m.user_id, kind, reason[:200])
         log.info("%s: сообщение %s в %s обработано", kind, m.user_id, m.group_id)
-        if self._cooldown((kind, m.group_id, m.user_id), USER_NOTICE_COOLDOWN) and \
-                self._cooldown((kind + "g", m.group_id), GROUP_NOTICE_COOLDOWN):
+        if self._cooldown((kind, m.group_id, m.user_id), USER_NOTICE_COOLDOWN) and self._cooldown(
+            (kind + "g", m.group_id), GROUP_NOTICE_COOLDOWN
+        ):
             await self.gw.send_message(m.group_id, texts.content_notice(kind, m.user_id, m.user_name))
         if self.journal is not None and self.punishments is None:
-            await self.journal.write(group.chat_id, texts.log_content(kind, group.title, m.user_id, m.user_name,
-                                                                      reason))
+            await self.journal.write(
+                group.chat_id, texts.log_content(kind, group.title, m.user_id, m.user_name, reason)
+            )
 
     # ---------- подписка ----------
     async def _sub_notice(self, group: Group, m: Incoming, missing: list[Resource]) -> None:
@@ -271,7 +288,7 @@ class GroupGuard:
             texts.sub_notice(
                 m.user_id, m.user_name, missing, f"https://t.me/{self.gw.bot_username}?start=sub_{m.group_id}"
             ),
-            keyboards.resources(missing),
+            keyboards.resources(missing, check=True),
         )
 
     # ---------- служебное ----------

@@ -6,7 +6,6 @@ import pytest
 
 from bot.services.secretbox import TokenCipher, build_cipher, token_hash
 
-
 TOKEN = "123456789:AAH-very-secret-token-value_1234567890"
 
 
@@ -14,8 +13,8 @@ def test_roundtrip_and_random_nonce():
     cipher = TokenCipher("master-key")
     a = cipher.encrypt(TOKEN)
     b = cipher.encrypt(TOKEN)
-    assert a != b                     # nonce случайный
-    assert TOKEN not in a             # открытого текста нет
+    assert a != b  # nonce случайный
+    assert TOKEN not in a  # открытого текста нет
     assert cipher.decrypt(a) == TOKEN
     assert cipher.decrypt(b) == TOKEN
 
@@ -26,7 +25,7 @@ def test_tamper_and_wrong_key_are_rejected():
     cipher = TokenCipher("master-key")
     blob = cipher.encrypt(TOKEN)
     raw = bytearray(base64.urlsafe_b64decode(blob))
-    raw[20] ^= 0x01                   # портим байт шифртекста
+    raw[20] ^= 0x01  # портим байт шифртекста
     broken = base64.urlsafe_b64encode(bytes(raw)).decode()
     with pytest.raises(ValueError):
         cipher.decrypt(broken)

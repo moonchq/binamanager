@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from bot.services.captcha import Answer, Issue, MAX_PER_HOUR
+from bot.services.captcha import MAX_PER_HOUR, Answer, Issue
 from bot.services.guard import Verdict
 
 from .conftest import ADMIN, CHANNEL, GROUP, USER
@@ -102,7 +102,11 @@ async def test_configured_flood_punishment_overrides_default_mute(env):
     await env.app.repo.mark_started(USER)
     env.app.punishments._clock = env.clock
     await env.app.repo.upsert_punishment_setting(
-        GROUP, "flood", action="delete_mute", mute_duration=120, enabled=True,
+        GROUP,
+        "flood",
+        action="delete_mute",
+        mute_duration=120,
+        enabled=True,
     )
     verdicts = await _flood(env, 14, step=0.3)
     assert verdicts[-1] is Verdict.MUTED

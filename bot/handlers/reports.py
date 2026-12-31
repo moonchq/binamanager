@@ -27,6 +27,9 @@ def _name(user) -> str:
 
 @router.callback_query(F.data.startswith("rp:"))
 async def report_action(cb: CallbackQuery, app: AppContext) -> None:
+    if cb.data is None:
+        await cb.answer("Экран устарел. Откройте раздел заново.")
+        return
     try:
         _, gid_s, uid_s, mid_s, decision = cb.data.split(":")
         gid, uid, mid = int(gid_s), int(uid_s), int(mid_s)
@@ -43,7 +46,13 @@ async def report_action(cb: CallbackQuery, app: AppContext) -> None:
         await cb.answer(texts.mod_rank_low(TITLES[need]), show_alert=True)
         return
     report = app.reports.get(gid, mid)
-    if report is not None and report.resolved:
+    from .common import owns_group
+
+    group = await app.repo.get_group(gid)
+    if not group or not owns_group(app, group) or not report or report.target_id != uid:
+        await cb.answer("Эта жалоба устарела.", show_alert=True)
+        return
+    if report.resolved:
         await cb.answer(texts.REPORT_ALREADY_RESOLVED, show_alert=True)
         await _refresh(app, cb, report.resolved)
         return
@@ -59,6 +68,10 @@ async def report_action(cb: CallbackQuery, app: AppContext) -> None:
             await cb.answer(texts.mod_bot_rights("«Блокировка участников»"), show_alert=True)
             return
 
+    if report.resolved or report.processing:
+        await cb.answer(texts.REPORT_ALREADY_RESOLVED, show_alert=True)
+        return
+    report.processing = True
     ok = True
     target_name = report.target_name if report else f"ID {uid}"
     who = mention(uid, target_name)
@@ -66,16 +79,25 @@ async def report_action(cb: CallbackQuery, app: AppContext) -> None:
         ok = await app.gw.restrict(gid, uid, app.repo.now() + REPORT_MUTE)
         if ok:
             await app.repo.add_punishment(gid, uid, "mod_mute", texts.MOD_REASON_REPORT, REPORT_MUTE)
-            await app.repo.add_mute(gid, uid, report.target_name if report else None,
-                                    app.repo.now() + REPORT_MUTE, texts.MOD_REASON_REPORT, presser.id)
+            await app.repo.add_mute(
+                gid,
+                uid,
+                report.target_name if report else None,
+                app.repo.now() + REPORT_MUTE,
+                texts.MOD_REASON_REPORT,
+                presser.id,
+            )
             await app.gw.send_message(gid, texts.mod_done("mute", who, "на 1 час", "по жалобе"))
     elif decision == "b":
         ok = await app.gw.ban(gid, uid, 0)
         if ok:
             await app.repo.add_punishment(gid, uid, "mod_ban", texts.MOD_REASON_REPORT)
-            await app.repo.add_ban(gid, uid, report.target_name if report else None, 0, texts.MOD_REASON_REPORT, presser.id)
+            await app.repo.add_ban(
+                gid, uid, report.target_name if report else None, 0, texts.MOD_REASON_REPORT, presser.id
+            )
             await app.gw.send_message(gid, texts.mod_done("ban", who, "навсегда", "по жалобе"))
     if not ok:
+        report.processing = False
         await cb.answer(texts.MOD_FAILED, show_alert=True)
         return
     if decision in ("d", "m", "b"):
@@ -89,11 +111,18 @@ async def report_action(cb: CallbackQuery, app: AppContext) -> None:
     else:
         await _refresh(app, cb, resolution)
     group = await app.repo.get_group(gid)
-    await app.journal.write(gid, texts.log_entry("resolve", group.title if group else str(gid), [
-        f"{texts.JOURNAL_ACTOR}{mention(presser.id, _name(presser))}",
-        f"{texts.JOURNAL_TARGET}{who} (ID <code>{uid}</code>)",
-        f"Решение: {texts.REPORT_DECISIONS[decision]}",
-    ]))
+    await app.journal.write(
+        gid,
+        texts.log_entry(
+            "resolve",
+            group.title if group else str(gid),
+            [
+                f"{texts.JOURNAL_ACTOR}{mention(presser.id, _name(presser))}",
+                f"{texts.JOURNAL_TARGET}{who} (ID <code>{uid}</code>)",
+                f"Решение: {texts.REPORT_DECISIONS[decision]}",
+            ],
+        ),
+    )
     log.info("Жалоба %s/%s: %s (%s)", gid, mid, decision, presser.id)
     await cb.answer(texts.REPORT_DONE)
 

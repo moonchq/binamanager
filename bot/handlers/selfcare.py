@@ -23,11 +23,11 @@ from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardMarkup, Mess
 from .. import emoji as ce
 from .. import keyboards as kb
 from .. import texts
-from ..backup import caption, make_backup
+from ..backup import caption, make_backup, postgres_backup
 from ..context import AppContext
 from ..rich import mention
 from ..services.ranks import TITLES, Rank
-from .common import admin_groups, group_invite, is_developer, is_main_bot, owns_group
+from .common import admin_groups, group_invite, is_developer, owns_group, require_group
 
 log = logging.getLogger(__name__)
 router = Router(name="selfcare")
@@ -39,8 +39,9 @@ INVITE_TTL = 86400
 
 class OwnerDM(Filter):
     async def __call__(self, message: Message, app: AppContext) -> bool:
-        return (message.chat.type == "private" and message.from_user is not None
-                and is_developer(app, message.from_user.id))
+        return (
+            message.chat.type == "private" and message.from_user is not None and is_developer(app, message.from_user.id)
+        )
 
 
 def _groups_kb(groups) -> InlineKeyboardMarkup:
@@ -53,8 +54,16 @@ def _groups_kb(groups) -> InlineKeyboardMarkup:
     return kb._kb(rows)
 
 
-def _card_kb(gid: int, rank: Rank, muted: bool, banned: bool, warns: int, trusted: bool,
-             invite: str | None = None, link: str | None = None) -> InlineKeyboardMarkup:
+def _card_kb(
+    gid: int,
+    rank: Rank,
+    muted: bool,
+    banned: bool,
+    warns: int,
+    trusted: bool,
+    invite: str | None = None,
+    link: str | None = None,
+) -> InlineKeyboardMarkup:
     b = kb._btn
     rows = []
     fixes = []
@@ -73,10 +82,25 @@ def _card_kb(gid: int, rank: Rank, muted: bool, banned: bool, warns: int, truste
     if rank < Rank.OWNER:  # владелец группы в Telegram — ранг не меняется
         ranks = [(k, r) for k, r in RANKS.items() if r != rank]
         for i in range(0, len(ranks), 2):
-            rows.append([b((texts.SELF_BTN_NO_RANK if r == Rank.NONE else TITLES[r]), ce.PEOPLE, callback_data=f"me:{gid}:{k}")
-                         for k, r in ranks[i:i + 2]])
-    rows.append([b(texts.SELF_BTN_UNTRUST if trusted else texts.SELF_BTN_TRUST, ce.BADGE,
-                   callback_data=f"me:{gid}:{'ut' if trusted else 'tr'}")])
+            rows.append(
+                [
+                    b(
+                        (texts.SELF_BTN_NO_RANK if r == Rank.NONE else TITLES[r]),
+                        ce.PEOPLE,
+                        callback_data=f"me:{gid}:{k}",
+                    )
+                    for k, r in ranks[i : i + 2]
+                ]
+            )
+    rows.append(
+        [
+            b(
+                texts.SELF_BTN_UNTRUST if trusted else texts.SELF_BTN_TRUST,
+                ce.BADGE,
+                callback_data=f"me:{gid}:{'ut' if trusted else 'tr'}",
+            )
+        ]
+    )
     rows.append([b(texts.SELF_BTN_ALL_GROUPS, ce.BACK, callback_data="me")])
     return kb._kb(rows)
 
@@ -85,9 +109,11 @@ async def _state(app: AppContext, gid: int, uid: int) -> tuple[Rank, bool, bool,
     info = await app.perms.member(gid, uid, fresh=True)
     now = app.repo.now()
     muted = (info is not None and info.status == "restricted") or any(
-        m.user_id == uid for m in await app.repo.active_mutes(gid))
+        m.user_id == uid for m in await app.repo.active_mutes(gid)
+    )
     banned = (info is not None and info.status == "kicked") or any(
-        x.user_id == uid for x in await app.repo.active_bans(gid))
+        x.user_id == uid for x in await app.repo.active_bans(gid)
+    )
     group = await app.repo.get_group(gid)
     limit = group.warn_limit if group else 3
     warns = len(await app.repo.active_warns(gid, uid, now))
@@ -95,9 +121,10 @@ async def _state(app: AppContext, gid: int, uid: int) -> tuple[Rank, bool, bool,
     return rank, muted, banned, warns, limit, await app.repo.is_trusted(gid, uid)
 
 
-async def _show_card(app: AppContext, chat_id: int, message_id: int | None, gid: int, uid: int,
-                     invite: str | None = None) -> None:
-    group = await app.repo.get_group(gid)
+async def _show_card(
+    app: AppContext, chat_id: int, message_id: int | None, gid: int, uid: int, invite: str | None = None
+) -> None:
+    group = require_group(await app.repo.get_group(gid))
     rank, muted, banned, warns, limit, trusted = await _state(app, gid, uid)
     text = texts.self_card(group.title, TITLES[rank], muted, banned, warns, limit, trusted)
     link = None if invite else await group_invite(app, group)
@@ -127,10 +154,17 @@ async def _show_me(app: AppContext, chat_id: int, message_id: int | None, user, 
         bots = await app.repo.list_personal_bots(user.id)
     text = (
         texts.me_profile(
-            user.full_name, user.username, user.id, len(groups), registered, balance, len(bots),
+            user.full_name,
+            user.username,
+            user.id,
+            len(groups),
+            registered,
+            balance,
+            len(bots),
             is_developer(app, user.id),
         )
-        if profile else _me_text(app, user, len(groups))
+        if profile
+        else _me_text(app, user, len(groups))
     )
     markup = kb.me_menu(is_developer(app, user.id))
     if message_id is None:
@@ -140,8 +174,10 @@ async def _show_me(app: AppContext, chat_id: int, message_id: int | None, user, 
 
 
 @router.message(F.chat.type == "private", Command("me", "profile"))
-@router.message(F.chat.type == "private", F.text.func(
-    lambda t: isinstance(t, str) and t.strip().lower() in ME_WORDS | {"мой профиль"}))
+@router.message(
+    F.chat.type == "private",
+    F.text.func(lambda t: isinstance(t, str) and t.strip().lower() in ME_WORDS | {"мой профиль"}),
+)
 async def me(message: Message, app: AppContext) -> None:
     await _show_me(app, message.chat.id, None, message.from_user, profile=True)
 
@@ -149,6 +185,9 @@ async def me(message: Message, app: AppContext) -> None:
 @router.callback_query(F.data == "me")
 @router.callback_query(F.data.startswith("me:"))
 async def me_button(cb: CallbackQuery, app: AppContext) -> None:
+    if cb.data is None:
+        await cb.answer("Экран устарел. Откройте раздел заново.")
+        return
     uid = cb.from_user.id
     if cb.message is None or cb.message.chat.type != "private":
         await cb.answer(texts.SELF_ONLY_OWNER, show_alert=True)
@@ -190,7 +229,7 @@ async def _apply(app: AppContext, gid: int, cb: CallbackQuery, act: str) -> tupl
     """Выполнить действие над собой; (что ответить, ссылка-приглашение)."""
     uid = cb.from_user.id
     name = cb.from_user.full_name
-    group = await app.repo.get_group(gid)
+    group = require_group(await app.repo.get_group(gid))
     invite = None
     if act == "um":
         if not await app.gw.unrestrict(gid, uid):
@@ -222,14 +261,22 @@ async def _apply(app: AppContext, gid: int, cb: CallbackQuery, act: str) -> tupl
         await app.repo.set_rank(gid, uid, new, uid, name=name)
         kind = "promote" if new > old else "demote"
         line = texts.self_rank_line(TITLES[old], TITLES[new] if new else None)
-        await app.journal.write(gid, texts.log_entry(kind, group.title, [
-            f"Кто: {mention(uid, name)} (ID <code>{uid}</code>)", texts.SELF_NOTE, line]))
+        await app.journal.write(
+            gid,
+            texts.log_entry(
+                kind, group.title, [f"Кто: {mention(uid, name)} (ID <code>{uid}</code>)", texts.SELF_NOTE, line]
+            ),
+        )
         log.info("Владелец бота %s сам себе в %s: ранг %s → %s", uid, gid, old, new)
         return texts.self_rank_done(TITLES[new] if new else texts.SELF_RANK_UNSET), None
     else:
         return "", None
-    await app.journal.write(gid, texts.log_entry(kind, group.title, [
-        f"Кто: {mention(uid, name)} (ID <code>{uid}</code>)", texts.SELF_NOTE, line]))
+    await app.journal.write(
+        gid,
+        texts.log_entry(
+            kind, group.title, [f"Кто: {mention(uid, name)} (ID <code>{uid}</code>)", texts.SELF_NOTE, line]
+        ),
+    )
     log.info("Владелец бота %s сам себе в %s: %s", uid, gid, act)
     return texts.SELF_DONE[act], invite
 
@@ -240,11 +287,15 @@ ADMIN_WORDS = frozenset({texts.ADMIN_WORD, texts.ADMIN_WORD_ALT})
 
 def _admin_kb() -> InlineKeyboardMarkup:
     b = kb._btn
-    return kb._kb([
-        [b(texts.ADMIN_BTN_REFRESH, ce.GAUGE, callback_data="ad:menu"),
-         b(texts.ADMIN_BTN_BACKUP, ce.LIST, callback_data="ad:backup")],
-        [b(texts.ADMIN_BTN_DEV, ce.SHIELD, callback_data="ow:home")],
-    ])
+    return kb._kb(
+        [
+            [
+                b(texts.ADMIN_BTN_REFRESH, ce.GAUGE, callback_data="ad:menu"),
+                b(texts.ADMIN_BTN_BACKUP, ce.LIST, callback_data="ad:backup"),
+            ],
+            [b(texts.ADMIN_BTN_DEV, ce.SHIELD, callback_data="ow:home")],
+        ]
+    )
 
 
 def _memory_mb() -> float | None:
@@ -272,8 +323,7 @@ async def admin_menu(message: Message, app: AppContext) -> None:
 
 @router.callback_query(F.data.startswith("ad:"))
 async def admin_button(cb: CallbackQuery, app: AppContext, bot: Bot) -> None:
-    if (not is_developer(app, cb.from_user.id)
-            or cb.message is None or cb.message.chat.type != "private"):
+    if not is_developer(app, cb.from_user.id) or cb.message is None or cb.message.chat.type != "private":
         await cb.answer(texts.SELF_ONLY_OWNER, show_alert=True)
         return
     chat_id = cb.message.chat.id
@@ -281,11 +331,16 @@ async def admin_button(cb: CallbackQuery, app: AppContext, bot: Bot) -> None:
         await app.gw.edit_message(chat_id, cb.message.message_id, await _admin_text(app), _admin_kb())
         await cb.answer()
     elif cb.data == "ad:backup":
-        if app.db_path is None or not app.db_path.exists():
+        if not app.postgres_url and (app.db_path is None or not app.db_path.exists()):
             await cb.answer(texts.BACKUP_NO_DB, show_alert=True)
             return
         await cb.answer(texts.BACKUP_PREPARING)
-        path = await asyncio.to_thread(make_backup, app.db_path)
+        if app.postgres_url:
+            path = await asyncio.to_thread(postgres_backup, app.postgres_url)
+        elif app.db_path:
+            path = await asyncio.to_thread(make_backup, app.db_path)
+        else:
+            return
         await bot.send_document(chat_id, FSInputFile(path), caption=caption(path))
         log.info("Копия базы из админ-меню владельца %s: %s", cb.from_user.id, path.name)
     else:

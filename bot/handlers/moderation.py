@@ -7,16 +7,17 @@
 from __future__ import annotations
 
 import logging
+import secrets
 
 from aiogram import F, Router
 from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.filters import Filter
-from aiogram.types import CallbackQuery, Message, User
+from aiogram.types import CallbackQuery, Message, TelegramObject, User
 
 from .. import help_docs, texts
 from .. import keyboards as kb
 from ..context import AppContext
-from ..rich import esc, mention
+from ..rich import mention
 from ..services import ads
 from ..services.adconfig import SUSPICIOUS
 from ..services.content import media_info, message_text
@@ -27,10 +28,10 @@ from ..services.moderation import (
     FOREVER,
     MUTE_DEFAULT,
     PUNISHING,
+    STEP_DOWN,
     WARN_DEFAULT,
     WARN_MAX,
     WARN_MIN,
-    STEP_DOWN,
     ModCommand,
     clamp_duration,
     format_duration,
@@ -50,11 +51,17 @@ DEFAULT_WARN_MUTE = 1440  # минут
 
 
 # ---------- антиреклама (сообщения ботов) ----------
-async def bot_ads(handler, event: Message, data):
+async def bot_ads(handler, event: TelegramObject, data):
     """До команд. Не передаём ботов в обработчики наказаний даже при ошибке."""
+    if not isinstance(event, Message):
+        return await handler(event, data)
     app = data.get("app")
-    if (app is None or not ads.is_bot_message(event, app.gw.bot_id)
-            or not (event.text or event.caption or event.reply_markup)):
+    if (
+        app is None
+        or not event.from_user
+        or not ads.is_bot_message(event, app.gw.bot_id)
+        or not (event.text or event.caption or event.reply_markup)
+    ):
         return await handler(event, data)
     gid = event.chat.id
     try:
@@ -76,9 +83,10 @@ async def bot_ads(handler, event: Message, data):
             else:
                 log.warning("Антиреклама: не удалось удалить %s/%s", gid, event.message_id)
         if group.ads_observe or result.score >= SUSPICIOUS:
-            log.info("Антиреклама %s/%s %s score=%s %s", gid, event.message_id,
-                     result.action, result.score, result.reasons)
-    except Exception as exc:
+            log.info(
+                "Антиреклама %s/%s %s score=%s %s", gid, event.message_id, result.action, result.score, result.reasons
+            )
+    except Exception as exc:  # noqa: BLE001 — отказ классификатора всегда оставляет сообщение
         log.warning("Антиреклама %s/%s: %s", gid, event.message_id, type(exc).__name__)
 
 
@@ -91,17 +99,22 @@ async def edited_message(message: Message, app: AppContext) -> None:
     if message.sender_chat is not None or user is None or user.is_bot:
         return
     media = media_info(message)
-    await app.guard.check_edit(Incoming(
-        group_id=message.chat.id, group_title=message.chat.title or "", user_id=user.id,
-        user_name=user.full_name or user.username or texts.USER_FALLBACK, message_id=message.message_id,
-        text=message_text(message),
-        sticker_set=message.sticker.set_name if message.sticker else None,
-        file_id=media[0] if media else None,
-        file_unique_id=media[1] if media else None,
-        media_kind=media[2] if media else None,
-        media_mime=media[3] if media else "image/jpeg",
-        media_duration=media[4] if media else None,
-    ))
+    await app.guard.check_edit(
+        Incoming(
+            group_id=message.chat.id,
+            group_title=message.chat.title or "",
+            user_id=user.id,
+            user_name=user.full_name or user.username or texts.USER_FALLBACK,
+            message_id=message.message_id,
+            text=message_text(message),
+            sticker_set=message.sticker.set_name if message.sticker else None,
+            file_id=media[0] if media else None,
+            file_unique_id=media[1] if media else None,
+            media_kind=media[2] if media else None,
+            media_mime=media[3] if media else "image/jpeg",
+            media_duration=media[4] if media else None,
+        )
+    )
 
 
 # ---------- общее ----------
@@ -160,11 +173,22 @@ def _real_reply(message: Message) -> Message | None:
 async def _resolve_target(app: AppContext, message: Message, cmd: ModCommand) -> tuple[int, str] | str | None:
     """(id, имя) цели, текст ошибки или None — цель не указана."""
     reply = _real_reply(message)
+    explicit = {e.user.id for e in message.entities or () if e.type == "text_mention" and e.user}
+    if cmd.user_id:
+        explicit.add(cmd.user_id)
+    if cmd.username:
+        known = await app.repo.user_by_username(cmd.username)
+        if known is None:
+            return texts.MOD_UNKNOWN_USER
+        explicit.add(known)
+    if reply and reply.from_user and not reply.sender_chat:
+        explicit.add(reply.from_user.id)
+    if len(explicit) > 1:
+        return "Ответ и указанный участник не совпадают. Выберите одного участника."
     if cmd.user_id:
         return cmd.user_id, f"ID {cmd.user_id}"
     if cmd.username:
-        uid = await app.repo.user_by_username(cmd.username)
-        return (uid, f"@{cmd.username}") if uid else texts.MOD_UNKNOWN_USER
+        return next(iter(explicit)), f"@{cmd.username}"
     for e in message.entities or []:
         if e.type == "text_mention" and e.user:
             return e.user.id, _name(e.user)
@@ -194,8 +218,9 @@ async def _protected(app: AppContext, chat_id: int, action: str, actor_rank: Ran
     return None
 
 
-async def _journal(app: AppContext, message: Message, kind: str, target: tuple[int, str] | None,
-                   *lines: str) -> None:
+async def _journal(app: AppContext, message: Message, kind: str, target: tuple[int, str] | None, *lines: str) -> None:
+    if message.from_user is None:
+        return
     actor = message.from_user
     entry = [f"{texts.JOURNAL_ACTOR}{mention(actor.id, _name(actor))}"]
     if target:
@@ -210,6 +235,8 @@ SELF_ACTIONS = frozenset({"unwarn", "promote", "demote", "trust", "untrust", "un
 # ---------- команды ----------
 @router.message(ModCommandFilter())
 async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None:
+    if message.from_user is None:
+        return
     chat_id = message.chat.id
     if not owns_group(app, await app.repo.get_group(chat_id)):
         return
@@ -224,10 +251,20 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
 
     if cmd.hint:
         section = help_docs.BY_ACTION[action]
-        await _tell(app, message, texts.cmd_hint(section, action, TITLES[rank], rank >= await app.ranks.required(chat_id, action)), info=True)
+        await _tell(
+            app,
+            message,
+            texts.cmd_hint(section, action, TITLES[rank], rank >= await app.ranks.required(chat_id, action)),
+            info=True,
+        )
         if rank == Rank.NONE:
             raise SkipHandler()  # дальше — обычная проверка сообщения
         return
+    if cmd.error:
+        await _tell(app, message, cmd.error)
+        return
+    if not cmd.explicit and cmd.reason.casefold().startswith(("это ", "какой-то ", "какая-то ", "слишком ")):
+        raise SkipHandler()
     if action == "report":
         await _report(app, message, cmd)
         return
@@ -246,8 +283,11 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
         if isinstance(own, tuple) and own[0] == actor.id:
             rank = Rank.OWNER
     if rank == Rank.NONE:
-        if action in ("promote", "demote") and (cmd.explicit or not cmd.rank_text or parse_rank(cmd.rank_text)) and (
-                message.reply_to_message or cmd.username or cmd.user_id):
+        if (
+            action in ("promote", "demote")
+            and (cmd.explicit or not cmd.rank_text or parse_rank(cmd.rank_text))
+            and (message.reply_to_message or cmd.username or cmd.user_id)
+        ):
             await _tell(app, message, texts.mod_rank_low(TITLES[await app.ranks.required(chat_id, action)]))
         raise SkipHandler()  # не модератор — обычное сообщение
 
@@ -259,10 +299,13 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
         elif action == "amnesty":
             await _amnesty_ask(app, message)
         else:
-            await _tell(app, message, await _list_text(app, chat_id, action), info=True)
+            await app.gw.send_message(chat_id, *await _list_page(app, chat_id, action, actor.id, 0))
         return
 
     if action == "del":
+        if rank < await app.ranks.required(chat_id, action):
+            await _tell(app, message, texts.mod_rank_low(TITLES[await app.ranks.required(chat_id, action)]))
+            return
         await _delete(app, message, cmd)
         return
 
@@ -287,6 +330,16 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
         await _add_back(app, message, rank, target)
         return
 
+    await apply_action(app, message, cmd, rank, target)
+
+
+async def apply_action(app: AppContext, message: Message, cmd: ModCommand, rank: Rank, target: tuple[int, str]):
+    """Общий путь для команды и подтверждённого действия из карточки."""
+    actor = message.from_user
+    chat_id = message.chat.id
+    action = cmd.action
+    if not actor or rank == Rank.NONE or rank < await app.ranks.required(chat_id, action):
+        return
     target_id, target_name = target
     if action in PUNISHING:
         problem = await _protected(app, chat_id, action, rank, target_id)
@@ -306,6 +359,9 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
 
     who = mention(target_id, target_name)
     now = app.repo.now()
+    if action in ("mute", "ban") and cmd.duration and not 40 <= cmd.duration <= 366 * 86400:
+        await _tell(app, message, "Укажите от 40 секунд до 366 дней. Для короткого срока нужен запас на доставку.")
+        return
     duration = ""
     ok = True
     if action == "mute":
@@ -317,8 +373,9 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
         duration = format_duration(seconds)
         if ok:
             await app.repo.add_punishment(chat_id, target_id, "mod_mute", cmd.reason, seconds or None)
-            await app.repo.add_mute(chat_id, target_id, _known_name(target_name), now + seconds if seconds else 0,
-                                    cmd.reason, actor.id)
+            await app.repo.add_mute(
+                chat_id, target_id, _known_name(target_name), now + seconds if seconds else 0, cmd.reason, actor.id
+            )
     elif action == "unmute":
         ok = await app.gw.unrestrict(chat_id, target_id)
         if ok:
@@ -331,8 +388,9 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
         duration = format_duration(seconds)
         if ok:
             await app.repo.add_punishment(chat_id, target_id, "mod_ban", cmd.reason, seconds or None)
-            await app.repo.add_ban(chat_id, target_id, _known_name(target_name), now + seconds if seconds else 0,
-                                   cmd.reason, actor.id)
+            await app.repo.add_ban(
+                chat_id, target_id, _known_name(target_name), now + seconds if seconds else 0, cmd.reason, actor.id
+            )
     elif action == "unban":
         ok = await app.gw.unban(chat_id, target_id)
         if ok:
@@ -351,9 +409,14 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
         return
     log.info("Модерация %s: %s -> %s в %s", action, actor.id, target_id, chat_id)
     await app.gw.send_message(chat_id, texts.mod_done(action, who, duration, cmd.reason))
-    await _journal(app, message, action, target,
-                   f"{texts.JOURNAL_TERM}{duration}" if duration else "",
-                   f"{texts.JOURNAL_REASON}{cmd.reason}" if cmd.reason else "")
+    await _journal(
+        app,
+        message,
+        action,
+        target,
+        f"{texts.JOURNAL_TERM}{duration}" if duration else "",
+        f"{texts.JOURNAL_REASON}{cmd.reason}" if cmd.reason else "",
+    )
 
 
 async def _delete(app: AppContext, message: Message, cmd: ModCommand) -> None:
@@ -383,6 +446,8 @@ async def _warn_settings(app: AppContext, chat_id: int) -> tuple[int, int]:
 
 
 async def _warn(app: AppContext, message: Message, cmd: ModCommand, target: tuple[int, str]) -> None:
+    if message.from_user is None:
+        return
     chat_id = message.chat.id
     target_id, target_name = target
     who = mention(target_id, target_name)
@@ -390,16 +455,24 @@ async def _warn(app: AppContext, message: Message, cmd: ModCommand, target: tupl
     punishment = texts.punishment_label(minutes)
     now = app.repo.now()
     custom = cmd.duration is not None
-    seconds = WARN_DEFAULT if not custom else (WARN_MAX if cmd.duration == 0 else
-                                               min(max(cmd.duration, WARN_MIN), WARN_MAX))
-    await app.repo.add_warn(chat_id, target_id, message.from_user.id, cmd.reason, _known_name(target_name),
-                            seconds)
+    seconds = (
+        WARN_DEFAULT
+        if cmd.duration is None
+        else (WARN_MAX if cmd.duration == 0 else min(max(cmd.duration, WARN_MIN), WARN_MAX))
+    )
+    await app.repo.add_warn(chat_id, target_id, message.from_user.id, cmd.reason, _known_name(target_name), seconds)
     count = len(await app.repo.active_warns(chat_id, target_id, now))
     term = format_duration(seconds) if custom else ""
     if count < limit:
         await app.gw.send_message(chat_id, texts.warn_done(who, count, limit, punishment, cmd.reason, term))
-        await _journal(app, message, "warn", target, f"{texts.WARN_PUNISHED} {count}/{limit}" + (f" {term}" if term else ""),
-                       f"{texts.JOURNAL_REASON}{cmd.reason}" if cmd.reason else "")
+        await _journal(
+            app,
+            message,
+            "warn",
+            target,
+            f"{texts.WARN_PUNISHED} {count}/{limit}" + (f" {term}" if term else ""),
+            f"{texts.JOURNAL_REASON}{cmd.reason}" if cmd.reason else "",
+        )
         return
     if minutes == 0:
         ok = await app.gw.ban(chat_id, target_id, 0)
@@ -416,11 +489,18 @@ async def _warn(app: AppContext, message: Message, cmd: ModCommand, target: tupl
     if kind == "mod_ban":
         await app.repo.add_ban(chat_id, target_id, _known_name(target_name), 0, why, message.from_user.id)
     else:
-        await app.repo.add_mute(chat_id, target_id, _known_name(target_name), now + minutes * 60, why,
-                                message.from_user.id)
+        await app.repo.add_mute(
+            chat_id, target_id, _known_name(target_name), now + minutes * 60, why, message.from_user.id
+        )
     await app.gw.send_message(chat_id, texts.warn_limit_hit(who, limit, minutes, cmd.reason))
-    await _journal(app, message, "warn_limit", target, f"{limit}/{limit} предупреждений → {punishment}",
-                   f"{texts.JOURNAL_REASON}{cmd.reason}" if cmd.reason else "")
+    await _journal(
+        app,
+        message,
+        "warn_limit",
+        target,
+        f"{limit}/{limit} предупреждений → {punishment}",
+        f"{texts.JOURNAL_REASON}{cmd.reason}" if cmd.reason else "",
+    )
 
 
 async def _unwarn(app: AppContext, message: Message, target: tuple[int, str]) -> None:
@@ -438,12 +518,14 @@ async def _unwarn(app: AppContext, message: Message, target: tuple[int, str]) ->
 
 # ---------- ранги ----------
 def _assignable(rank: Rank) -> str:
-    return ", ".join(TITLES[r].lower() for r in (Rank.MODERATOR, Rank.ADMIN, Rank.HEAD, Rank.DEPUTY)
-                     if can_assign(rank, r))
+    return ", ".join(
+        TITLES[r].lower() for r in (Rank.MODERATOR, Rank.ADMIN, Rank.HEAD, Rank.DEPUTY) if can_assign(rank, r)
+    )
 
 
-async def _set_rank(app: AppContext, message: Message, cmd: ModCommand, rank: Rank,
-                    target: tuple[int, str]) -> None:
+async def _set_rank(app: AppContext, message: Message, cmd: ModCommand, rank: Rank, target: tuple[int, str]) -> None:
+    if message.from_user is None:
+        return
     chat_id = message.chat.id
     target_id, target_name = target
     if target_id == app.gw.bot_id:
@@ -489,17 +571,23 @@ async def _set_rank(app: AppContext, message: Message, cmd: ModCommand, rank: Ra
             if lower > Rank.NONE:
                 await app.repo.set_rank(chat_id, target_id, lower, message.from_user.id, name=target_name)
                 await app.gw.send_message(chat_id, texts.mod_done("lower", who, extra=TITLES[lower].lower()))
-                await _journal(app, message, "demote", target, f"{texts.JOURNAL_RANK}{TITLES[target_rank]} → {TITLES[lower]}")
+                await _journal(
+                    app, message, "demote", target, f"{texts.JOURNAL_RANK}{TITLES[target_rank]} → {TITLES[lower]}"
+                )
                 log.info("Ранг понижен: %s -> %s в %s", message.from_user.id, target_id, chat_id)
                 return
         await app.repo.set_rank(chat_id, target_id, Rank.NONE, message.from_user.id, name=target_name)
         await app.gw.send_message(chat_id, texts.mod_done("demote", who))
-        await _journal(app, message, "demote", target, f"{texts.JOURNAL_RANK}{TITLES[target_rank]} → {texts.JOURNAL_RANK_NONE}")
+        await _journal(
+            app, message, "demote", target, f"{texts.JOURNAL_RANK}{TITLES[target_rank]} → {texts.JOURNAL_RANK_NONE}"
+        )
     log.info("Ранг %s: %s -> %s в %s", cmd.action, message.from_user.id, target_id, chat_id)
 
 
 # ---------- справочные: состав, ранг, варны ----------
 async def _info(app: AppContext, message: Message, cmd: ModCommand, rank: Rank) -> None:
+    if message.from_user is None:
+        return
     chat_id = message.chat.id
     if cmd.action == "staff":
         if cmd.reason and not cmd.explicit:
@@ -515,7 +603,9 @@ async def _info(app: AppContext, message: Message, cmd: ModCommand, rank: Rank) 
     if cmd.action == "rank":
         uid, name = target or (message.from_user.id, _name(message.from_user))
         their = await app.ranks.of(chat_id, uid, fresh=True)
-        await _tell(app, message, texts.rank_info(mention(uid, name), TITLES[their], texts.RANK_CAN[int(their)]), info=True)
+        await _tell(
+            app, message, texts.rank_info(mention(uid, name), TITLES[their], texts.RANK_CAN[int(their)]), info=True
+        )
         return
     # варны: свои — всем, чужие — модераторам
     if target is None or rank < Rank.MODERATOR:
@@ -527,14 +617,56 @@ async def _info(app: AppContext, message: Message, cmd: ModCommand, rank: Rank) 
 
 
 # ---------- списки ----------
-async def _list_text(app: AppContext, chat_id: int, action: str) -> str:
+async def _list_page(app: AppContext, chat_id: int, action: str, actor: int, page: int):
+    from collections.abc import Callable
+
+    rows: list
+    render: Callable[..., str]
     now = app.repo.now()
     if action == "banlist":
-        return texts.banlist(await app.repo.active_bans(chat_id), now)
-    if action == "mutelist":
-        return texts.mutelist(await app.repo.active_mutes(chat_id), now)
-    limit, _ = await _warn_settings(app, chat_id)
-    return texts.warnlist(await app.repo.warned_members(chat_id, now), limit)
+        rows = await app.repo.active_bans(chat_id)
+        render, value = texts.banlist, now
+    elif action == "mutelist":
+        rows = await app.repo.active_mutes(chat_id)
+        render, value = texts.mutelist, now
+    else:
+        rows = await app.repo.warned_members(chat_id, now)
+        value, _ = await _warn_settings(app, chat_id)
+        render = texts.warnlist
+    size = 8
+    pages = (len(rows) + size - 1) // size
+    if pages <= 1:
+        return render(rows, value), None
+    page = min(page, pages - 1)
+    text = render(rows[page * size : (page + 1) * size], value)
+    buttons = [
+        kb._btn(label, callback_data=f"lst:{actor}:{action}:{i}")
+        for label, i in (("‹", page - 1), ("›", page + 1))
+        if 0 <= i < pages
+    ]
+    return text + f"\nСтраница {page + 1}/{pages} · всего {len(rows)}", kb._kb([buttons])
+
+
+@router.callback_query(F.data.regexp(r"^lst:[0-9]{1,19}:(banlist|mutelist|warnlist):[0-9]{1,8}$"))
+async def list_page(cb: CallbackQuery, app: AppContext):
+    if not cb.data or not cb.message or cb.message.chat.type not in ("group", "supergroup"):
+        await cb.answer("Откройте список в группе.")
+        return
+    _, actor, action, page = cb.data.split(":")
+    gid = cb.message.chat.id
+    group = await app.repo.get_group(gid)
+    if (
+        str(cb.from_user.id) != actor
+        or not group
+        or not owns_group(app, group)
+        or not await app.ranks.allowed(gid, cb.from_user.id, action)
+    ):
+        await cb.answer("Откройте свой список командой /" + action, show_alert=True)
+        return
+    await app.gw.edit_message(
+        gid, cb.message.message_id, *await _list_page(app, gid, action, cb.from_user.id, int(page))
+    )
+    await cb.answer()
 
 
 # ---------- вернуть участника ----------
@@ -545,6 +677,8 @@ async def _add_back(app: AppContext, message: Message, rank: Rank, target: tuple
     """Telegram не даёт боту добавить человека самому. Поэтому: разбанить (если
     забанен), сделать одноразовую ссылку на сутки и отдать её человеку в личку —
     или тому, кто вернул, чтобы переслал."""
+    if message.from_user is None:
+        return
     chat_id = message.chat.id
     target_id, target_name = target
     actor = message.from_user
@@ -576,13 +710,16 @@ async def _add_back(app: AppContext, message: Message, rank: Rank, target: tuple
     who = mention(target_id, target_name)
     title = message.chat.title or ""
     delivered_by = None  # None — ссылка ушла самому человеку
-    if not (await app.repo.has_started(target_id)
-            and await app.gw.send_message(target_id, texts.add_invite_dm(title), kb.join_link(link))):
+    if not (
+        await app.repo.has_started(target_id)
+        and await app.gw.send_message(target_id, texts.add_invite_dm(title), kb.join_link(link))
+    ):
         delivered_by = mention(actor.id, _name(actor))
         note = texts.add_link_for_admin(who, link)
-        if not await app.gw.send_ephemeral(chat_id, actor.id, note):
-            if not (await app.repo.has_started(actor.id) and await app.gw.send_message(actor.id, note)):
-                await app.tidy.transient(chat_id, note, delay=INFO_DELAY)
+        if not await app.gw.send_ephemeral(chat_id, actor.id, note) and not (
+            await app.repo.has_started(actor.id) and await app.gw.send_message(actor.id, note)
+        ):
+            await app.tidy.transient(chat_id, note, delay=INFO_DELAY)
     await app.gw.send_message(chat_id, texts.add_done(who, banned, delivered_by))
     await _journal(app, message, "add", target, texts.JOURNAL_BAN_THEN_UNBAN if banned else "")
     log.info("Возврат %s в %s от %s (разбан: %s)", target_id, chat_id, actor.id, banned)
@@ -593,6 +730,8 @@ _amnesty_running: set[int] = set()
 
 
 async def _amnesty_ask(app: AppContext, message: Message) -> None:
+    if message.from_user is None:
+        return
     chat_id = message.chat.id
     bans = await app.repo.active_bans(chat_id)
     if not bans:
@@ -600,14 +739,19 @@ async def _amnesty_ask(app: AppContext, message: Message) -> None:
         return
     actor = message.from_user
     text = texts.amnesty_ask(len(bans), mention(actor.id, _name(actor)))
-    await app.tidy.transient(chat_id, text, kb.amnesty_confirm(actor.id), delay=INFO_DELAY)
+    nonce = secrets.token_urlsafe(9)
+    app.confirmations.set(("amnesty", chat_id, actor.id), nonce, INFO_DELAY)
+    await app.tidy.transient(chat_id, text, kb.amnesty_confirm(actor.id, nonce), delay=INFO_DELAY)
 
 
 @router.callback_query(F.data.startswith("am:"))
 async def amnesty_button(cb: CallbackQuery, app: AppContext) -> None:
     """Кнопка подтверждения амнистии: нажать может только тот, кто её объявил."""
+    if cb.data is None:
+        await cb.answer("Экран устарел. Откройте раздел заново.")
+        return
     try:
-        _, uid_s, choice = cb.data.split(":")
+        _, uid_s, choice, nonce = cb.data.split(":")
         uid = int(uid_s)
     except ValueError:
         await cb.answer()
@@ -616,6 +760,13 @@ async def amnesty_button(cb: CallbackQuery, app: AppContext) -> None:
         await cb.answer(texts.AMNESTY_FOREIGN_BUTTON, show_alert=True)
         return
     chat_id = cb.message.chat.id
+    group = await app.repo.get_group(chat_id)
+    if not group or not owns_group(app, group):
+        await cb.answer("Группа недоступна.")
+        return
+    if not app.confirmations.consume(("amnesty", chat_id, uid), nonce):
+        await cb.answer("Подтверждение устарело.", show_alert=True)
+        return
     if choice != "y":
         await app.gw.delete_message(chat_id, cb.message.message_id)
         await cb.answer(texts.AMNESTY_CANCELLED)
@@ -643,14 +794,25 @@ async def amnesty_button(cb: CallbackQuery, app: AppContext) -> None:
         _amnesty_running.discard(chat_id)
     who = mention(uid, _name(cb.from_user))
     await app.gw.send_message(chat_id, texts.amnesty_done(done, failed, who))
-    await app.journal.write(chat_id, texts.log_entry("amnesty", cb.message.chat.title or "", [
-        f"{texts.JOURNAL_ACTOR}{who}", f"{texts.JOURNAL_UNBANNED}{done}", f"{texts.JOURNAL_FAILED}{failed}" if failed else "",
-    ]))
+    await app.journal.write(
+        chat_id,
+        texts.log_entry(
+            "amnesty",
+            cb.message.chat.title or "",
+            [
+                f"{texts.JOURNAL_ACTOR}{who}",
+                f"{texts.JOURNAL_UNBANNED}{done}",
+                f"{texts.JOURNAL_FAILED}{failed}" if failed else "",
+            ],
+        ),
+    )
     log.info("Амнистия в %s от %s: %s разбанено, %s ошибок", chat_id, uid, done, failed)
 
 
 # ---------- жалобы ----------
 async def _report(app: AppContext, message: Message, cmd: ModCommand) -> None:
+    if message.from_user is None:
+        return
     chat_id = message.chat.id
     actor = message.from_user
     reply = _real_reply(message)
@@ -674,9 +836,15 @@ async def _report(app: AppContext, message: Message, cmd: ModCommand) -> None:
         return
     excerpt = reply.text or reply.caption or f"[{reply.content_type}]"
     report = Report(
-        group_id=chat_id, group_title=message.chat.title or "", reporter_id=actor.id, reporter_name=_name(actor),
-        target_id=culprit.id, target_name=_name(culprit), message_id=reply.message_id,
-        excerpt=excerpt[:300], link=message_link(chat_id, message.chat.username, reply.message_id),
+        group_id=chat_id,
+        group_title=message.chat.title or "",
+        reporter_id=actor.id,
+        reporter_name=_name(actor),
+        target_id=culprit.id,
+        target_name=_name(culprit),
+        message_id=reply.message_id,
+        excerpt=excerpt[:300],
+        link=message_link(chat_id, message.chat.username, reply.message_id),
         reason=cmd.reason,
     )
     app.reports.add(report)
@@ -692,6 +860,12 @@ async def _report(app: AppContext, message: Message, cmd: ModCommand) -> None:
         if mid is not None:
             report.dms.append((member.user_id, mid))
     log.info("Жалоба в %s на %s от %s: получателей %s", chat_id, culprit.id, actor.id, len(report.dms))
-    await _journal(app, message, "report", (culprit.id, report.target_name),
-                   f'<a href="{report.link}">{texts.JOURNAL_MESSAGE}</a>', f"{texts.JOURNAL_REASON}{cmd.reason}" if cmd.reason else "")
+    await _journal(
+        app,
+        message,
+        "report",
+        (culprit.id, report.target_name),
+        f'<a href="{report.link}">{texts.JOURNAL_MESSAGE}</a>',
+        f"{texts.JOURNAL_REASON}{cmd.reason}" if cmd.reason else "",
+    )
     await _whisper(app, message, texts.report_sent(len(report.dms)) if report.dms else texts.REPORT_NOBODY)

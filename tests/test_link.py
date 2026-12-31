@@ -25,13 +25,13 @@ def _texts(session, chat: int) -> list[str]:
 
 
 async def test_unsubscribed_member_gets_no_link(world):
-    session, app, feed, message = world
+    session, _app, feed, _message = world
     await feed(_group_msg(USER, "ссылка", 499))
     assert not session.of(CreateChatInviteLink)
 
 
 async def test_link_in_private_group_is_created_once(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     session.statuses[(test_e2e.CHANNEL, USER)] = "member"
     await feed(_group_msg(USER, "ссылка", 500))
     links = session.of(CreateChatInviteLink)
@@ -47,7 +47,7 @@ async def test_link_in_private_group_is_created_once(world):
 
 
 async def test_link_by_reply_goes_to_dm(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     await app.repo.mark_started(USER)
     await feed(_group_msg(ADMIN, "ссылка", 510, reply=_victim_message()))
     assert (await app.repo.get_group(GROUP)).invite_link in _texts(session, USER)[-1]
@@ -55,7 +55,7 @@ async def test_link_by_reply_goes_to_dm(world):
 
 
 async def test_link_by_reply_without_dm_is_posted_in_group(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     await feed(_group_msg(ADMIN, "ссылка", 520, reply=_victim_message()))
     assert not _texts(session, USER)
     last = _texts(session, GROUP)[-1]
@@ -63,16 +63,20 @@ async def test_link_by_reply_without_dm_is_posted_in_group(world):
 
 
 async def test_public_group_link(world):
-    session, app, feed, message = world
-    msg = Message(message_id=530, date=dt.datetime.now(),
-                  chat=Chat(id=GROUP, type="supergroup", title="Группа", username="my_chat"),
-                  from_user=User(id=ADMIN, is_bot=False, first_name="Админ"), text="/link")
+    session, _app, feed, _message = world
+    msg = Message(
+        message_id=530,
+        date=dt.datetime.now(),
+        chat=Chat(id=GROUP, type="supergroup", title="Группа", username="my_chat"),
+        from_user=User(id=ADMIN, is_bot=False, first_name="Админ"),
+        text="/link",
+    )
     await feed({"message": msg})
     assert "https://t.me/my_chat" in _texts(session, GROUP)[-1]
     assert not session.of(CreateChatInviteLink)
 
 
 async def test_link_word_inside_sentence_is_ignored(world):
-    session, app, feed, message = world
+    session, _app, feed, _message = world
     await feed(_group_msg(ADMIN, "скинь ссылка на видео", 540))
     assert not session.of(CreateChatInviteLink)

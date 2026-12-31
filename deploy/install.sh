@@ -19,7 +19,7 @@ SERVICE="bina"
 echo "==> Пакеты"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq git python3 python3-venv ffmpeg >/dev/null
+apt-get install -y -qq git python3 python3-venv ffmpeg postgresql-client >/dev/null
 
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))' || {
   echo "Нужен Python 3.12+, а здесь $(python3 -V). Переустановите сервер на Ubuntu 24.04."; exit 1; }
@@ -41,13 +41,32 @@ echo "==> Зависимости"
 
 if [ ! -f "$DIR/.env" ]; then
   echo "==> Настройка"
-  token=""
-  while [ -z "$token" ]; do
-    read -r -p "Токен бота от @BotFather: " token </dev/tty
-  done
-  read -r -p "Ваш Telegram ID (владелец, можно пусто): " owner </dev/tty
-  cp "$DIR/.env.example" "$DIR/.env"
-  sed -i "s|^BOT_TOKEN=.*|BOT_TOKEN=$token|; s|^OWNER_IDS=.*|OWNER_IDS=$owner|" "$DIR/.env"
+  (umask 077
+  "$DIR/.venv/bin/python" - "$DIR" <<'PYTHON'
+import getpass
+import re
+import sys
+from pathlib import Path
+from secrets import token_urlsafe
+
+root = Path(sys.argv[1])
+token = getpass.getpass("Токен бота от @BotFather: ").strip()
+if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+",token):
+    raise SystemExit("Проверьте формат токена")
+with open("/dev/tty") as terminal:
+    print("Telegram ID разработчика: ", end="", flush=True)
+    owner = terminal.readline().strip()
+if not owner.isdecimal() or int(owner) < 1:
+    raise SystemExit("Проверьте Telegram ID")
+settings = (root / ".env.example").read_text()
+for key, value in {"BOT_TOKEN":token, "DEV_ID":owner, "OWNER_IDS":owner,
+                   "BOT_TOKEN_CIPHER_KEY":token_urlsafe(48)}.items():
+    settings = re.sub(f"^{key}=$", f"{key}={value}", settings, flags=re.MULTILINE)
+with (root/".env").open("x") as env:
+    env.write(settings)
+PYTHON
+  )
+  echo "Сохраните отдельную защищённую копию BOT_TOKEN_CIPHER_KEY из .env."
 fi
 chmod 600 "$DIR/.env"
 chown -R "$USER_NAME:$USER_NAME" "$DIR"
@@ -103,7 +122,7 @@ sleep 4
 if systemctl is-active -q "$SERVICE"; then
   echo
   echo "Готово: бот работает. Логи: journalctl -u $SERVICE -f"
-  echo "Резервная копия — каждый день около 04:00 в $DIR/data/backups и вам в личку."
+  echo "Резервная копия — каждый день около 04:00 в BACKUP_DIR (по умолчанию $DIR/data/backups)."
   echo "Сделать копию сейчас: systemctl start $SERVICE-backup"
 else
   echo

@@ -25,7 +25,7 @@ def test_cache_evicts_in_batches():
 
 
 async def test_repeat_messages_hit_no_db_and_one_admin_list(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     users = list(range(2000, 2010))
     for u in users:
         session.statuses[(CHANNEL, u)] = "member"
@@ -34,9 +34,17 @@ async def test_repeat_messages_hit_no_db_and_one_admin_list(world):
     event.listen(engine.sync_engine, "before_cursor_execute", lambda *a: statements.append(a[2]))
 
     async def say(uid: int, mid: int) -> None:
-        await feed({"message": Message(
-            message_id=mid, date=dt.datetime.now(), chat=Chat(id=GROUP, type="supergroup", title="Группа"),
-            from_user=User(id=uid, is_bot=False, first_name="u"), text="обычное сообщение")})
+        await feed(
+            {
+                "message": Message(
+                    message_id=mid,
+                    date=dt.datetime.now(),
+                    chat=Chat(id=GROUP, type="supergroup", title="Группа"),
+                    from_user=User(id=uid, is_bot=False, first_name="u"),
+                    text="обычное сообщение",
+                )
+            }
+        )
 
     for i, u in enumerate(users):
         await say(u, 100 + i)

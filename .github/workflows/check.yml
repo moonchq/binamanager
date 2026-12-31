@@ -1,0 +1,40 @@
+name: checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: qa
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - run: |
+          python -m compileall -q bot
+          ruff check .
+          ruff format --check .
+          mypy bot
+      - run: |
+          alembic upgrade head
+          alembic check
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:ci@localhost/qa
+      - run: python -m pytest -q
+        env:
+          BINA_TEST_POSTGRES: postgresql+asyncpg://postgres:ci@localhost/qa
+      - run: |
+          python -m tools.project_docs
+          python tools/texts_catalog.py > docs/texts.md
+          git diff --exit-code -- docs/
+      - run: docker build -t bina-check .

@@ -1,0 +1,38 @@
+x-app: &app
+  build: .
+  env_file: ${BINA_ENV_FILE:-.env}
+  environment:
+    DATABASE_URL: postgresql+asyncpg://bina:${POSTGRES_PASSWORD:?Set a URL-safe password}@postgres/bina
+services:
+  postgres:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: bina
+      POSTGRES_USER: bina
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Required}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bina -d bina"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  migrate:
+    <<: *app
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+  bot:
+    <<: *app
+    restart: unless-stopped
+    stop_grace_period: 45s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - backups:/app/data
+volumes:
+  pgdata:
+  backups:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from bot.services.guard import Verdict
 
-from .conftest import ADMIN, CHANNEL, CHANNEL2, GROUP, GROUP2, USER, BOT_ID
+from .conftest import ADMIN, BOT_ID, CHANNEL, CHANNEL2, GROUP, GROUP2, USER
 
 
 async def test_1_subscribed_user_can_write(env):
@@ -23,8 +23,7 @@ async def test_2_unsubscribed_user_cannot_write(env):
     _, text, kb = notices[0]
     assert "подпишитесь" in text
     assert kb.inline_keyboard[0][0].url == "https://t.me/chan"
-    # Нет кнопки «Проверить подписку».
-    assert all(b.callback_data is None for row in kb.inline_keyboard for b in row)
+    assert kb.inline_keyboard[-1][0].callback_data == "sub:check"
 
 
 async def test_3_next_message_passes_after_subscribing(env):
@@ -69,6 +68,7 @@ async def test_5_admins_must_subscribe_too(env):
 
 async def test_5b_ranked_staff_must_subscribe_too(env):
     from bot.services.ranks import Rank
+
     await env.app.repo.set_rank(GROUP, USER, Rank.MODERATOR, ADMIN, name="Мод")
     assert await env.send() is Verdict.BLOCKED_SUB
 

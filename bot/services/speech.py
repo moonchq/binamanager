@@ -23,8 +23,15 @@ TIMEOUT = 60
 
 
 class SpeechToText:
-    def __init__(self, api_key: str, base_url: str, model: str, max_seconds: int = 300,
-                 concurrency: int = 2, language: str = "ru") -> None:
+    def __init__(
+        self,
+        api_key: str,
+        base_url: str,
+        model: str,
+        max_seconds: int = 300,
+        concurrency: int = 2,
+        language: str = "ru",
+    ) -> None:
         self.api_key = api_key
         self.url = base_url.rstrip("/") + "/audio/transcriptions"
         self.model = model
@@ -61,14 +68,15 @@ class SpeechToText:
         if self.language:
             form.add_field("language", self.language)
         try:
-            async with self._session.post(self.url, data=form,
-                                          headers={"Authorization": f"Bearer {self.api_key}"}) as r:
+            async with self._session.post(
+                self.url, data=form, headers={"Authorization": f"Bearer {self.api_key}"}
+            ) as r:
                 if r.status != 200:
                     # Текст ответа может содержать часть запроса — в лог только код.
                     log.warning("Расшифровка: сервис ответил %s", r.status)
                     return None
                 data = await r.json(content_type=None)
-        except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+        except (TimeoutError, aiohttp.ClientError) as e:
             log.warning("Расшифровка: %s", type(e).__name__)
             return None
         text = (data.get("text") or "").strip() if isinstance(data, dict) else ""

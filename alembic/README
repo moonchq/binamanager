@@ -1,0 +1,3 @@
+PostgreSQL с асинхронным драйвером asyncpg. Из корня проекта экспортируйте
+DATABASE_URL, выполните alembic upgrade head и alembic check.
+См. docs/postgresql.md и docs/migration.md.

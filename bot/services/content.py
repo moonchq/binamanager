@@ -55,36 +55,66 @@ _MAT = [
     r"\bf[*#@]+ck\w*",
     r"\bf+a+c+k+\w*",
 ]
-_MAT_RE = re.compile("|".join(_MAT), re.I)
+_MAT_RE = re.compile("|".join(_MAT), re.IGNORECASE)
 # Обычные слова, внутри которых встречаются корни выше.
 _MAT_EXCEPTIONS = re.compile(
     r"страху|застрах|подстрах|перестрах|хуэй|хулиган|хутор|хула|хули[гт]|чихуахуа|худ|хунта|"
     r"рубл|корабл|колебл|употребл|оскорбл|сабля|бляха|бляшк|ансамбл|скребл|теребл|"
     r"чебн|ебеня|ебров|ебтор|ебит|педикюр|педикул|pedikyur|pedikul|херсон|херувим|херес|херит|"
     r"себя|себе|веб\b",
-    re.I,
+    re.IGNORECASE,
 )
 
 
 # «х у й», «х.у.й» — три и больше одиночных букв через пробел или знак склеиваются.
-_SPACED = re.compile(r"(?<!\w)(?:[а-яёa-z][ .\-_·•|]+){2,}[а-яёa-z](?!\w)", re.I)
+_SPACED = re.compile(r"(?<!\w)(?:[а-яёa-z][ .\-_·•|]+){2,}[а-яёa-z](?!\w)", re.IGNORECASE)
 # «х*й», «п*зда», «бл*ть» — звёздочки вместо букв в узнаваемых словах.
 _STARRED = re.compile(
     r"\bх[*#@]+[йяеёюи]\w*|\bп[*#@]+зд\w*|\bпизд[*#@]\w*|\bп[иi][*#@]+д\w*|"
     r"\bбл[*#@]+[дт]\w*|\bбля[*#@]\w*|\bс[*#@]+к\w*|\bсу[*#@]+к\w*|"
     r"\b[её][*#@]+(?:ать|ал|ан|ут|ёт|ет)\w*",
-    re.I,
+    re.IGNORECASE,
 )
 
 # Кириллица → латиница: чтобы ловить смешанные написания («sukа», «пиздa»)
 # и транслит, даже если в слове половина букв латинские.
-_CYR_TO_LAT = str.maketrans({
-    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "e", "ж": "zh",
-    "з": "z", "и": "i", "й": "i", "к": "k", "л": "l", "м": "m", "н": "n", "о": "o",
-    "п": "p", "р": "r", "с": "s", "т": "t", "у": "u", "ф": "f", "х": "h", "ц": "c",
-    "ч": "ch", "ш": "sh", "щ": "sch", "ъ": "", "ы": "y", "ь": "", "э": "e",
-    "ю": "yu", "я": "ya",
-})
+_CYR_TO_LAT = str.maketrans(
+    {
+        "а": "a",
+        "б": "b",
+        "в": "v",
+        "г": "g",
+        "д": "d",
+        "е": "e",
+        "ё": "e",
+        "ж": "zh",
+        "з": "z",
+        "и": "i",
+        "й": "i",
+        "к": "k",
+        "л": "l",
+        "м": "m",
+        "н": "n",
+        "о": "o",
+        "п": "p",
+        "р": "r",
+        "с": "s",
+        "т": "t",
+        "у": "u",
+        "ф": "f",
+        "х": "h",
+        "ц": "c",
+        "ч": "ch",
+        "ш": "sh",
+        "щ": "sch",
+        "ъ": "",
+        "ы": "y",
+        "ь": "",
+        "э": "e",
+        "ю": "yu",
+        "я": "ya",
+    }
+)
 
 
 def _variants(text: str) -> tuple[str, ...]:
@@ -110,28 +140,62 @@ def mat_word(text: str) -> str | None:
 
 def mask_mat(text: str) -> str:
     """Заменить мат звёздочками (для расшифровки голосовых): «бля» → «б**»."""
+
     def hide(m: re.Match) -> str:
         word = m.group(0)
         if _MAT_EXCEPTIONS.search(word):
             return word
         return word[0] + "*" * (len(word) - 1)
+
     return _MAT_RE.sub(hide, text)
 
 
 # ---------- 18+ ----------
 _NSFW_WORDS = [
-    r"порн\w*", r"porn\w*", r"\bxxx\b", r"хентай\w*", r"hentai\w*", r"nsfw", r"onlyfans", r"онлифанс\w*",
-    r"нюдс\w*", r"\bnudes?\b", r"эскорт\w*", r"проститу\w*", r"шлюх\w*", r"интим[- ]?услуг\w*",
-    r"вебкам\w*", r"webcam\s*(?:girls?|model)", r"\bсекс[- ]?(?:видео|чат|знакомств\w*|услуг\w*)",
-    r"\bсливы?\s+(?:фото|видео|нюдс\w*|интим\w*)", r"18\s*\+", r"🔞",
-    r"rule\s?34", r"\bр34\b",
+    r"порн\w*",
+    r"porn\w*",
+    r"\bxxx\b",
+    r"хентай\w*",
+    r"hentai\w*",
+    r"nsfw",
+    r"onlyfans",
+    r"онлифанс\w*",
+    r"нюдс\w*",
+    r"\bnudes?\b",
+    r"эскорт\w*",
+    r"проститу\w*",
+    r"шлюх\w*",
+    r"интим[- ]?услуг\w*",
+    r"вебкам\w*",
+    r"webcam\s*(?:girls?|model)",
+    r"\bсекс[- ]?(?:видео|чат|знакомств\w*|услуг\w*)",
+    r"\bсливы?\s+(?:фото|видео|нюдс\w*|интим\w*)",
+    r"18\s*\+",
+    r"🔞",
+    r"rule\s?34",
+    r"\bр34\b",
 ]
 _NSFW_SITES = [
-    "pornhub", "xvideos", "xnxx", "xhamster", "onlyfans", "chaturbate", "brazzers", "redtube", "youporn",
-    "spankbang", "rule34", "nhentai", "e-hentai", "fansly", "stripchat", "bongacams", "camsoda",
+    "pornhub",
+    "xvideos",
+    "xnxx",
+    "xhamster",
+    "onlyfans",
+    "chaturbate",
+    "brazzers",
+    "redtube",
+    "youporn",
+    "spankbang",
+    "rule34",
+    "nhentai",
+    "e-hentai",
+    "fansly",
+    "stripchat",
+    "bongacams",
+    "camsoda",
 ]
-_NSFW_RE = re.compile("|".join(_NSFW_WORDS), re.I)
-_NSFW_SITE_RE = re.compile(r"(?:" + "|".join(re.escape(s) for s in _NSFW_SITES) + r")", re.I)
+_NSFW_RE = re.compile("|".join(_NSFW_WORDS), re.IGNORECASE)
+_NSFW_SITE_RE = re.compile(r"(?:" + "|".join(re.escape(s) for s in _NSFW_SITES) + r")", re.IGNORECASE)
 
 
 def nsfw_reason(text: str) -> str | None:
@@ -211,7 +275,7 @@ def message_text(message: Message) -> str:
     if message.reply_markup is not None and getattr(message.reply_markup, "inline_keyboard", None):
         for row in message.reply_markup.inline_keyboard:
             parts += [f"{b.text} {b.url or ''}" for b in row]
-    for entity in (message.entities or message.caption_entities or []):
+    for entity in message.entities or message.caption_entities or []:
         if entity.url:
             parts.append(entity.url)
     return "\n".join(p for p in parts if p)

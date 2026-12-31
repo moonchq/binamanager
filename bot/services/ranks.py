@@ -19,9 +19,8 @@
 from __future__ import annotations
 
 import json
-from enum import IntEnum
-
 from dataclasses import dataclass
+from enum import IntEnum
 
 from ..repository import Repository
 from .permissions import Permissions
@@ -47,14 +46,27 @@ TITLES = {
 
 # Минимальный ранг для действия.
 REQUIRED: dict[str, Rank] = {
-    "mute": Rank.MODERATOR, "unmute": Rank.MODERATOR, "del": Rank.MODERATOR,
-    "warn": Rank.MODERATOR, "unwarn": Rank.MODERATOR, "warns": Rank.NONE,
-    "ban": Rank.ADMIN, "unban": Rank.ADMIN, "kick": Rank.ADMIN,
-    "trust": Rank.ADMIN, "untrust": Rank.ADMIN,
-    "promote": Rank.ADMIN, "demote": Rank.ADMIN,
-    "staff": Rank.NONE, "rank": Rank.NONE, "report": Rank.NONE,
+    "mute": Rank.MODERATOR,
+    "unmute": Rank.MODERATOR,
+    "del": Rank.MODERATOR,
+    "warn": Rank.MODERATOR,
+    "unwarn": Rank.MODERATOR,
+    "warns": Rank.NONE,
+    "ban": Rank.ADMIN,
+    "unban": Rank.ADMIN,
+    "kick": Rank.ADMIN,
+    "trust": Rank.ADMIN,
+    "untrust": Rank.ADMIN,
+    "promote": Rank.ADMIN,
+    "demote": Rank.ADMIN,
+    "staff": Rank.NONE,
+    "rank": Rank.NONE,
+    "report": Rank.NONE,
     # Списки видят те, кто может так наказывать: банлист — кто банит, мутлист — кто мутит.
-    "banlist": Rank.ADMIN, "mutelist": Rank.MODERATOR, "warnlist": Rank.MODERATOR, "amnesty": Rank.HEAD,
+    "banlist": Rank.ADMIN,
+    "mutelist": Rank.MODERATOR,
+    "warnlist": Rank.MODERATOR,
+    "amnesty": Rank.HEAD,
     "add": Rank.MODERATOR,  # забаненного вернуть — только тот, кто может разбанить (ADMIN)
     "settings": Rank.DEPUTY,  # менять что-то в боте — только заместитель и владелец
     "status": Rank.ADMIN,
@@ -92,8 +104,11 @@ def parse_perms(raw: str | None) -> dict[str, Rank]:
         data = json.loads(raw) if raw else {}
     except ValueError:
         return {}
-    return {k: Rank(v) for k, v in data.items()
-            if k in PERMS and isinstance(v, int) and Rank.MODERATOR <= v <= Rank.OWNER}
+    if not isinstance(data, dict):
+        return {}
+    return {
+        k: Rank(v) for k, v in data.items() if k in PERMS and isinstance(v, int) and Rank.MODERATOR <= v <= Rank.OWNER
+    }
 
 
 def dump_perms(perms: dict[str, Rank]) -> str | None:
@@ -102,6 +117,7 @@ def dump_perms(perms: dict[str, Rank]) -> str | None:
 
 def default_of(key: str) -> Rank:
     return REQUIRED[PERMS[key][0][0]]
+
 
 MODERATOR_MAX_MUTE = 86400  # модератор мутит не больше чем на сутки
 
@@ -157,7 +173,12 @@ class Ranks:
         info = await self.perms.member(chat_id, user_id, fresh=fresh)
         if info is not None and info.status == "creator":
             return Rank.OWNER
-        stored = await self.repo.get_rank(chat_id, user_id)
+        return self.resolve(info, await self.repo.get_rank(chat_id, user_id))
+
+    @staticmethod
+    def resolve(info, stored: int | None) -> Rank:
+        if info is not None and info.status == "creator":
+            return Rank.OWNER
         if stored is not None:
             return Rank(min(stored, Rank.DEPUTY))
         if info is not None and info.is_admin:
@@ -197,6 +218,7 @@ class Ranks:
                 people[a.user_id] = StaffMember(a.user_id, a.name, Rank.ADMIN, a.username)
         for uid, row in stored.items():
             if uid not in people and row.rank > 0:
-                people[uid] = StaffMember(uid, row.name or f"ID {uid}", Rank(min(row.rank, Rank.DEPUTY)),
-                                          await self.repo.username_of(uid))
+                people[uid] = StaffMember(
+                    uid, row.name or f"ID {uid}", Rank(min(row.rank, Rank.DEPUTY)), await self.repo.username_of(uid)
+                )
         return sorted(people.values(), key=lambda m: -m.rank)

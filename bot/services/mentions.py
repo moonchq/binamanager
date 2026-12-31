@@ -156,13 +156,26 @@ def media_from_command(message: Any) -> MediaRef | None:
 
 # ---------- шаблоны: разбор ввода из панели ----------
 _KEY_ALIASES = {
-    "название": "name", "имя": "name", "name": "name",
-    "заголовок": "title", "title": "title",
-    "текст": "body", "body": "body", "основной текст": "body",
-    "эмодзи": "emoji", "emoji": "emoji",
-    "режим": "mention_mode", "упоминания": "mention_mode", "mode": "mention_mode", "mention_mode": "mention_mode",
-    "показ": "layout", "вид": "layout", "layout": "layout",
-    "стиль": "style", "оформление": "style", "style": "style",
+    "название": "name",
+    "имя": "name",
+    "name": "name",
+    "заголовок": "title",
+    "title": "title",
+    "текст": "body",
+    "body": "body",
+    "основной текст": "body",
+    "эмодзи": "emoji",
+    "emoji": "emoji",
+    "режим": "mention_mode",
+    "упоминания": "mention_mode",
+    "mode": "mention_mode",
+    "mention_mode": "mention_mode",
+    "показ": "layout",
+    "вид": "layout",
+    "layout": "layout",
+    "стиль": "style",
+    "оформление": "style",
+    "style": "style",
 }
 
 
@@ -259,8 +272,13 @@ def parse_template_input(raw: str | None) -> tuple[dict | None, str | None]:
     if style is None:
         return None, texts.MENTIONS_TEMPLATE_BAD_STYLE
     return {
-        "name": name, "title": title, "body": body, "emoji": emoji,
-        "mention_mode": mode, "layout": layout, "style": style,
+        "name": name,
+        "title": title,
+        "body": body,
+        "emoji": emoji,
+        "mention_mode": mode,
+        "layout": layout,
+        "style": style,
     }, None
 
 
@@ -317,8 +335,9 @@ def render_header(spec: HeaderSpec) -> str:
     return out + f"\n<i>— {spec.actor_html}</i>"
 
 
-def _pack_tokens(tokens: list[str], limit: int, prefix: str = "",
-                 max_entities: int = MAX_ENTITIES) -> list[tuple[str, int]]:
+def _pack_tokens(
+    tokens: list[str], limit: int, prefix: str = "", max_entities: int = MAX_ENTITIES
+) -> list[tuple[str, int]]:
     """Собирает упоминания в сообщения: не длиннее limit, не больше
     max_entities, имена/токены не разрезаются посередине."""
     if not tokens:
@@ -382,15 +401,15 @@ def _text_plan(header: str, tokens: list[str], layout: str) -> list[PlannedMessa
             out.append(PlannedMessage(text, count))
         return out
     if header and tokens:
-        return [PlannedMessage(text, count)
-                for text, count in _pack_tokens(tokens, TEXT_LIMIT, prefix=header)]
+        return [PlannedMessage(text, count) for text, count in _pack_tokens(tokens, TEXT_LIMIT, prefix=header)]
     if header:
         return [PlannedMessage(header, 0)]
     return [PlannedMessage(text, count) for text, count in _pack_tokens(tokens, TEXT_LIMIT)]
 
 
-def build_plan(header: str, tokens: list[str], media: MediaRef | None,
-               layout: str, media_enabled: bool) -> list[PlannedMessage]:
+def build_plan(
+    header: str, tokens: list[str], media: MediaRef | None, layout: str, media_enabled: bool
+) -> list[PlannedMessage]:
     """План отправки. Медиа с caption (фото/видео/gif/голос/аудио/документ)
     прикрепляется к первому сообщению с упоминаниями, если всё помещается в
     1024 символа. Стикер и кружок caption не поддерживают — отдельное медиа
@@ -423,9 +442,14 @@ def build_plan(header: str, tokens: list[str], media: MediaRef | None,
     return _text_plan(header, tokens, layout)
 
 
+class SummonBusy(RuntimeError):
+    """Другой призыв уже отправляется в этот чат."""
+
+
 class MentionService:
     def __init__(self, repo) -> None:
         self.repo = repo
+        self._runs: dict[int, tuple[int, asyncio.Event]] = {}
         self._locks: dict[int, asyncio.Lock] = {}
         self._sleep = asyncio.sleep
 
@@ -478,8 +502,8 @@ class MentionService:
             for staff in await self.repo.list_ranks(chat_id):
                 if staff.rank >= 2:  # администратор и выше в боте
                     admin_ids.add(staff.user_id)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            log.warning("event=secondary_operation_failed error_code=%s", type(exc).__name__)
 
         if category == "all":
             known_ids = {uid for uid, *_ in rows}
@@ -542,8 +566,9 @@ class MentionService:
                 log.warning("Призыв %s: ошибка отправки текста: %s", chat_id, e)
                 return None, True
 
-    async def _send_media(self, gw, chat_id: int, kind: str, file_id: str,
-                          caption: str | None) -> tuple[int | None, bool]:
+    async def _send_media(
+        self, gw, chat_id: int, kind: str, file_id: str, caption: str | None
+    ) -> tuple[int | None, bool]:
         fn = getattr(gw, "send_media", None)
         if fn is None:
             return None, True
@@ -570,9 +595,38 @@ class MentionService:
                 log.warning("Призыв %s: ошибка отправки медиа: %s", chat_id, e)
                 return None, True
 
-    async def summon(
-        self, gw, group: Group, actor_id: int, actor_html: str, *, template: MentionTemplate | None = None,
-        extra: str = "", media: MediaRef | None = None,
+    def initiator(self, gid: int) -> int | None:
+        current = self._runs.get(gid)
+        return current[0] if current else None
+
+    def stop(self, gid: int) -> bool:
+        current = self._runs.get(gid)
+        if current:
+            current[1].set()
+        return current is not None
+
+    async def summon(self, gw, group: Group, actor_id: int, actor_html: str, **options) -> SummonResult:
+        gid = group.chat_id
+        if gid in self._runs:
+            raise SummonBusy
+        stopped = asyncio.Event()
+        self._runs[gid] = (actor_id, stopped)
+        try:
+            return await self._send_plan(gw, group, actor_id, actor_html, stopped=stopped, **options)
+        finally:
+            self._runs.pop(gid, None)
+
+    async def _send_plan(
+        self,
+        gw,
+        group: Group,
+        actor_id: int,
+        actor_html: str,
+        *,
+        stopped: asyncio.Event,
+        template: MentionTemplate | None = None,
+        extra: str = "",
+        media: MediaRef | None = None,
     ) -> SummonResult:
         """Собрать участников, разбить на сообщения, отправить и вернуть статистику."""
         members, known, total = await self.collect(gw, group, actor_id)
@@ -582,8 +636,12 @@ class MentionService:
 
         if template is not None:
             header_spec = HeaderSpec(
-                actor_html=actor_html, title=template.title, body=template.body,
-                emoji=template.emoji, style=template.style, extra=extra,
+                actor_html=actor_html,
+                title=template.title,
+                body=template.body,
+                emoji=template.emoji,
+                style=template.style,
+                extra=extra,
                 template_name=template.name,
             )
             mode = template.mention_mode or "auto"
@@ -602,13 +660,16 @@ class MentionService:
         async with self._lock(group.chat_id):
             consecutive_errors = 0
             for idx, pm in enumerate(plan):
+                if stopped.is_set():
+                    break
                 if consecutive_errors >= 3:
                     result.errors += len(plan) - idx
                     break
                 failed = False
                 if pm.media_kind and pm.media_file_id:
-                    mid, err = await self._send_media(gw, group.chat_id, pm.media_kind,
-                                                      pm.media_file_id, pm.text or None)
+                    mid, err = await self._send_media(
+                        gw, group.chat_id, pm.media_kind, pm.media_file_id, pm.text or None
+                    )
                     if not err and mid is not None:
                         result.messages += 1
                         result.sent += pm.mentions

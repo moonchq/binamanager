@@ -72,9 +72,15 @@ async def test_ladder_warn_then_mute(env):
     ]
     first = levels[0]
     await app.repo.upsert_punishment_setting(
-        GROUP, "mat", action=first.action, mute_duration=first.mute_duration,
-        ban_duration=first.ban_duration, warn_limit=first.warn_limit,
-        reset_interval=0, enabled=True, levels=dump_levels(levels),
+        GROUP,
+        "mat",
+        action=first.action,
+        mute_duration=first.mute_duration,
+        ban_duration=first.ban_duration,
+        warn_limit=first.warn_limit,
+        reset_interval=0,
+        enabled=True,
+        levels=dump_levels(levels),
     )
     engine = _engine(env)
     group = await _group(env)
@@ -92,7 +98,11 @@ async def test_ladder_warn_then_mute(env):
 async def test_counter_resets_after_interval(env):
     app = env.app
     await app.repo.upsert_punishment_setting(
-        GROUP, "mat", action="delete_only", reset_interval=60, enabled=True,
+        GROUP,
+        "mat",
+        action="delete_only",
+        reset_interval=60,
+        enabled=True,
     )
     engine = _engine(env)
     group = await _group(env)
@@ -108,9 +118,15 @@ async def test_warn_limit_spans_several_violations(env):
     levels = [Level("delete_warn", warn_limit=2), Level("delete_mute", mute_duration=600)]
     first = levels[0]
     await app.repo.upsert_punishment_setting(
-        GROUP, "mat", action=first.action, mute_duration=first.mute_duration,
-        ban_duration=first.ban_duration, warn_limit=first.warn_limit,
-        reset_interval=0, enabled=True, levels=dump_levels(levels),
+        GROUP,
+        "mat",
+        action=first.action,
+        mute_duration=first.mute_duration,
+        ban_duration=first.ban_duration,
+        warn_limit=first.warn_limit,
+        reset_interval=0,
+        enabled=True,
+        levels=dump_levels(levels),
     )
     engine = _engine(env)
     group = await _group(env)
@@ -127,7 +143,11 @@ async def test_missing_bot_rights_logs_explained_error(env):
     await app.repo.update_group(GROUP, log_chat_id=CHANNEL)
     env.gw.set_status(GROUP, env.gw.bot_id, "member")  # бот больше не админ
     await app.repo.upsert_punishment_setting(
-        GROUP, "mat", action="delete_mute", mute_duration=60, enabled=True,
+        GROUP,
+        "mat",
+        action="delete_mute",
+        mute_duration=60,
+        enabled=True,
     )
     result = await _engine(env).apply(await _group(env), USER, "Иван", 41, "mat", "бля")
     assert result.failed and not result.muted
@@ -138,7 +158,10 @@ async def test_missing_bot_rights_logs_explained_error(env):
 
 async def test_disabled_setting_skips(env):
     await env.app.repo.upsert_punishment_setting(
-        GROUP, "nsfw", action="delete_only", enabled=False,
+        GROUP,
+        "nsfw",
+        action="delete_only",
+        enabled=False,
     )
     result = await _engine(env).apply(await _group(env), USER, "Иван", 51, "nsfw", "18+")
     assert result.skipped and not result.applied

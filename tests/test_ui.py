@@ -5,7 +5,14 @@ from __future__ import annotations
 
 import sqlite3
 
-from aiogram.methods import AnswerCallbackQuery, AnswerInlineQuery, DeleteMessage, EditMessageText, SendMessage, SendRichMessage
+from aiogram.methods import (
+    AnswerCallbackQuery,
+    AnswerInlineQuery,
+    DeleteMessage,
+    EditMessageText,
+    SendMessage,
+    SendRichMessage,
+)
 from aiogram.types import InlineQuery, ReplyKeyboardMarkup, User
 
 from bot import keyboards as kbm
@@ -31,14 +38,14 @@ def test_reply_keyboards_can_be_hidden_by_swipe():
 
 async def test_menu_press_stays_in_chat(world):
     """Сообщения человека бот не удаляет — ни команды, ни нажатия кнопок меню."""
-    session, app, feed, message = world
+    session, _app, feed, message = world
     upd = message(ADMIN, ADMIN, kbm.BTN_GROUPS)
     await feed(upd)
     assert upd["message"].message_id not in _deleted(session, ADMIN)
 
 
 async def test_cancel_returns_menu_and_keeps_one_line(world):
-    session, app, feed, message = world
+    session, _app, feed, message = world
     await feed(_cb(ADMIN, f"pa:{GROUP}:add"))
     prompt_id = session._mid  # подсказка с кнопками выбора канала
     await feed(message(ADMIN, ADMIN, kbm.BTN_CANCEL))
@@ -63,7 +70,7 @@ async def test_short_notes_disappear(world):
 
 
 async def test_text_aliases_work_like_buttons(world):
-    session, app, feed, message = world
+    session, _app, feed, message = world
     await feed(message(ADMIN, ADMIN, "группы"))
     assert "<table" in session.of(SendRichMessage)[-1].rich_message.html
     await feed(message(ADMIN, ADMIN, "Статус"))
@@ -81,7 +88,7 @@ async def test_brief_help_with_full_guide_button(world):
 
 
 async def test_help_search_variants(world):
-    session, app, feed, message = world
+    session, _app, feed, message = world
     for query, title in (("помощь мут", "Мут"), ("/help бан", "Бан"), ("?реклама", "Реклама (бета)")):
         await feed(message(USER, USER, query))
         assert f"<h4>{title}</h4>" in session.of(SendRichMessage)[-1].rich_message.html, query
@@ -94,7 +101,7 @@ async def test_search_ranking():
 
 
 async def test_inline_search(world):
-    session, app, feed, message = world
+    session, _app, feed, _message = world
     q = InlineQuery(id="q1", from_user=User(id=USER, is_bot=False, first_name="u"), query="бан", offset="")
     await feed({"inline_query": q})
     answer = session.of(AnswerInlineQuery)[-1]
@@ -122,16 +129,22 @@ def test_telegraph_page_has_contents_with_anchors():
     content = build_content("testbot", SECTIONS)
     flat = str(content)
     assert f"#{anchor('Реклама')}" in flat and "Содержание" in flat
-    assert to_nodes("a <b>b</b> <code>c</code>") == ["a ", {"tag": "b", "children": ["b"]}, " ",
-                                                    {"tag": "code", "children": ["c"]}]
+    assert to_nodes("a <b>b</b> <code>c</code>") == [
+        "a ",
+        {"tag": "b", "children": ["b"]},
+        " ",
+        {"tag": "code", "children": ["c"]},
+    ]
 
 
 async def test_old_database_gets_new_column(tmp_path):
     path = tmp_path / "old.db"
     con = sqlite3.connect(path)
-    con.execute("CREATE TABLE groups (chat_id BIGINT PRIMARY KEY, title VARCHAR(255), sub_enabled BOOLEAN,"
-                " flood_enabled BOOLEAN, flood_window INTEGER, captcha_threshold INTEGER, mute_threshold INTEGER,"
-                " mute_minutes INTEGER, created_at BIGINT)")
+    con.execute(
+        "CREATE TABLE groups (chat_id BIGINT PRIMARY KEY, title VARCHAR(255), sub_enabled BOOLEAN,"
+        " flood_enabled BOOLEAN, flood_window INTEGER, captcha_threshold INTEGER, mute_threshold INTEGER,"
+        " mute_minutes INTEGER, created_at BIGINT)"
+    )
     con.execute("INSERT INTO groups VALUES (-1, 'Старая', 1, 1, 10, 8, 14, 30, 0)")
     con.commit()
     con.close()
@@ -144,20 +157,20 @@ async def test_old_database_gets_new_column(tmp_path):
 
 async def test_simple_panel(world):
     """Главный экран — разделы; тонкие настройки открываются внутри."""
-    session, app, feed, message = world
+    session, app, feed, _message = world
     from aiogram.methods import EditMessageText
 
     from bot import keyboards as kb
 
     group = await app.repo.get_group(GROUP)
     actions = [b.callback_data.split(":")[-1] for row in kb.panel(group).inline_keyboard for b in row]
-    assert {"home", "mod", "spam", "people", "settings"} <= set(actions)
+    assert {"stats", "mod", "spam", "people", "settings", "show"} <= set(actions)
     assert not {"mute", "warns", "cth", "tsub", "flood", "tads", "list"} & set(actions)
-    assert sum(len(row) for row in kb.panel(group).inline_keyboard) <= 7
+    assert sum(len(row) for row in kb.panel(group).inline_keyboard) <= 8
 
     await feed(_cb(ADMIN, f"pa:{GROUP}:spam"))
     shown = session.of(EditMessageText)[-1]
-    assert "Антиспам" in (shown.text or shown.rich_message.html)
+    assert "Защита сообщества" in (shown.text or shown.rich_message.html)
     assert "OPENAI_API_KEY" not in (shown.text or shown.rich_message.html)
     await feed(_cb(ADMIN, f"pa:{GROUP}:flood"))
     edit = session.of(EditMessageText)[-1]
@@ -170,7 +183,7 @@ async def test_simple_panel(world):
 
     await feed(_cb(ADMIN, f"pa:{GROUP}:settings"))
     datas = [b.callback_data for row in session.of(EditMessageText)[-1].reply_markup.inline_keyboard for b in row]
-    assert f"pa:{GROUP}:drop" in datas and f"pa:{GROUP}:tsub" in datas
+    assert f"pa:{GROUP}:drop" in datas and f"pa:{GROUP}:tsub:0" in datas
 
     await feed(_cb(ADMIN, f"pa:{GROUP}:list"))
     datas = [b.callback_data for row in session.of(EditMessageText)[-1].reply_markup.inline_keyboard for b in row]
@@ -178,7 +191,7 @@ async def test_simple_panel(world):
 
 
 async def test_help_sections_are_interactive(world):
-    session, app, feed, message = world
+    session, _app, feed, message = world
     await feed(message(USER, USER, "/help"))
     kb = session.of(SendRichMessage)[-1].reply_markup
     datas = [b.callback_data for row in kb.inline_keyboard for b in row]
@@ -203,7 +216,7 @@ async def test_help_sections_are_interactive(world):
 
 
 async def test_help_section_unknown_and_group_rejected(world):
-    session, app, feed, message = world
+    session, _app, feed, _message = world
     await feed(_cb(USER, "hs:nope"))
     assert any("не найден" in a.text.lower() for a in session.of(AnswerCallbackQuery) if a.show_alert)
     await feed(_cb(USER, "help:menu", chat_id=GROUP, chat_type="supergroup"))
@@ -211,13 +224,13 @@ async def test_help_section_unknown_and_group_rejected(world):
 
 
 async def test_help_search_aliases_and_pagination(world):
-    session, app, feed, message = world
+    session, _app, feed, message = world
     for query in ("search бан", "find бан", "/find бан", "найти бан"):
         await feed(message(USER, USER, query))
         shown = session.of(SendRichMessage)[-1].rich_message.html
-        assert "Поиск:" in shown and "<h4>" in shown, query
+        assert "/ban" in shown and "<h4>" in shown, query
 
-    await feed(message(USER, USER, "поиск все"))
+    await feed(message(USER, USER, "поиск группа"))
     first = session.of(SendRichMessage)[-1]
     datas = [b.callback_data for row in first.reply_markup.inline_keyboard for b in row]
     assert "help:page:1" in datas
@@ -230,15 +243,16 @@ async def test_help_search_aliases_and_pagination(world):
 
 
 async def test_help_page_without_query_explains(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     from bot.handlers import private as private_handler
-    private_handler._HELP_QUERIES.pop((USER, USER), None)
+
+    private_handler._HELP_QUERIES.pop((app.gw.bot_id, USER, USER), None)
     await feed(_cb(USER, "help:page:0"))
     assert any("заново" in a.text.lower() for a in session.of(AnswerCallbackQuery) if a.show_alert)
 
 
 async def test_empty_groups_offers_connect_button(world):
-    session, app, feed, message = world
+    session, _app, feed, message = world
     await feed(message(USER, USER, "Мои группы"))
     sent = session.of(SendMessage)[-1]
     assert isinstance(sent.reply_markup, ReplyKeyboardMarkup)

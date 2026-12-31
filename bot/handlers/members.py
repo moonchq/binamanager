@@ -31,8 +31,12 @@ async def on_chat_member(event: ChatMemberUpdated, app: AppContext) -> None:
         return
     if group is not None:
         admin_statuses = ("administrator", "creator")
-        app.perms.invalidate(chat_id, user_id, admin_changed=event.old_chat_member.status in admin_statuses
-                             or event.new_chat_member.status in admin_statuses)
+        app.perms.invalidate(
+            chat_id,
+            user_id,
+            admin_changed=event.old_chat_member.status in admin_statuses
+            or event.new_chat_member.status in admin_statuses,
+        )
         await _track_ban(app, event)
     # Подписка/отписка на обязательный ресурс — сбрасываем кэш проверки.
     if await app.repo.groups_for_resource(chat_id):
@@ -77,7 +81,8 @@ async def on_my_chat_member(event: ChatMemberUpdated, app: AppContext) -> None:
     just_added = old.status in ("left", "kicked") and info.status in ("member", "administrator", "restricted")
     if just_added and event.from_user is not None:
         await app.repo.update_group(
-            chat_id, bot_added_by=event.from_user.id,
+            chat_id,
+            bot_added_by=event.from_user.id,
             bot_added_by_name=(event.from_user.full_name or "")[:128] or None,
         )
 
@@ -107,8 +112,11 @@ async def _track_ban(app: AppContext, event: ChatMemberUpdated) -> None:
         # ничего не писал (бот должен быть администратором группы).
         await app.repo.remember_username(user.username, user.id)
         await app.repo.note_member(
-            event.chat.id, user.id, user.full_name or (f"@{user.username}" if user.username else str(user.id)),
-            username=user.username, is_bot=user.is_bot,
+            event.chat.id,
+            user.id,
+            user.full_name or (f"@{user.username}" if user.username else str(user.id)),
+            username=user.username,
+            is_bot=user.is_bot,
         )
     if new.status in ("left", "kicked"):
         await app.repo.forget_member(event.chat.id, user.id)  # для /all
@@ -116,7 +124,7 @@ async def _track_ban(app: AppContext, event: ChatMemberUpdated) -> None:
         until = getattr(new, "until_date", None)
         ts = int(until.timestamp()) if until else 0
         by = event.from_user.id if event.from_user else None
-        await app.repo.add_ban(event.chat.id, user.id, user.full_name, ts if ts > 0 else 0, "", by, overwrite=False)
+        await app.repo.add_ban(event.chat.id, user.id, user.full_name, max(0, ts), "", by, overwrite=False)
     elif old.status == "kicked":
         await app.repo.remove_ban(event.chat.id, user.id)
     # Мутлист: «ограничен без права писать» — мут, вручную в Telegram тоже.
@@ -124,7 +132,7 @@ async def _track_ban(app: AppContext, event: ChatMemberUpdated) -> None:
         until = getattr(new, "until_date", None)
         ts = int(until.timestamp()) if until else 0
         by = event.from_user.id if event.from_user else None
-        await app.repo.add_mute(event.chat.id, user.id, user.full_name, ts if ts > 0 else 0, "", by, overwrite=False)
+        await app.repo.add_mute(event.chat.id, user.id, user.full_name, max(0, ts), "", by, overwrite=False)
     elif _muted(old):
         await app.repo.remove_mute(event.chat.id, user.id)
 

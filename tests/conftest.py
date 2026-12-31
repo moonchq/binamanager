@@ -93,8 +93,9 @@ class FakeGateway:
         self.restricted.append((chat_id, user_id, until))
         return True
 
-    async def create_invite(self, chat_id: int, name: str, expire: int | None,
-                            member_limit: int | None = 1) -> str | None:
+    async def create_invite(
+        self, chat_id: int, name: str, expire: int | None, member_limit: int | None = 1
+    ) -> str | None:
         return f"https://t.me/+invite{chat_id}"
 
     async def edit_message(self, chat_id: int, message_id: int, text: str, keyboard=None) -> bool:
@@ -130,14 +131,14 @@ class FakeGateway:
     async def list_admins(self, chat_id: int) -> list[AdminInfo]:
         return [
             AdminInfo(user_id=u, name=f"user{u}", is_bot=u == self.bot_id, status=st)
-            for (c, u), st in self.statuses.items() if c == chat_id and st in ADMIN_STATUSES
+            for (c, u), st in self.statuses.items()
+            if c == chat_id and st in ADMIN_STATUSES
         ]
 
     async def download_file(self, file_id: str) -> bytes | None:
         return self.files.get(file_id)
 
-    async def send_media(self, chat_id: int, kind: str, file_id: str,
-                         caption: str | None = None) -> int | None:
+    async def send_media(self, chat_id: int, kind: str, file_id: str, caption: str | None = None) -> int | None:
         self.sent_media.append((chat_id, kind, file_id, caption))
         self._next_id += 1
         return self._next_id
@@ -158,8 +159,15 @@ class Env:
     db_url: str
     _msg_id: int = 0
 
-    def incoming(self, user_id: int = USER, group_id: int = GROUP, media_group_id: str | None = None,
-                 text: str = "", sticker_set: str | None = None, **fields) -> Incoming:
+    def incoming(
+        self,
+        user_id: int = USER,
+        group_id: int = GROUP,
+        media_group_id: str | None = None,
+        text: str = "",
+        sticker_set: str | None = None,
+        **fields,
+    ) -> Incoming:
         self._msg_id += 1
         return Incoming(
             group_id=group_id,
@@ -187,8 +195,7 @@ async def make_app(
     flood = FloodTracker()
     captcha = CaptchaService(repo, gw, clock=clock)
     guard = GroupGuard(repo, gw, subs, perms, flood, captcha, clock=clock, mono=clock)
-    app = AppContext(repo=repo, gw=gw, perms=perms, subs=subs, flood=flood, captcha=captcha, guard=guard,
-                     dev_id=OWNER)
+    app = AppContext(repo=repo, gw=gw, perms=perms, subs=subs, flood=flood, captcha=captcha, guard=guard, dev_id=OWNER)
     app._engine = engine  # type: ignore[attr-defined]
     return app
 

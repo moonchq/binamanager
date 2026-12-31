@@ -15,22 +15,93 @@ from aiogram.types import InlineKeyboardMarkup, Message
 # Ищутся с начала слова: «акци» не находится в «реакция».
 KEYWORDS: tuple[str, ...] = (
     # азарт
-    "казино", "casino", "ставк", "букмекер", "слот", "джекпот", "jackpot", "фриспин", "рулетк", "betting",
+    "казино",
+    "casino",
+    "ставк",
+    "букмекер",
+    "слот",
+    "джекпот",
+    "jackpot",
+    "фриспин",
+    "рулетк",
+    "betting",
     # деньги и крипта
-    "заработ", "доход", "пассивн", "инвест", "трейд", "крипт", "crypto", "usdt", "airdrop", "биткоин", "bitcoin",
-    "без вложений", "earn",
+    "заработ",
+    "доход",
+    "пассивн",
+    "инвест",
+    "трейд",
+    "крипт",
+    "crypto",
+    "usdt",
+    "airdrop",
+    "биткоин",
+    "bitcoin",
+    "без вложений",
+    "earn",
     # транслит и бренды казино/букмекеров
-    "kazino", "stavk", "zarabot", "kripto", "promokod", "podpish", "skidk", "bukmeker", "dzhekpot",
-    "1xbet", "1win", "pinup", "pin-up", "melbet", "mostbet", "азино",
+    "kazino",
+    "stavk",
+    "zarabot",
+    "kripto",
+    "promokod",
+    "podpish",
+    "skidk",
+    "bukmeker",
+    "dzhekpot",
+    "1xbet",
+    "1win",
+    "pinup",
+    "pin-up",
+    "melbet",
+    "mostbet",
+    "азино",
     # промо
-    "реклам", "спонсор", "sponsor", "партнер", "промокод", "promo", "скидк", "discount", "акци", "распродаж",
-    "sale", "бесплатн", "free", "бонус", "bonus", "розыгрыш", "giveaway",
+    "реклам",
+    "спонсор",
+    "sponsor",
+    "партнер",
+    "промокод",
+    "promo",
+    "скидк",
+    "discount",
+    "акци",
+    "распродаж",
+    "sale",
+    "бесплатн",
+    "free",
+    "бонус",
+    "bonus",
+    "розыгрыш",
+    "giveaway",
     # призыв
-    "подпишис", "подписывайс", "подписат", "subscribe", "переходи", "перейди", "заходи", "вступай",
-    "присоединяйс", "join now", "успей", "только сегодня", "по ссылке",
-    "лучший канал", "наш канал", "в нашем канале", "наш бот", "новый канал",
+    "подпишис",
+    "подписывайс",
+    "подписат",
+    "subscribe",
+    "переходи",
+    "перейди",
+    "заходи",
+    "вступай",
+    "присоединяйс",
+    "join now",
+    "успей",
+    "только сегодня",
+    "по ссылке",
+    "лучший канал",
+    "наш канал",
+    "в нашем канале",
+    "наш бот",
+    "новый канал",
     # прочее
-    "знакомств", "интим", "эскорт", "onlyfans", "18+", "накрутк", "работа на дому", "удаленная работа",
+    "знакомств",
+    "интим",
+    "эскорт",
+    "onlyfans",
+    "18+",
+    "накрутк",
+    "работа на дому",
+    "удаленная работа",
 )
 # Не внутри @имени и ссылки: слова в именах ссылок считаются отдельно (adfilter).
 _KEYWORDS_RE = [re.compile(r"(?<![\w#@/.])" + re.escape(k) + r"\w*") for k in KEYWORDS]
@@ -39,25 +110,43 @@ _KEYWORDS_RE = [re.compile(r"(?<![\w#@/.])" + re.escape(k) + r"\w*") for k in KE
 _MARKER = re.compile(
     r"(?<![\w])erid\s*[:=]?\s*[a-z0-9]{4,}|#(реклама|ad|ads|промо|promo|sponsored|партнерский)\b"
     r"|на правах рекламы|^\s*(реклама|advertisement)\s*[.:·•|-]?\s*$",
-    re.I | re.M,
+    re.IGNORECASE | re.MULTILINE,
 )
 _TG_LINK = re.compile(
     r"(?:https?://)?(?:www\.)?(?:t|telegram)\.(?:me|dog)/(\+[\w-]{6,}|joinchat/[\w-]{6,}|[a-z][a-z0-9_]{3,31})"
     r"|tg://resolve\?domain=([a-z][a-z0-9_]{3,31})|tg://join\?invite=([\w-]{6,})",
-    re.I,
+    re.IGNORECASE,
 )
-_WEB_LINK = re.compile(r"(?:https?://|www\.)[^\s<>\"')]+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,10}/[^\s<>\"')]*", re.I)
-_MENTION = re.compile(r"(?<![\w@/])@([a-z][a-z0-9_]{3,31})", re.I)
-_INVISIBLE = dict.fromkeys(map(ord, "​‌‍⁠﻿­"), None)
+_WEB_LINK = re.compile(
+    r"(?:https?://|www\.)[^\s<>\"')]+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,10}/[^\s<>\"')]*", re.IGNORECASE
+)
+_MENTION = re.compile(r"(?<![\w@/])@([a-z][a-z0-9_]{3,31})", re.IGNORECASE)
+_INVISIBLE = dict.fromkeys(map(ord, "\u200b‌‍⁠﻿­"), None)
 _TG_HOSTS = {"t.me", "telegram.me", "telegram.dog", "www.t.me"}
 # Пути t.me, которые не имя чата.
-_TG_SERVICE = {"share", "addstickers", "addemoji", "proxy", "socks", "iv", "setlanguage", "addtheme", "login",
-               "confirmphone", "c", "boost", "giftcode", "invoice", "contact"}
+_TG_SERVICE = {
+    "share",
+    "addstickers",
+    "addemoji",
+    "proxy",
+    "socks",
+    "iv",
+    "setlanguage",
+    "addtheme",
+    "login",
+    "confirmphone",
+    "c",
+    "boost",
+    "giftcode",
+    "invoice",
+    "contact",
+}
 
 
 @dataclass
 class Links:
     """Что есть в сообщении: чужие Telegram-цели («name» или «+invite») и сайты (домены)."""
+
     telegram: list[str] = field(default_factory=list)
     sites: list[str] = field(default_factory=list)
 
@@ -68,8 +157,26 @@ def normalize(text: str) -> str:
 
 
 # Латиница и цифры, похожие на кириллицу: «кaзинo», «к@зин0».
-_LOOKALIKE = str.maketrans({"a": "а", "c": "с", "e": "е", "h": "н", "k": "к", "m": "м", "o": "о", "p": "р",
-                            "t": "т", "x": "х", "y": "у", "b": "в", "3": "з", "0": "о", "@": "а", "6": "б"})
+_LOOKALIKE = str.maketrans(
+    {
+        "a": "а",
+        "c": "с",
+        "e": "е",
+        "h": "н",
+        "k": "к",
+        "m": "м",
+        "o": "о",
+        "p": "р",
+        "t": "т",
+        "x": "х",
+        "y": "у",
+        "b": "в",
+        "3": "з",
+        "0": "о",
+        "@": "а",
+        "6": "б",
+    }
+)
 _CYR = re.compile(r"[а-я]")
 _MIXED = re.compile(r"[a-z0-9@]")
 _TOKEN = re.compile(r"[\w@]+")
@@ -84,6 +191,7 @@ def deobfuscate(text: str) -> str:
     def fix(m: re.Match) -> str:
         token = m.group(0)
         return token.translate(_LOOKALIKE) if _CYR.search(token) and _MIXED.search(token) else token
+
     return _TOKEN.sub(fix, norm)
 
 
@@ -106,9 +214,15 @@ def has_marker(text: str) -> bool:
 def is_bot_message(message: Message, own_bot_id: int) -> bool:
     """via_bot не меняет автора. sender_chat использует фиктивных пользователей."""
     user = message.from_user
-    return bool(message.chat.type in ("group", "supergroup") and message.sender_chat is None
-                and user and user.is_bot and user.id > 0 and user.id != own_bot_id
-                and user.id not in {1087968824, 136817688, 777000})
+    return bool(
+        message.chat.type in ("group", "supergroup")
+        and message.sender_chat is None
+        and user
+        and user.is_bot
+        and user.id > 0
+        and user.id != own_bot_id
+        and user.id not in {1087968824, 136817688, 777000}
+    )
 
 
 def _buttons(markup: InlineKeyboardMarkup | None) -> list:

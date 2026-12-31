@@ -1,4 +1,5 @@
 """Локальная оценка. Ни страницы ссылок, ни история отправителя не используются."""
+
 from __future__ import annotations
 
 import asyncio
@@ -28,40 +29,70 @@ def _pattern(words: str) -> re.Pattern:
 
 
 SIGNALS = {
-    "subscribe": _pattern(r"подпиш(?:ись|итесь)|подписывай|вступай|підпиш|підписуй|приєднуй|join\b|subscribe\b|follow\b"),
-    "visit": _pattern(r"переходьте|переходи(?:те)?\b|перейди|заходи|запускай|запусти|жми|кликай|тисни|переходь|перейд[іи]|visit\b|click\b|launch\b|try\b"),
-    "claim": _pattern(r"забрать|получить|отримати|забери\b|забирай|получи(?:те)?\b|получай|отримай|отримуй|забер[іи]|claim\b|get\b|collect\b|grab\b"),
+    "subscribe": _pattern(
+        r"подпиш(?:ись|итесь)|подписывай|вступай|підпиш|підписуй|приєднуй|join\b|subscribe\b|follow\b"
+    ),
+    "visit": _pattern(
+        r"переходьте|переходи(?:те)?\b|перейди|заходи|запускай|запусти|жми|кликай|тисни|переходь|перейд[іи]|visit\b|click\b|launch\b|try\b"
+    ),
+    "claim": _pattern(
+        r"забрать|получить|отримати|забери\b|забирай|получи(?:те)?\b|получай|отримай|отримуй|забер[іи]|claim\b|get\b|collect\b|grab\b"
+    ),
     "signup": _pattern(r"регистрируй|зарегистрируй|реєструй|зареєструй|sign up|register\b"),
-    "project": _pattern(r"канал|спільнот|групп|груп[ауі]|бот[а-яі]*\b|сервис|про[еє]кт|channel|group\b|bot\b|service\b"),
-    "casino": _pattern(r"казино|рулетк|джекпот|jackpot|1xbet|bet365|казіно|слот[ыи]|букмекер|ставки на спорт|фриспин|casino|slots\b|betting|sportsbook|free spins|kazino"),
+    "project": _pattern(
+        r"канал|спільнот|групп|груп[ауі]|бот[а-яі]*\b|сервис|про[еє]кт|channel|group\b|bot\b|service\b"
+    ),
+    "casino": _pattern(
+        r"казино|рулетк|джекпот|jackpot|1xbet|bet365|казіно|слот[ыи]|букмекер|ставки на спорт|фриспин|casino|slots\b|betting|sportsbook|free spins|kazino"
+    ),
     "praise": _pattern(r"лучш|топов|кращ|best\b|рекоменду|рекомендую|recommend"),
     "income": _pattern(r"зарабатывай|заработок|заработай|заробля|заробіт|earn(?:ing)?\b|make money"),
     "recommend": _pattern(r"рекомендую|рекомендуем|рекомендуємо|we recommend|i recommend"),
-    "easy": _pattern(r"без вложений|без вкладень|в день|на день|щодня|daily|per day|no investment|without investment|пассивн"),
+    "easy": _pattern(
+        r"без вложений|без вкладень|в день|на день|щодня|daily|per day|no investment|without investment|пассивн"
+    ),
     "free": _pattern(r"бесплатн|безкоштовн|free\b"),
-    "reward": _pattern(r"бонус|вознагражден|винагород|подар[оу]|скидк|знижк|premium|премиум|фриспин|депозит|bonus|discount|reward|gift|deposit|free spins|крипт|биткоин|bitcoin|гроші|деньги"),
-    "partner": _pattern(r"по моей ссылке|по нашему коду|спонсор|партн[её]р|реферал|рефераль|промокод|sponsor|affiliate|referral|promo code|partner\b"),
+    "reward": _pattern(
+        r"бонус|вознагражден|винагород|подар[оу]|скидк|знижк|premium|премиум|фриспин|депозит|bonus|discount|reward|gift|deposit|free spins|крипт|биткоин|bitcoin|гроші|деньги"
+    ),
+    "partner": _pattern(
+        r"по моей ссылке|по нашему коду|спонсор|партн[её]р|реферал|рефераль|промокод|sponsor|affiliate|referral|promo code|partner\b"
+    ),
     "sale": _pattern(r"покупайте|купи(?:те)?\b|покупай|закаж[иі]|замовляй|замовте|buy\b|order now|purchase\b"),
     "product": _pattern(r"продвижен|раскрут|підписник|подписчик|реклам[уы]|просмотр|followers|promotion|кур[с]|трафик"),
-    "exchange": _pattern(r"за подписку|за підписку|за регистрацию|за реєстрацію|при регистрац|за переход|for joining|for subscribing|on sign.?up|перв[а-я]{2,3} депозит|first deposit"),
+    "exchange": _pattern(
+        r"за подписку|за підписку|за регистрацию|за реєстрацію|при регистрац|за переход|for joining|for subscribing|on sign.?up|перв[а-я]{2,3} депозит|first deposit"
+    ),
     "giveaway": _pattern(r"разыгрыва|розігру|розыгрыш|розіграш|выиграй|виграй|разда[её]|розда[єе]|giveaway|win\b"),
     "urgent": _pattern(r"срочно|успей|только сегодня|прямо сейчас|встигни|лише сьогодні|hurry|today only|right now"),
-    "disclosure": _pattern(r"#(?:реклама|ad|sponsored)\b|на правах рекламы|реклама[.:]|sponsored by|рекламная интеграция"),
+    "disclosure": _pattern(
+        r"#(?:реклама|ad|sponsored)\b|на правах рекламы|реклама[.:]|sponsored by|рекламная интеграция"
+    ),
     "erid": _pattern(r"erid[:= ]{1,4}[a-z0-9]{5,}"),
-    "service": _pattern(r"начислен|активирован|зачислен|истекает|закончилась|для доступа|правила|подтверд|капч|captcha|баланс|подписка заканч|subscription expires|уведомлен|сповіщен|notifications|успешно|модерац|welcome|добро пожаловать"),
+    "service": _pattern(
+        r"начислен|активирован|зачислен|истекает|закончилась|для доступа|правила|подтверд|капч|captcha|баланс|подписка заканч|subscription expires|уведомлен|сповіщен|notifications|успешно|модерац|welcome|добро пожаловать"
+    ),
     "game": _pattern(r"игр[аыеоу]|игров|гра\b|гри\b|монет|ежедневн|раунд|побед|daily bonus|coins|game\b|щоденний"),
-    "info": _pattern(r"результат[ыи] поиск|результати пошуку|search results|погод|статистик|прогноз|музык|music\b|трек|weather|новости"),
+    "info": _pattern(
+        r"результат[ыи] поиск|результати пошуку|search results|погод|статистик|прогноз|музык|music\b|трек|weather|новости"
+    ),
     "support": _pattern(r"поддержк|документац|настройк|меню|support|settings|documentation|підтримк|налаштуван"),
-    "reported": _pattern(r"найдено по запросу|результат[ыи] поиск|результати пошуку|search results|цитата|пример рекламы|example of an ad"),
-    "warning": _pattern(r"никогда не|ни в коем случае|не регистрируй|не подписывай|не покупай|не забирай|не играй|мошенн|осторож|опасн|обман|развод|не (?:переход|жми|вер|подпиш|нажим)|шахра|обереж|scam|beware|warning|fraud|do not|don.t click"),
+    "reported": _pattern(
+        r"найдено по запросу|результат[ыи] поиск|результати пошуку|search results|цитата|пример рекламы|example of an ad"
+    ),
+    "warning": _pattern(
+        r"никогда не|ни в коем случае|не регистрируй|не подписывай|не покупай|не забирай|не играй|мошенн|осторож|опасн|обман|развод|не (?:переход|жми|вер|подпиш|нажим)|шахра|обереж|scam|beware|warning|fraud|do not|don.t click"
+    ),
 }
 MONEY = re.compile(r"\d[\d ,.]{0,12}(?:%|₽|руб|грн|₴|\$|usd|btc|ton\b|usdt|доллар)|[$€]\d")
-LINK = re.compile(r"(?:https?://|tg://|t\.me/|www\.|(?<!\w)@[\w]{3}|\b[\w-]{1,63}\.[a-z]{2,12}\b)\S{0,2048}", re.I)
+LINK = re.compile(
+    r"(?:https?://|tg://|t\.me/|www\.|(?<!\w)@[\w]{3}|\b[\w-]{1,63}\.[a-z]{2,12}\b)\S{0,2048}", re.IGNORECASE
+)
 SPACED = re.compile(r"(?<!\w)(?:\w[ ._*·|/-]{1,3}){3,63}\w(?!\w)")
 RUN = re.compile(r"([^\W\d_])\1{2,}")
 WORD = re.compile(r"[\w@]+")
-LOOK = str.maketrans("aceopxykmtbhі03@","асеорхукмтвніоза")
-LATIN = str.maketrans("асеорхукі015","aceopxykiols")
+LOOK = str.maketrans("aceopxykmtbhі03@", "асеорхукмтвніоза")
+LATIN = str.maketrans("асеорхукі015", "aceopxykiols")
 CYR = re.compile("[а-яіїє]")
 
 
@@ -114,24 +145,46 @@ def _evaluate(raw, button, urls, context, level, observe):
     gambling = casino and (action or ("praise" in s and reward))
     giveaway = "giveaway" in s and reward and (project or "exchange" in s or action)
     disclosure = "disclosure" in s and ("erid" in s or action and (reward or project))
-    intent = (gambling or income or sales or pitch or giveaway or disclosure
-              or (promo and action) or ("exchange" in s and reward and (action or project)))
+    intent = (
+        gambling
+        or income
+        or sales
+        or pitch
+        or giveaway
+        or disclosure
+        or (promo and action)
+        or ("exchange" in s and reward and (action or project))
+    )
     features = {
-        "cta": action, "project": project and (action or giveaway or "exchange" in s),
-        "gaming_offer": gambling, "income": income, "commerce": sales,
-        "reward": reward, "partner": promo, "giveaway": giveaway or ("free" in s and reward and "exchange" in s),
-        "incentive": "exchange" in s or (casino and "praise" in s) or "easy" in s
-                     or (pitch and "praise" in s) or ("product" in s and sales),
+        "cta": action,
+        "project": project and (action or giveaway or "exchange" in s),
+        "gaming_offer": gambling,
+        "income": income,
+        "commerce": sales,
+        "reward": reward,
+        "partner": promo,
+        "giveaway": giveaway or ("free" in s and reward and "exchange" in s),
+        "incentive": "exchange" in s
+        or (casino and "praise" in s)
+        or "easy" in s
+        or (pitch and "praise" in s)
+        or ("product" in s and sales),
         "registration": "signup" in s and (casino or promo or reward),
-        "disclosure": disclosure, "erid": disclosure and "erid" in s, "link": bool(links), "urgent": "urgent" in s,
+        "disclosure": disclosure,
+        "erid": disclosure and "erid" in s,
+        "link": bool(links),
+        "urgent": "urgent" in s,
         "masked": bool(s - direct) and intent,
-        "button": bool(button and _signals(_fold(_clean(LINK.sub(" ", button)))) &
-                       {"subscribe", "visit", "signup", "sale", "claim", "giveaway"}),
+        "button": bool(
+            button
+            and _signals(_fold(_clean(LINK.sub(" ", button))))
+            & {"subscribe", "visit", "signup", "sale", "claim", "giveaway"}
+        ),
     }
     matched = [k for k, present in features.items() if present]
     negative = context | (s & {"warning", "game", "service", "info", "support"})
     if negative:
-        matched.append(min(sorted(negative), key=WEIGHTS.get))
+        matched.append(min(sorted(negative), key=WEIGHTS.__getitem__))
     score = max(0, min(100, sum(WEIGHTS[k] for k in matched)))
     threshold = max(THRESHOLDS[level], MIXED_MIN if negative else 0)
     # Цитирование даже целого объявления в выдаче поиска не является интеграцией.
@@ -164,8 +217,7 @@ def classify(message: Message, level: int = 0, observe: bool = False) -> Decisio
                 urls.append(entity.extract_from(body))
     # Не объединяем призыв одной кнопки с адресом другой. Ограничиваем расстояние
     # между признаками в длинных постах, сохраняя перекрытие на границах.
-    results = [_evaluate(raw[i:i+480], "", urls, context, level, observe)
-               for i in range(0, max(1, len(raw)), 320)]
+    results = [_evaluate(raw[i : i + 480], "", urls, context, level, observe) for i in range(0, max(1, len(raw)), 320)]
     for b in _buttons(message.reply_markup):
         url = b.url or (b.login_url and b.login_url.url) or (b.web_app and b.web_app.url)
         results.append(_evaluate(raw[-480:], b.text, urls + ([url] if url else []), context, level, observe))

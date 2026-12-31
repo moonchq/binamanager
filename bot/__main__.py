@@ -9,22 +9,38 @@ import logging
 import shutil
 import sys
 
-from aiogram import Bot, Dispatcher
+from aiogram import Bot, Dispatcher, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import ErrorEvent
-from aiogram.types import BotCommandScopeAllGroupChats, BotCommandScopeAllPrivateChats
+from aiogram.types import BotCommandScopeAllGroupChats, BotCommandScopeAllPrivateChats, ErrorEvent
 
+from . import texts
+from .backup import db_path
 from .commands import GROUP_BOT_COMMANDS, PRIVATE_BOT_COMMANDS
 from .config import load_config
 from .context import build_context
 from .database import create_engine, make_sessionmaker, optimize
-from . import texts
-from .backup import db_path
-from .handlers import (admin_menu, captcha, group, inline, luna, members, mention_all, moderation,
-                       multibots, punishment_panel,
-                       owner_panel, panel, perms, private, reports, selfcare, service)
+from .handlers import (
+    admin_menu,
+    captcha,
+    commands,
+    group,
+    inline,
+    luna,
+    members,
+    mention_all,
+    moderation,
+    multibots,
+    owner_panel,
+    panel,
+    perms,
+    private,
+    punishment_panel,
+    reports,
+    selfcare,
+    service,
+)
 from .help_docs import SECTIONS
 from .repository import Repository
 from .services.multibots import MultiBotManager
@@ -43,13 +59,21 @@ POLL_CONCURRENCY = 200
 async def on_error(event: ErrorEvent) -> bool:
     """Ошибки Telegram, которые не должны прерывать работу и засорять лог."""
     exc = event.exception
+    from .handlers.common import StaleGroupError
+
+    if isinstance(exc, StaleGroupError):
+        if cb := event.update.callback_query:
+            await cb.answer("Группа отключена. Откройте настройки заново.", show_alert=True)
+        elif message := event.update.message:
+            await message.answer("Группа отключена. Откройте /setup заново.")
+        return True
     if isinstance(exc, TelegramBadRequest) and "query is too old" in exc.message.lower():
         log.info("Пропущено устаревшее нажатие кнопки")
         return True
     if isinstance(exc, TelegramForbiddenError):
-        log.info("Telegram отказал в доступе: %s", exc.message)
+        log.info("event=telegram_forbidden update_id=%s", event.update.update_id)
         return True
-    log.error("Ошибка при обработке обновления", exc_info=exc)
+    log.error("event=update_failed update_id=%s error_code=%s", event.update.update_id, type(exc).__name__)
     return True
 
 
@@ -78,10 +102,24 @@ async def _configure_bot(bot: Bot) -> None:
 
 def _module_routers():
     return (
-        service.router, luna.router, selfcare.router, perms.router, mention_all.router, moderation.router,
-        admin_menu.router, owner_panel.router, multibots.router, group.router, private.router,
-        punishment_panel.router, panel.router,
-        reports.router, captcha.router, members.router, inline.router,
+        service.router,
+        luna.router,
+        selfcare.router,
+        perms.router,
+        mention_all.router,
+        moderation.router,
+        admin_menu.router,
+        owner_panel.router,
+        multibots.router,
+        commands.router,
+        group.router,
+        private.router,
+        punishment_panel.router,
+        panel.router,
+        reports.router,
+        captcha.router,
+        members.router,
+        inline.router,
     )
 
 
@@ -103,10 +141,33 @@ def _clone_routers():
 
 
 def build_dispatcher(clone_routers: bool = False) -> Dispatcher:
+
+    async def once(handler, event, data):
+        # Повторный платёж проверяется по charge_id в самой транзакции.
+        if event.pre_checkout_query or (event.message and event.message.successful_payment):
+            return await handler(event, data)
+        if "app" not in data:
+            return await handler(event, data)
+        seen = data["app"].updates
+        key = (data["bot"].id, event.update_id)
+        if seen.get(key):
+            return
+        seen.set(key, True, 3600)
+        return await handler(event, data)
+
     dp = Dispatcher(storage=MemoryStorage())
+    dp.update.outer_middleware(once)
     # service («пинг») и moderation раньше group: команды до общей проверки сообщений.
     dp.include_routers(*(_clone_routers() if clone_routers else _module_routers()))
+    fallback = Router(name="stale")
+
+    @fallback.callback_query()
+    async def stale_button(cb):
+        await cb.answer("Этот экран устарел. Откройте меню заново.", show_alert=True)
+
+    dp.include_router(fallback)
     dp.message.outer_middleware(moderation.bot_ads)
+    dp.message.outer_middleware(commands.normalize)
     dp.edited_message.outer_middleware(moderation.bot_ads)
     dp.errors.register(on_error)
     return dp
@@ -131,9 +192,7 @@ def _freeze_startup_objects() -> bool:
 
 async def main() -> None:
     cfg = load_config()
-    logging.basicConfig(
-        level=cfg.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
-    )
+    logging.basicConfig(level=cfg.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("aiogram.event").setLevel(logging.WARNING)
 
     engine = await create_engine(cfg.database_url)
@@ -143,8 +202,7 @@ async def main() -> None:
     bot.session.middleware(RateLimitMiddleware(cfg.api_rps))
     me = await bot.get_me()
     gw = AiogramGateway(bot, me.id, me.username or "")
-    app = build_context(repo, gw, cfg.sub_cache_ttl, cfg.sub_negative_ttl, cfg.owner_ids,
-                        dev_id=cfg.dev_id)
+    app = build_context(repo, gw, cfg.sub_cache_ttl, cfg.sub_negative_ttl, cfg.owner_ids, dev_id=cfg.dev_id)
     if cfg.openai_api_key:
         app.vision = VisionModerator(cfg.openai_api_key, cfg.vision_model, cfg.nsfw_threshold)
         app.guard.vision = app.vision
@@ -164,6 +222,8 @@ async def main() -> None:
         log.info("Расшифровка голосовых: %s", cfg.stt_model)
 
     app.db_path = db_path(cfg.database_url)
+    if cfg.database_url.startswith("postgresql+asyncpg://"):
+        app.postgres_url = cfg.database_url
     dp = build_dispatcher()
 
     # Мультиботы: один процесс обслуживает основной и персональные боты.
@@ -171,8 +231,13 @@ async def main() -> None:
     # в контексте персонального бота dev_id намеренно не передаётся.
     def _context_for(gw):
         return build_context(
-            repo, gw, cfg.sub_cache_ttl, cfg.sub_negative_ttl,
-            cfg.owner_ids, vision=app.vision, dev_id=None,
+            repo,
+            gw,
+            cfg.sub_cache_ttl,
+            cfg.sub_negative_ttl,
+            cfg.owner_ids,
+            vision=app.vision,
+            dev_id=None,
         )
 
     app.main_bot_id = me.id
@@ -181,8 +246,13 @@ async def main() -> None:
         await app.gw.send_message(owner_id, text)
 
     app.multibots = MultiBotManager(
-        repo, app.cipher, _context_for, lambda: build_dispatcher(clone_routers=True),
-        main_bot_id=me.id, api_rps=cfg.api_rps, notify=_notify_owner,
+        repo,
+        app.cipher,
+        _context_for,
+        lambda: build_dispatcher(clone_routers=True),
+        main_bot_id=me.id,
+        api_rps=cfg.api_rps,
+        notify=_notify_owner,
     )
     await app.multibots.start_all()
 
@@ -192,14 +262,12 @@ async def main() -> None:
     try:
         # Обновления обрабатываются параллельно, но не больше POLL_CONCURRENCY
         # сразу: при налёте спамеров очередь не съест память сервера.
-        await dp.start_polling(
-            bot, app=app, allowed_updates=allowed, tasks_concurrency_limit=POLL_CONCURRENCY
-        )
+        await dp.start_polling(bot, app=app, allowed_updates=allowed, tasks_concurrency_limit=POLL_CONCURRENCY)
     finally:
         if app.multibots is not None:
             try:
                 await app.multibots.stop_all()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 log.exception("Остановка персональных ботов")
         await app.tidy.close()
         if app.speech is not None:

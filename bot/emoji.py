@@ -18,7 +18,7 @@ from dataclasses import dataclass
 @dataclass(frozen=True, slots=True)
 class Emoji:
     char: str  # обычный эмодзи-заменитель
-    id: str    # custom_emoji_id
+    id: str  # custom_emoji_id
 
     def __str__(self) -> str:
         return f'<tg-emoji emoji-id="{self.id}">{self.char}</tg-emoji>'
@@ -53,4 +53,3 @@ CHECKLIST = Emoji("✅", "6026228223145154159")
 STOP = Emoji("🛑", "6028583295447472629")
 CLOCK = Emoji("⏰", "6035297458907519073")
 MIC = Emoji("🎙", "6019556794609703723")
-

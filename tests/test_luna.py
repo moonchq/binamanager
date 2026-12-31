@@ -27,8 +27,11 @@ def _edited(method: EditMessageText) -> str:
 def _checkout(user_id: int, payload: str, amount: int = 50) -> dict:
     return {
         "pre_checkout_query": PreCheckoutQuery(
-            id="pc-1", from_user=User(id=user_id, is_bot=False, first_name="u"),
-            currency="XTR", total_amount=amount, invoice_payload=payload,
+            id="pc-1",
+            from_user=User(id=user_id, is_bot=False, first_name="u"),
+            currency="XTR",
+            total_amount=amount,
+            invoice_payload=payload,
         )
     }
 
@@ -36,18 +39,23 @@ def _checkout(user_id: int, payload: str, amount: int = 50) -> dict:
 def _payment(user_id: int, payload: str, charge: str, amount: int = 50) -> dict:
     return {
         "message": Message(
-            message_id=801, date=dt.datetime.now(), chat=Chat(id=user_id, type="private"),
+            message_id=801,
+            date=dt.datetime.now(),
+            chat=Chat(id=user_id, type="private"),
             from_user=User(id=user_id, is_bot=False, first_name="u"),
             successful_payment=SuccessfulPayment(
-                currency="XTR", total_amount=amount, invoice_payload=payload,
-                telegram_payment_charge_id=charge, provider_payment_charge_id="prov-1",
+                currency="XTR",
+                total_amount=amount,
+                invoice_payload=payload,
+                telegram_payment_charge_id=charge,
+                provider_payment_charge_id="prov-1",
             ),
         )
     }
 
 
 async def test_profile_has_no_economy_buttons_but_buy_opens_luna(world):
-    session, app, feed, message = world
+    session, _app, feed, message = world
     await feed(message(USER, USER, "/me"))
     profile = session.of(SendRichMessage)[-1]
     assert "luna:home" not in _datas(profile.reply_markup)
@@ -60,7 +68,7 @@ async def test_profile_has_no_economy_buttons_but_buy_opens_luna(world):
 
 
 async def test_luna_home_and_history_are_private(world):
-    session, app, feed, message = world
+    session, _app, feed, _message = world
     await feed(_cb(USER, "luna:home"))
     assert "Баланс" in _edited(session.of(EditMessageText)[-1])
     await feed(_cb(USER, "luna:history"))
@@ -68,14 +76,14 @@ async def test_luna_home_and_history_are_private(world):
 
 
 async def test_luna_home_in_group_is_denied(world):
-    session, app, feed, message = world
+    session, _app, feed, _message = world
     await feed(_cb(USER, "luna:home", chat_id=GROUP, chat_type="supergroup"))
     answers = session.of(AnswerCallbackQuery)
     assert answers and answers[-1].show_alert and "в личке" in answers[-1].text
 
 
 async def test_luna_pay_opens_stars_invoice(world):
-    session, app, feed, message = world
+    session, _app, feed, _message = world
     await feed(_cb(USER, "luna:pay:100"))
     invoice = session.of(SendInvoice)[-1]
     assert invoice.currency == "XTR"
@@ -86,14 +94,14 @@ async def test_luna_pay_opens_stars_invoice(world):
 
 
 async def test_luna_unknown_pack_is_rejected(world):
-    session, app, feed, message = world
+    session, _app, feed, _message = world
     await feed(_cb(USER, "luna:pay:999999"))
     assert session.of(SendInvoice) == []
     assert session.of(AnswerCallbackQuery)[-1].show_alert
 
 
 async def test_checkout_validated(world):
-    session, app, feed, message = world
+    session, _app, feed, _message = world
     await feed(_checkout(USER, luna.make_payload(USER, 100)))
     assert session.of(AnswerPreCheckoutQuery)[-1].ok is True
     await feed(_checkout(USER + 1, luna.make_payload(USER, 100)))
@@ -103,7 +111,7 @@ async def test_checkout_validated(world):
 
 
 async def test_payment_credits_once(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     payload = luna.make_payload(USER, 100)
     await feed(_payment(USER, payload, "charge-1"))
     assert await app.repo.luna_balance(USER) == 100
@@ -117,7 +125,25 @@ async def test_payment_credits_once(world):
 
 
 async def test_payment_with_foreign_payload_is_ignored(world):
-    session, app, feed, message = world
+    _session, app, feed, _message = world
     await feed(_payment(USER + 1, luna.make_payload(USER, 100), "charge-2"))
     assert await app.repo.luna_balance(USER) == 0
     assert await app.repo.luna_balance(USER + 1) == 0
+
+
+async def test_payment_rejects_wrong_price_or_currency(world):
+    session, app, feed, _ = world
+    payload = luna.make_payload(USER, 100)
+    for amount, currency in ((49, "XTR"), (51, "XTR"), (50, "USD")):
+        checkout = _checkout(USER, payload, amount)
+        checkout["pre_checkout_query"] = checkout["pre_checkout_query"].model_copy(update={"currency": currency})
+        await feed(checkout)
+        assert not session.of(AnswerPreCheckoutQuery)[-1].ok
+        payment = _payment(USER, payload, "invalid", amount)
+        payment["message"] = payment["message"].model_copy(
+            update={
+                "successful_payment": payment["message"].successful_payment.model_copy(update={"currency": currency})
+            }
+        )
+        await feed(payment)
+        assert await app.repo.luna_balance(USER) == 0

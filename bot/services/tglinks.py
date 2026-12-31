@@ -77,21 +77,20 @@ class LinkInspector:
     async def inspect(self, key: str) -> TgTarget | None:
         cached = self._cache.get(key.lower())
         if cached is not None:
-            return cached or None
+            return cached if isinstance(cached, TgTarget) else None
         target = await self._fetch(key)
         self._cache.set(key.lower(), target or False, OK_TTL if target else FAIL_TTL)
         return target
 
     async def _fetch(self, key: str) -> TgTarget | None:
         if self._session is None or self._session.closed:
-            self._session = aiohttp.ClientSession(trust_env=True, timeout=TIMEOUT,
-                                                  headers={"Accept-Language": "en"})
+            self._session = aiohttp.ClientSession(trust_env=True, timeout=TIMEOUT, headers={"Accept-Language": "en"})
         try:
             async with self._limit, self._session.get(f"https://t.me/{key}") as resp:
                 if resp.status != 200:
                     return None
                 return parse_page(key, await resp.text())
-        except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+        except (TimeoutError, aiohttp.ClientError) as e:
             log.info("t.me/%s: %s", key, e)
             return None
 

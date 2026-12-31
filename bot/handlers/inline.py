@@ -11,6 +11,7 @@ from aiogram.types import (
     InlineQuery,
     InlineQueryResultArticle,
     InputTextMessageContent,
+    LinkPreviewOptions,
 )
 
 from .. import emoji as ce
@@ -27,16 +28,23 @@ def _article(section: help_docs.Section, guide_url: str | None) -> InlineQueryRe
     text = f"<b>{esc(section.title)}</b>\n<i>{esc(section.summary)}</i>\n\n{body}"
     markup = None
     if guide_url:
-        markup = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text=texts.INLINE_DETAILS_BUTTON, url=f"{guide_url}#{quote(anchor(section.title))}",
-                                 icon_custom_emoji_id=ce.LIST.id)
-        ]])
+        markup = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [
+                    InlineKeyboardButton(
+                        text=texts.INLINE_DETAILS_BUTTON,
+                        url=f"{guide_url}#{quote(anchor(section.title))}",
+                        icon_custom_emoji_id=ce.LIST.id,
+                    )
+                ]
+            ]
+        )
     return InlineQueryResultArticle(
         id=section.key,
         title=section.title,
         description=section.summary,
         input_message_content=InputTextMessageContent(
-            message_text=text, parse_mode="HTML", link_preview_options={"is_disabled": True}
+            message_text=text, parse_mode="HTML", link_preview_options=LinkPreviewOptions(is_disabled=True)
         ),
         reply_markup=markup,
     )

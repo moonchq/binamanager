@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import time
 
 from aiogram.methods import (
@@ -13,14 +14,13 @@ from aiogram.methods import (
     SendRichMessage,
 )
 from aiogram.types import CallbackQuery, Chat, Message, User
-import datetime as dt
 
 from bot import texts
 from bot.services.moderation import parse
 from bot.services.ranks import Rank, can_act_on, can_assign, parse_rank
 
-from .test_e2e import ADMIN, BOT_ID, CHANNEL, GROUP, USER
 from . import test_e2e
+from .test_e2e import ADMIN, BOT_ID, CHANNEL, GROUP, USER
 from .test_moderation import _ephemeral, _group_msg, _replies, _victim_message
 
 world = test_e2e.world
@@ -48,9 +48,19 @@ def _group_texts(session) -> list[str]:
 # ---------- разбор сроков ----------
 def test_bare_number_is_hours_and_units():
     cases = {
-        "мут": None, "мут 30": 30 * 3600, "мут 30м": 1800, "мут 30 м": 1800, "мут 30мин": 1800,
-        "мут 30 мин": 1800, "мут 30минут": 1800, "мут 30 минут": 1800, "мут 2д": 172800,
-        "мут 2 дня": 172800, "мут 2дней": 172800, "мут 1 неделя": 604800, "бан навсегда": 0,
+        "мут": None,
+        "мут 30": 30 * 3600,
+        "мут 30м": 1800,
+        "мут 30 м": 1800,
+        "мут 30мин": 1800,
+        "мут 30 мин": 1800,
+        "мут 30минут": 1800,
+        "мут 30 минут": 1800,
+        "мут 2д": 172800,
+        "мут 2 дня": 172800,
+        "мут 2дней": 172800,
+        "мут 1 неделя": 604800,
+        "бан навсегда": 0,
     }
     for text, seconds in cases.items():
         assert parse(text, "bot").duration == seconds, text
@@ -75,40 +85,40 @@ def test_rank_rules():
 
 # ---------- мут/бан по умолчанию ----------
 async def test_mute_default_is_one_hour_and_number_is_hours(world):
-    session, app, feed, message = world
+    session, _app, feed, _message = world
     before = int(time.time())
     await feed(_group_msg(ADMIN, "мут", 400, reply=_victim_message()))
     assert before + 3500 <= _until(session.of(RestrictChatMember)[-1]) <= before + 3700
     await feed(_group_msg(ADMIN, "мут 30", 401, reply=_victim_message()))
     assert before + 30 * 3600 - 100 <= _until(session.of(RestrictChatMember)[-1]) <= before + 30 * 3600 + 100
-    assert "замьючен на 30 часов" in _group_texts(session)[-1]
+    assert "ограничен на 30 часов" in _group_texts(session)[-1]
 
 
 async def test_ban_default_forever(world):
-    session, app, feed, message = world
+    session, _app, feed, _message = world
     await feed(_group_msg(ADMIN, "бан", 402, reply=_victim_message()))
     call = session.of(BanChatMember)[-1]
     assert call.until_date in (None, 0)
-    assert "забанен навсегда" in _group_texts(session)[-1]
+    assert "заблокирован навсегда" in _group_texts(session)[-1]
 
 
 # ---------- подсказки ----------
 async def test_hint_is_public_and_shows_rank(world):
-    session, app, feed, message = world
+    session, _app, feed, _message = world
     await feed(_group_msg(ADMIN, "мут?", 403))
     text = _answer(session)
     assert "1 час" in text and "Владелец" in text and session.of(RestrictChatMember) == []
 
 
 async def test_hint_for_regular_user(world):
-    session, app, feed, message = world
+    session, _app, feed, _message = world
     await feed(_group_msg(USER, "бан?", 404))
     text = _answer(session)
     assert "Участник" in text and "пока нет" in text
 
 
 async def test_hint_in_private(world):
-    session, app, feed, message = world
+    session, _app, feed, message = world
     await feed(message(USER, USER, "варн?"))
     rich = session.of(SendRichMessage)[-1]
     assert "Предупреждения" in rich.rich_message.html
@@ -116,7 +126,7 @@ async def test_hint_in_private(world):
 
 # ---------- ранги ----------
 async def test_moderator_without_telegram_rights(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     await feed(_group_msg(ADMIN, "назначить модератор", 410, reply=_victim_message(user_id=MOD)))
     assert await app.ranks.of(GROUP, MOD) == Rank.MODERATOR
     assert "теперь модератор" in _group_texts(session)[-1]
@@ -138,7 +148,7 @@ async def test_moderator_without_telegram_rights(world):
 
 
 async def test_rank_hierarchy(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     await app.repo.set_rank(GROUP, HEAD, Rank.HEAD, ADMIN)
     await app.repo.set_rank(GROUP, MOD, Rank.ADMIN, ADMIN)
     # главный не может назначить главного и не может тронуть владельца
@@ -163,7 +173,7 @@ async def test_rank_hierarchy(world):
 
 
 async def test_telegram_admin_is_admin_rank_and_panel_needs_deputy(world):
-    session, app, feed, message = world
+    session, app, _feed, _message = world
     session.statuses[(GROUP, TGADMIN)] = "administrator"
     assert await app.ranks.of(GROUP, TGADMIN) == Rank.ADMIN
     assert not await app.ranks.allowed(GROUP, TGADMIN, "settings")
@@ -174,7 +184,7 @@ async def test_telegram_admin_is_admin_rank_and_panel_needs_deputy(world):
 
 
 async def test_staff_and_rank_info(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     await app.repo.set_rank(GROUP, MOD, Rank.MODERATOR, ADMIN, name="Петя")
     await feed(_group_msg(USER, "ранги", 430))
     text = _answer(session)
@@ -189,19 +199,19 @@ async def test_staff_and_rank_info(world):
 
 # ---------- варны ----------
 async def test_warns_reach_limit_and_mute_for_a_day(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     for i in range(2):
         await feed(_group_msg(ADMIN, f"варн спам{i}", 440 + i, reply=_victim_message()))
     assert "2/3" in _group_texts(session)[-1] and session.of(RestrictChatMember) == []
     before = int(time.time())
     await feed(_group_msg(ADMIN, "пред", 443, reply=_victim_message()))
     assert before + 86300 <= _until(session.of(RestrictChatMember)[-1]) <= before + 86500
-    assert "замьючен на 1 день" in _group_texts(session)[-1]
+    assert "ограничен на 1 день" in _group_texts(session)[-1]
     assert await app.repo.active_warns(GROUP, USER, 0) == []
 
 
 async def test_warn_ban_preset_and_unwarn(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     await app.repo.update_group(GROUP, warn_limit=2, warn_mute_minutes=0)
     await feed(_group_msg(ADMIN, "варн", 450, reply=_victim_message()))
     await feed(_group_msg(ADMIN, "снять варн", 451, reply=_victim_message()))
@@ -209,11 +219,11 @@ async def test_warn_ban_preset_and_unwarn(world):
     await feed(_group_msg(ADMIN, "варн", 452, reply=_victim_message()))
     await feed(_group_msg(ADMIN, "варн", 453, reply=_victim_message()))
     assert session.of(BanChatMember)[-1].user_id == USER
-    assert "забанен навсегда" in _group_texts(session)[-1]
+    assert "заблокирован навсегда" in _group_texts(session)[-1]
 
 
 async def test_user_sees_own_warns(world):
-    session, app, feed, message = world
+    session, _app, feed, _message = world
     await feed(_group_msg(ADMIN, "варн оффтоп", 455, reply=_victim_message()))
     await feed(_group_msg(USER, "варны", 456))
     assert "1/3" in _answer(session) and "оффтоп" in _answer(session)
@@ -221,7 +231,7 @@ async def test_user_sees_own_warns(world):
 
 # ---------- жалобы и журнал ----------
 async def test_report_goes_to_staff_and_button_mutes(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     await app.repo.update_group(GROUP, log_chat_id=LOGCHAN)
     await app.repo.set_rank(GROUP, MOD, Rank.MODERATOR, ADMIN, name="Петя")
     await app.repo.mark_started(MOD)
@@ -239,7 +249,9 @@ async def test_report_goes_to_staff_and_button_mutes(world):
     assert "уже пожаловались" in _ephemeral(session)[-1].text
 
     cb = CallbackQuery(
-        id="1", chat_instance="x", data=f"rp:{GROUP}:{USER}:150:m",
+        id="1",
+        chat_instance="x",
+        data=f"rp:{GROUP}:{USER}:150:m",
         from_user=User(id=MOD, is_bot=False, first_name="Петя"),
         message=Message(message_id=900, date=dt.datetime.now(), chat=Chat(id=MOD, type="private"), text="Жалоба"),
     )
@@ -247,17 +259,17 @@ async def test_report_goes_to_staff_and_button_mutes(world):
     assert session.of(RestrictChatMember)[-1].user_id == USER
     assert (GROUP, 150) in {(d.chat_id, d.message_id) for d in session.of(DeleteMessage)}
     edits = session.of(EditMessageText)
-    assert len(edits) == 2 and all("замьючен на 1 час" in e.text for e in edits)
+    assert len(edits) == 2 and all("ограничен на 1 час" in e.text for e in edits)
 
 
 async def test_report_needs_reply(world):
-    session, app, feed, message = world
+    session, _app, feed, _message = world
     await feed(_group_msg(USER, "/report", 470))
     assert "Ответьте" in _ephemeral(session)[-1].text
 
 
 async def test_journal_records_actions(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     await app.repo.update_group(GROUP, log_chat_id=LOGCHAN)
     await feed(_group_msg(ADMIN, "бан 7д реклама", 480, reply=_victim_message()))
     entry = [m for m in session.of(SendMessage) if m.chat_id == LOGCHAN][-1].text
@@ -265,8 +277,9 @@ async def test_journal_records_actions(world):
 
 
 async def test_connecting_admin_becomes_deputy(world):
-    session, app, feed, message = world
+    session, app, _feed, _message = world
     from bot.handlers.common import connect_group
+
     new_group = -100333
     session.statuses[(new_group, TGADMIN)] = "administrator"
     await connect_group(app, new_group, "Новая", TGADMIN, "Аня")
@@ -274,10 +287,9 @@ async def test_connecting_admin_becomes_deputy(world):
     assert BOT_ID  # бот не получает ранг
 
 
-
 async def test_rank_word_assigns_rank(world):
     """«ранг модератор» ответом назначает ранг, а не показывает чужой ранг."""
-    session, app, feed, message = world
+    session, app, feed, _message = world
     await feed(_group_msg(ADMIN, "ранг модератор", 450, reply=_victim_message(user_id=MOD)))
     assert await app.ranks.of(GROUP, MOD, fresh=True) == Rank.MODERATOR
     assert "теперь модератор" in _group_texts(session)[-1]
@@ -287,7 +299,7 @@ async def test_rank_word_assigns_rank(world):
 
 
 async def test_member_promote_gets_explanation(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     await feed(_group_msg(USER, "назначить модератор", 452, reply=_victim_message(user_id=MOD)))
     assert await app.ranks.of(GROUP, MOD, fresh=True) == Rank.NONE
     assert "Администратор" in _answer(session)
@@ -295,7 +307,7 @@ async def test_member_promote_gets_explanation(world):
 
 async def test_rank_by_number_and_step(world):
     """«повысить 2», «повысить» на ступень, «понизить» на ступень, «ст админ»."""
-    session, app, feed, message = world
+    session, app, feed, _message = world
     await feed(_group_msg(ADMIN, "повысить 2", 460, reply=_victim_message(user_id=MOD)))
     assert await app.ranks.of(GROUP, MOD, fresh=True) == Rank.ADMIN
     await feed(_group_msg(ADMIN, "повысить", 461, reply=_victim_message(user_id=MOD)))
@@ -323,7 +335,7 @@ def test_parse_rank_numbers():
 
 
 async def test_error_reply_is_public_and_addressed(world):
-    session, app, feed, message = world
+    session, _app, feed, _message = world
     await feed(_group_msg(USER, "назначить модератор", 467, reply=_victim_message(user_id=MOD)))
     text = _answer(session)
     assert "эта команда доступна" in text and str(USER) in text
@@ -331,8 +343,9 @@ async def test_error_reply_is_public_and_addressed(world):
 
 # ---------- банлист и амнистия ----------
 async def test_banlist_and_amnesty(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     from aiogram.methods import UnbanChatMember
+
     await feed(_group_msg(ADMIN, "бан 2д спам", 480, reply=_victim_message(user_id=USER)))
     await feed(_group_msg(ADMIN, "бан", 481, reply=_victim_message(user_id=MOD)))
     bans = await app.repo.active_bans(GROUP)
@@ -350,43 +363,71 @@ async def test_banlist_and_amnesty(world):
     # амнистия: подтверждение, чужое нажатие не работает
     await feed(_group_msg(ADMIN, "амнистия", 485))
     assert "Разбанить всех из банлиста (1)" in _answer(session)
+    confirm = session.of(SendMessage)[-1].reply_markup.inline_keyboard[0][0].callback_data
+
     def press(uid, data):
-        return {"callback_query": CallbackQuery(
-            id=f"c{uid}{data}", from_user=User(id=uid, is_bot=False, first_name="x"), chat_instance="ci", data=data,
-            message=Message(message_id=999, date=dt.datetime.now(), chat=Chat(id=GROUP, type="supergroup", title="Группа"),
-                            text="?"))}
-    await feed(press(USER, f"am:{ADMIN}:y"))
+        return {
+            "callback_query": CallbackQuery(
+                id=f"c{uid}{data}",
+                from_user=User(id=uid, is_bot=False, first_name="x"),
+                chat_instance="ci",
+                data=data,
+                message=Message(
+                    message_id=999,
+                    date=dt.datetime.now(),
+                    chat=Chat(id=GROUP, type="supergroup", title="Группа"),
+                    text="?",
+                ),
+            )
+        }
+
+    await feed(press(USER, confirm))
     assert len(await app.repo.active_bans(GROUP)) == 1
     unbans = len(session.of(UnbanChatMember))
-    await feed(press(ADMIN, f"am:{ADMIN}:y"))
+    await feed(press(ADMIN, confirm))
     assert await app.repo.active_bans(GROUP) == []
     assert len(session.of(UnbanChatMember)) == unbans + 1
     assert "Амнистия: разбанено 1" in _replies(session)[-1]
 
 
 async def test_amnesty_needs_head(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     await app.repo.set_rank(GROUP, MOD, Rank.ADMIN, ADMIN)
     await feed(_group_msg(MOD, "амнистия", 490))
     assert "Главный" in _answer(session) or "главный" in _answer(session).lower()
 
 
 async def test_manual_ban_in_telegram_goes_to_banlist(world):
-    from aiogram.types import ChatMemberBanned, ChatMemberMember, ChatMemberLeft, ChatMemberUpdated
-    session, app, feed, message = world
+    from aiogram.types import ChatMemberBanned, ChatMemberLeft, ChatMemberMember, ChatMemberUpdated
+
+    _session, app, feed, _message = world
     victim = User(id=USER, is_bot=False, first_name="Вася")
     admin = User(id=ADMIN, is_bot=False, first_name="Админ")
     chat = Chat(id=GROUP, type="supergroup", title="Группа")
-    await feed({"chat_member": ChatMemberUpdated(
-        chat=chat, from_user=admin, date=dt.datetime.now(),
-        old_chat_member=ChatMemberMember(user=victim),
-        new_chat_member=ChatMemberBanned(user=victim, until_date=0))})
+    await feed(
+        {
+            "chat_member": ChatMemberUpdated(
+                chat=chat,
+                from_user=admin,
+                date=dt.datetime.now(),
+                old_chat_member=ChatMemberMember(user=victim),
+                new_chat_member=ChatMemberBanned(user=victim, until_date=0),
+            )
+        }
+    )
     bans = await app.repo.active_bans(GROUP)
     assert [(b.user_id, b.until, b.name) for b in bans] == [(USER, 0, "Вася")]
-    await feed({"chat_member": ChatMemberUpdated(
-        chat=chat, from_user=admin, date=dt.datetime.now(),
-        old_chat_member=ChatMemberBanned(user=victim, until_date=0),
-        new_chat_member=ChatMemberLeft(user=victim))})
+    await feed(
+        {
+            "chat_member": ChatMemberUpdated(
+                chat=chat,
+                from_user=admin,
+                date=dt.datetime.now(),
+                old_chat_member=ChatMemberBanned(user=victim, until_date=0),
+                new_chat_member=ChatMemberLeft(user=victim),
+            )
+        }
+    )
     assert await app.repo.active_bans(GROUP) == []
 
 
@@ -394,11 +435,12 @@ async def test_manual_ban_in_telegram_goes_to_banlist(world):
 def test_every_command_has_a_hint():
     from bot import help_docs
     from bot.services.moderation import ALIASES
+
     assert set(ALIASES) <= set(help_docs.BY_ACTION)
 
 
 async def test_mutelist_and_warnlist(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     await app.repo.set_rank(GROUP, MOD, Rank.MODERATOR, ADMIN)
     await feed(_group_msg(ADMIN, "мут 2ч флуд", 500, reply=_victim_message(user_id=USER)))
     await feed(_group_msg(ADMIN, "пред оффтоп", 501, reply=_victim_message(user_id=TGADMIN)))
@@ -418,26 +460,62 @@ async def test_mutelist_and_warnlist(world):
 
 async def test_manual_mute_in_telegram_goes_to_mutelist(world):
     from aiogram.types import ChatMemberMember, ChatMemberRestricted, ChatMemberUpdated
-    session, app, feed, message = world
+
+    _session, app, feed, _message = world
     victim = User(id=USER, is_bot=False, first_name="Вася")
     chat = Chat(id=GROUP, type="supergroup", title="Группа")
-    flags = {k: False for k in ("can_send_messages", "can_send_audios", "can_send_documents", "can_send_photos",
-                                "can_send_videos", "can_send_video_notes", "can_send_voice_notes", "can_send_polls",
-                                "can_send_other_messages", "can_add_web_page_previews", "can_change_info",
-                                "can_invite_users", "can_pin_messages", "can_manage_topics", "can_react_to_messages",
-                                "can_edit_tag")}
+    flags = {
+        k: False
+        for k in (
+            "can_send_messages",
+            "can_send_audios",
+            "can_send_documents",
+            "can_send_photos",
+            "can_send_videos",
+            "can_send_video_notes",
+            "can_send_voice_notes",
+            "can_send_polls",
+            "can_send_other_messages",
+            "can_add_web_page_previews",
+            "can_change_info",
+            "can_invite_users",
+            "can_pin_messages",
+            "can_manage_topics",
+            "can_react_to_messages",
+            "can_edit_tag",
+        )
+    }
     muted = ChatMemberRestricted(user=victim, is_member=True, until_date=0, **flags)
-    await feed({"chat_member": ChatMemberUpdated(chat=chat, from_user=victim, date=dt.datetime.now(),
-                                                 old_chat_member=ChatMemberMember(user=victim), new_chat_member=muted)})
+    await feed(
+        {
+            "chat_member": ChatMemberUpdated(
+                chat=chat,
+                from_user=victim,
+                date=dt.datetime.now(),
+                old_chat_member=ChatMemberMember(user=victim),
+                new_chat_member=muted,
+            )
+        }
+    )
     assert [m.user_id for m in await app.repo.active_mutes(GROUP)] == [USER]
-    await feed({"chat_member": ChatMemberUpdated(chat=chat, from_user=victim, date=dt.datetime.now(),
-                                                 old_chat_member=muted, new_chat_member=ChatMemberMember(user=victim))})
+    await feed(
+        {
+            "chat_member": ChatMemberUpdated(
+                chat=chat,
+                from_user=victim,
+                date=dt.datetime.now(),
+                old_chat_member=muted,
+                new_chat_member=ChatMemberMember(user=victim),
+            )
+        }
+    )
     assert await app.repo.active_mutes(GROUP) == []
 
 
 async def test_add_back_banned_user(world):
     from aiogram.methods import CreateChatInviteLink, UnbanChatMember
-    session, app, feed, message = world
+
+    session, app, feed, _message = world
     await app.repo.set_rank(GROUP, MOD, Rank.MODERATOR, ADMIN)
     session.statuses[(GROUP, USER)] = "kicked"
     # модератор не может вернуть забаненного
@@ -454,7 +532,8 @@ async def test_add_back_banned_user(world):
 
 async def test_add_back_sends_dm_and_refuses_members(world):
     from aiogram.methods import CreateChatInviteLink
-    session, app, feed, message = world
+
+    session, app, feed, _message = world
     await app.repo.mark_started(USER)
     await feed(_group_msg(ADMIN, "вернуть", 520, reply=_victim_message(user_id=USER)))
     dm = [m for m in session.of(SendMessage) if m.chat_id == USER][-1]
@@ -467,10 +546,11 @@ async def test_add_back_sends_dm_and_refuses_members(world):
 
 
 async def test_head_cannot_open_panel(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     from aiogram.methods import AnswerCallbackQuery
 
     from .test_buttons import _cb
+
     await app.repo.set_rank(GROUP, HEAD, Rank.HEAD, ADMIN)
     await feed(_cb(HEAD, f"pa:{GROUP}:tsub"))
     assert texts.NOT_SETTINGS_SHORT in [a.text for a in session.of(AnswerCallbackQuery) if a.show_alert]

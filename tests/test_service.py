@@ -10,7 +10,7 @@ from aiogram.methods import GetMe, SendDocument, SendMessage
 
 from bot.backup import list_backups, make_backup
 from bot.handlers import service
-from bot.handlers.service import _normalize, PING_WORDS
+from bot.handlers.service import PING_WORDS, _normalize
 
 from . import test_e2e
 from .test_e2e import ADMIN, GROUP, USER
@@ -26,8 +26,20 @@ def _is_ping(text: str) -> bool:
 
 
 def test_ping_aliases():
-    for text in ("пинг", "Пинг!", "/ping", "/ping@testbot", "!пинг", ".ping", "понг", "бот?", "бот жив?",
-                 "ты жив", "живой?", "PING"):
+    for text in (
+        "пинг",
+        "Пинг!",
+        "/ping",
+        "/ping@testbot",
+        "!пинг",
+        ".ping",
+        "понг",
+        "бот?",
+        "бот жив?",
+        "ты жив",
+        "живой?",
+        "PING",
+    ):
         assert _is_ping(text), text
     for text in ("бот", "жив", "пинг понг играем", "/ping@otherbot", "пингвин"):
         assert not _is_ping(text), text
@@ -42,8 +54,11 @@ def test_backup_is_consistent_and_rotated(tmp_path):
     for day in range(1, 10):
         make_backup(db, keep=3, now=dt.datetime(2026, 12, day, 4, 0))
     backups = list_backups(db)
-    assert [p.name for p in backups] == ["bot-2026-12-09_04-00.db.gz", "bot-2026-12-08_04-00.db.gz",
-                                         "bot-2026-12-07_04-00.db.gz"]
+    assert [p.name for p in backups] == [
+        "bot-2026-12-09_04-00.db.gz",
+        "bot-2026-12-08_04-00.db.gz",
+        "bot-2026-12-07_04-00.db.gz",
+    ]
     restored = tmp_path / "restored.db"
     restored.write_bytes(gzip.decompress(backups[0].read_bytes()))
     assert sqlite3.connect(restored).execute("select x from t").fetchone() == (42,)
@@ -51,7 +66,7 @@ def test_backup_is_consistent_and_rotated(tmp_path):
 
 
 async def test_ping_in_private_and_group(world):
-    session, app, feed, message = world
+    session, _app, feed, message = world
     service._pauses._data.clear()
     await feed(message(USER, USER, "пинг"))
     assert session.of(GetMe) and "Понг" in session.of(SendMessage)[-1].text
@@ -92,5 +107,6 @@ async def test_ping_is_one_line_and_stays(world):
 
 def test_bot_descriptions_fit_telegram_limits():
     from bot import texts
+
     assert len(texts.BOT_DESCRIPTION) <= 512
     assert len(texts.BOT_SHORT_DESCRIPTION) <= 120

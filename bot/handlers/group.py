@@ -8,6 +8,7 @@ import logging
 
 from aiogram import F, Router
 from aiogram.enums import ContentType as CT
+from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command, Filter
 from aiogram.types import Message, ReplyParameters
 
@@ -25,9 +26,27 @@ router.message.filter(F.chat.type.in_({"group", "supergroup"}))
 # Пользовательский контент, который проверяем. Служебные сообщения
 # (вход/выход, закрепы, смена названия) не трогаем.
 CHECKED = {
-    CT.TEXT, CT.ANIMATION, CT.AUDIO, CT.DOCUMENT, CT.LIVE_PHOTO, CT.PAID_MEDIA, CT.PHOTO,
-    CT.STICKER, CT.STORY, CT.VIDEO, CT.VIDEO_NOTE, CT.VOICE, CT.CHECKLIST, CT.CONTACT,
-    CT.DICE, CT.GAME, CT.POLL, CT.VENUE, CT.LOCATION, CT.RICH_MESSAGE, CT.INVOICE,
+    CT.TEXT,
+    CT.ANIMATION,
+    CT.AUDIO,
+    CT.DOCUMENT,
+    CT.LIVE_PHOTO,
+    CT.PAID_MEDIA,
+    CT.PHOTO,
+    CT.STICKER,
+    CT.STORY,
+    CT.VIDEO,
+    CT.VIDEO_NOTE,
+    CT.VOICE,
+    CT.CHECKLIST,
+    CT.CONTACT,
+    CT.DICE,
+    CT.GAME,
+    CT.POLL,
+    CT.VENUE,
+    CT.LOCATION,
+    CT.RICH_MESSAGE,
+    CT.INVOICE,
 }
 
 
@@ -61,13 +80,17 @@ def _user_name(message: Message) -> str:
     return (u.full_name if u else "") or (f"@{u.username}" if u and u.username else texts.USER_FALLBACK)
 
 
-@router.message(Command("setup", "status", "help"), lambda m: m.sender_chat is not None and m.sender_chat.id == m.chat.id)
+@router.message(
+    Command("setup", "status", "help"), lambda m: m.sender_chat is not None and m.sender_chat.id == m.chat.id
+)
 async def anonymous_admin(message: Message, app: AppContext) -> None:
     await app.gw.send_message(message.chat.id, texts.ANONYMOUS_ADMIN)
 
 
 @router.message(Command("setup"), GroupAdmin())
 async def group_setup(message: Message, app: AppContext) -> None:
+    if message.from_user is None:
+        return
     user_id = message.from_user.id
     if await app.repo.get_group(message.chat.id) is None and not await is_group_owner(app, message.chat.id, user_id):
         await ask_owner_to_connect(app, message.chat.id)
@@ -75,10 +98,11 @@ async def group_setup(message: Message, app: AppContext) -> None:
     group = await connect_group(
         app, message.chat.id, message.chat.title or str(message.chat.id), user_id, message.from_user.full_name
     )
-    need = missing_group_rights(await app.perms.bot_rights(group.chat_id))
+    rights = await app.perms.bot_rights(group.chat_id)
+    need = missing_group_rights(rights)
     if await app.repo.has_started(user_id) and await can_configure(app, group.chat_id, user_id):
         resources = await app.repo.list_resources(group.chat_id)
-        await app.gw.send_message(user_id, texts.panel(group, resources), keyboards.panel(group))
+        await app.gw.send_message(user_id, texts.panel(group, resources, rights), keyboards.panel(group))
     await app.gw.send_message(group.chat_id, texts.setup_done(group, need), keyboards.open_settings(app.bot_username))
     log.info("Группа %s подключена администратором %s", group.chat_id, user_id)
 
@@ -89,12 +113,19 @@ async def group_status(message: Message, app: AppContext) -> None:
     if group is None:
         await ask_owner_to_connect(app, message.chat.id)
         return
-    await app.gw.send_message(message.chat.id, await render_status(app, group), keyboards.open_settings(app.bot_username))
+    await app.gw.send_message(
+        message.chat.id, await render_status(app, group), keyboards.open_settings(app.bot_username)
+    )
 
 
 @router.message(Command("help"))
 async def group_help(message: Message, app: AppContext) -> None:
     """Справка видна всем и остаётся в чате."""
+    if message.from_user and not message.sender_chat and len((message.text or "").split()) > 1:
+        from .private import help_search
+
+        await help_search(message, app)
+        return
     if message.from_user is None or message.sender_chat is not None:
         return
     await app.gw.send_message(message.chat.id, texts.help_group(app.bot_username, app.help_url))
@@ -117,8 +148,11 @@ async def group_message(message: Message, app: AppContext) -> None:
     # Для команд вида «мут @username»: Telegram не ищет людей по username.
     await app.repo.remember_username(message.from_user.username, message.from_user.id)
     await app.repo.note_member(
-        message.chat.id, message.from_user.id, _user_name(message),
-        username=message.from_user.username, is_bot=message.from_user.is_bot,
+        message.chat.id,
+        message.from_user.id,
+        _user_name(message),
+        username=message.from_user.username,
+        is_bot=message.from_user.is_bot,
     )
     if message.content_type not in CHECKED:
         return
@@ -145,7 +179,7 @@ async def group_message(message: Message, app: AppContext) -> None:
     )
     if message.content_type in VOICE_TYPES and verdict in (Verdict.OK, Verdict.EXEMPT) and app.speech is not None:
         group = await app.repo.get_group(message.chat.id)
-        if group is not None and group.voice_text_enabled:
+        if group is not None and group.voice_text_enabled and len(_voice_tasks) < 32:
             task = asyncio.create_task(_transcribe(app, message, group.mat_enabled))
             _voice_tasks.add(task)
             task.add_done_callback(_voice_tasks.discard)
@@ -154,6 +188,8 @@ async def group_message(message: Message, app: AppContext) -> None:
 async def _transcribe(app: AppContext, message: Message, hide_mat: bool) -> None:
     """Скачать голосовое (или кружок), отдать в сервис распознавания, ответить текстом.
     Работает в фоне: обработка остальных сообщений не ждёт."""
+    if app.speech is None or message.bot is None:
+        return
     media = message.voice or message.video_note
     if media is None or not app.speech.fits(media.duration) or app.speech.busy():
         return
@@ -167,8 +203,15 @@ async def _transcribe(app: AppContext, message: Message, hide_mat: bool) -> None
         if hide_mat:
             text = mask_mat(text)
         await message.bot.send_message(
-            message.chat.id, texts.voice_text(text[:3500]), parse_mode="HTML",
+            message.chat.id,
+            texts.voice_text(text[:3500]),
+            parse_mode="HTML",
             reply_parameters=ReplyParameters(message_id=message.message_id, allow_sending_without_reply=False),
         )
-    except Exception as e:  # сеть, удалённое сообщение — расшифровка просто не появится
+    except (
+        TelegramAPIError,
+        OSError,
+        RuntimeError,
+        ValueError,
+    ) as e:  # сеть, удалённое сообщение — расшифровка просто не появится
         log.info("Расшифровка в %s не отправлена: %s", message.chat.id, type(e).__name__)

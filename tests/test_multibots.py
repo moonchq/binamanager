@@ -182,8 +182,12 @@ async def test_manager_handles_bad_state_without_network(env, secret_app):
     assert await manager.start_by_id(10_000) is False
 
     row = await env.app.repo.create_personal_bot(
-        owner_id=OWNER, bot_token_hash="h", bot_name="x", bot_username="x_bot",
-        encrypted_token="not-a-valid-secret", telegram_bot_id=1,
+        owner_id=OWNER,
+        bot_token_hash="h",
+        bot_name="x",
+        bot_username="x_bot",
+        encrypted_token="not-a-valid-secret",
+        telegram_bot_id=1,
     )
     assert await manager.start_by_id(row.id) is False
     await manager.stop_by_id(row.id)  # не запущен — просто ничего не делает
@@ -397,8 +401,12 @@ async def test_manager_start_stop_double_start_and_restore(env, secret_app, monk
 
     monkeypatch.setattr(mb, "Bot", FakeBot)
     manager = MultiBotManager(
-        env.app.repo, env.app.cipher, make_context, FakeDP,
-        main_bot_id=env.gw.bot_id, notify=None,
+        env.app.repo,
+        env.app.cipher,
+        make_context,
+        FakeDP,
+        main_bot_id=env.gw.bot_id,
+        notify=None,
     )
     assert await manager.start_by_id(row.id)
     for _ in range(100):
@@ -425,8 +433,12 @@ async def test_manager_start_stop_double_start_and_restore(env, secret_app, monk
     events.clear()
     instances.clear()
     restored = MultiBotManager(
-        env.app.repo, env.app.cipher, make_context, FakeDP,
-        main_bot_id=env.gw.bot_id, notify=None,
+        env.app.repo,
+        env.app.cipher,
+        make_context,
+        FakeDP,
+        main_bot_id=env.gw.bot_id,
+        notify=None,
     )
     await restored.start_all()
     assert restored.running_ids() == [row.id] and len(instances) == 1
@@ -435,7 +447,6 @@ async def test_manager_start_stop_double_start_and_restore(env, secret_app, monk
 
 
 async def test_manager_retries_transient_conflict_and_records_restart(env, secret_app, monkeypatch):
-    from types import SimpleNamespace
 
     from aiogram.exceptions import TelegramConflictError
 
@@ -454,15 +465,13 @@ async def test_manager_retries_transient_conflict_and_records_restart(env, secre
     class FakeManager(MultiBotManager):
         pass
 
-    manager = FakeManager(env.app.repo, env.app.cipher, lambda gw: None, lambda: None,
-                          main_bot_id=env.gw.bot_id)
+    manager = FakeManager(env.app.repo, env.app.cipher, lambda gw: None, lambda: None, main_bot_id=env.gw.bot_id)
     calls: list[int] = []
 
     async def poll(bot, dp, app, allowed, **kwargs):
         calls.append(1)
         if len(calls) == 1:
             raise TelegramConflictError(method=None, message="can't use getUpdates while webhook is active")
-        return None
 
     async def no_sleep(delay):
         return None
@@ -483,8 +492,7 @@ async def test_manager_error_text_and_logs_never_contain_token(env, secret_app, 
     import logging
 
     row = await _make_manager_row(env, secret_app)
-    manager = MultiBotManager(env.app.repo, env.app.cipher, lambda gw: None, lambda: None,
-                              main_bot_id=env.gw.bot_id)
+    manager = MultiBotManager(env.app.repo, env.app.cipher, lambda gw: None, lambda: None, main_bot_id=env.gw.bot_id)
 
     async def poll(bot, dp, app, allowed, **kwargs):
         raise RuntimeError(f"upstream failed for {TOKEN}")
@@ -526,13 +534,11 @@ async def test_poll_loop_retries_short_bad_gateway_without_alert(env, secret_app
                 return []
             await asyncio.Event().wait()
 
-    manager = MultiBotManager(
-        env.app.repo, env.app.cipher, lambda gw: None, lambda: None, notify=notify
-    )
+    manager = MultiBotManager(env.app.repo, env.app.cipher, lambda gw: None, lambda: None, notify=notify)
     bot = FakeBot()
-    task = asyncio.create_task(manager._poll_loop(
-        bot, None, None, ["message"], bot_id=row.id, owner_id=OWNER, username="first_bot"
-    ))
+    task = asyncio.create_task(
+        manager._poll_loop(bot, None, None, ["message"], bot_id=row.id, owner_id=OWNER, username="first_bot")
+    )
     for _ in range(200):
         if bot.calls >= 4:
             break
@@ -547,9 +553,7 @@ async def test_poll_loop_retries_short_bad_gateway_without_alert(env, secret_app
         await task
 
 
-async def test_poll_loop_alerts_once_on_long_outage_and_clears_after_recovery(
-    env, secret_app, monkeypatch
-):
+async def test_poll_loop_alerts_once_on_long_outage_and_clears_after_recovery(env, secret_app, monkeypatch):
     from aiogram.exceptions import TelegramServerError
 
     import bot.services.multibots as mb
@@ -576,13 +580,11 @@ async def test_poll_loop_alerts_once_on_long_outage_and_clears_after_recovery(
                 return []
             await asyncio.Event().wait()
 
-    manager = MultiBotManager(
-        env.app.repo, env.app.cipher, lambda gw: None, lambda: None, notify=notify
-    )
+    manager = MultiBotManager(env.app.repo, env.app.cipher, lambda gw: None, lambda: None, notify=notify)
     bot = FakeBot()
-    task = asyncio.create_task(manager._poll_loop(
-        bot, None, None, ["message"], bot_id=row.id, owner_id=OWNER, username="first_bot"
-    ))
+    task = asyncio.create_task(
+        manager._poll_loop(bot, None, None, ["message"], bot_id=row.id, owner_id=OWNER, username="first_bot")
+    )
     for _ in range(200):
         stored = await env.app.repo.get_personal_bot(row.id)
         if bot.calls >= 4 and stored.runtime_status == "running":
@@ -639,10 +641,8 @@ async def test_poll_loop_processes_more_than_concurrency_limit(env, secret_app, 
 async def test_migration_adds_runtime_columns_and_errors_table(tmp_path):
     import sqlite3
 
-    from bot.context import build_context
     from bot.database import create_engine, make_sessionmaker
     from bot.repository import Repository
-    from bot.telegram_gateway import AiogramGateway
 
     path = tmp_path / "old.db"
     con = sqlite3.connect(path)

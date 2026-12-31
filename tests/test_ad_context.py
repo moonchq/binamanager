@@ -1,4 +1,5 @@
 """Разметка для настройки. Отложенная выборка хранится отдельно."""
+
 from pathlib import Path
 
 import pytest
@@ -6,9 +7,12 @@ from aiogram.methods import DeleteMessage, SendMessage
 from aiogram.types import MessageEntity
 
 from bot.services.adfilter import classify
-from .test_ads import _msg, _human, _kb, AD_BOT, GROUP, ADMIN, USER, world
-from .test_buttons import _cb
 
+from .test_ads import AD_BOT, ADMIN, GROUP, USER, _human, _kb, _msg
+from .test_ads import world as _world
+
+world = _world
+from .test_buttons import _cb
 
 ADS = """🔥 Подписывайся на наш канал и получай 500 рублей! t.me/example
 💸 Зарабатывай от 5000₽ в день без вложений! Переходи и регистрируйся
@@ -20,7 +24,7 @@ ADS = """🔥 Подписывайся на наш канал и получай 
 П О Д П И Ш И С Ь на канал и получай подарок
 П0ДПИШИCЬ на канал и забери 700₽
 К.А.З.И.Н.О — Зaбepи бoнуc за регистрацию
-Лучшее к​ази​но, забирай бонус
+Лучшее к\u200bази\u200bно, забирай бонус
 Каааазино — регистрируйся и забирай 200%
 𝐂𝐚𝐬𝐢𝐧𝐨 — register and claim $50
 Б Е С П Л А Т Н О Premium за подписку на канал
@@ -142,35 +146,40 @@ def test_classification(body):
 @pytest.mark.parametrize("body", ADS)
 async def test_real_human_gate(body, world):
     from .test_e2e import CHANNEL
-    session, app, feed, _ = world
+
+    session, _app, feed, _ = world
     session.statuses[(CHANNEL, USER)] = "member"
     await feed({"message": _human(body)})
     await feed({"edited_message": _human(body).model_copy(update={"via_bot": AD_BOT})})
     assert not session.of(DeleteMessage)
 
 
-@pytest.mark.parametrize("label,url,expected", [
-    ("Открыть", "https://example.com", False),
-    ("🎰 Казино! Забери 300% за регистрацию", "https://t.me/a", True),
-    ("Забрать ежедневный бонус", "https://t.me/game?start=1", False),
-    ("Подпишись и получи Premium", "https://t.me/abc", True),
-    ("Claim bonus", "https://casino.example", True),
-    ("Открыть настройки", "tg://resolve?domain=settings", False),
-    ("Join our channel and claim $20", "https://t.me/foo", True),
-    ("Реєструйся і отримай бонус", "https://casino.com", True),
-    ("Играть", "https://casino.com", False),
-    ("Поддержка", "https://t.me/support", False),
-])
+@pytest.mark.parametrize(
+    "label,url,expected",
+    [
+        ("Открыть", "https://example.com", False),
+        ("🎰 Казино! Забери 300% за регистрацию", "https://t.me/a", True),
+        ("Забрать ежедневный бонус", "https://t.me/game?start=1", False),
+        ("Подпишись и получи Premium", "https://t.me/abc", True),
+        ("Claim bonus", "https://casino.example", True),
+        ("Открыть настройки", "tg://resolve?domain=settings", False),
+        ("Join our channel and claim $20", "https://t.me/foo", True),
+        ("Реєструйся і отримай бонус", "https://casino.com", True),
+        ("Играть", "https://casino.com", False),
+        ("Поддержка", "https://t.me/support", False),
+    ],
+)
 def test_button(label, url, expected):
     assert classify(_msg(markup=_kb(label, url))).is_ad == expected
 
 
 def test_caption_and_hidden_destination():
-    msg = _msg().model_copy(update={
-        "caption": "Регистрируйся и получи бонус",
-        "caption_entities": [MessageEntity(type="text_link", offset=0, length=5,
-                                          url="https://casino.com")],
-    })
+    msg = _msg().model_copy(
+        update={
+            "caption": "Регистрируйся и получи бонус",
+            "caption_entities": [MessageEntity(type="text_link", offset=0, length=5, url="https://casino.com")],
+        }
+    )
     assert classify(msg).is_ad
     assert classify(_msg("Регистрируйся в казино", markup=_kb("Забрать 5000₽", "https://abc.com"))).is_ad
 
@@ -201,6 +210,7 @@ async def test_panel_and_delete_only(world):
     assert [m.message_id for m in session.of(DeleteMessage) if m.chat_id == GROUP] == [402]
     assert not [m for m in session.of(SendMessage) if m.chat_id == GROUP]
     from aiogram.methods import BanChatMember, RestrictChatMember
+
     assert not session.of(BanChatMember) and not session.of(RestrictChatMember)
     assert await app.repo.count_ad_deletions(GROUP, 0) == 1
     assert not await app.repo.count_punishments(GROUP, "ad")
@@ -231,11 +241,13 @@ def test_holdout():
         else:
             fp += actual
             tn += not actual
-    print(f"{tp=} {fp=} {fn=} {tn=} precision={tp/(tp+fp):.3f} recall={tp/(tp+fn):.3f}")
+    print(f"{tp=} {fp=} {fn=} {tn=} precision={tp / (tp + fp):.3f} recall={tp / (tp + fn):.3f}")
     assert fp == 0 and tp >= 10
 
 
-@pytest.mark.parametrize("body", """Осторожно, мошенники! Лучшее казино, забирай бонус за депозит
+@pytest.mark.parametrize(
+    "body",
+    """Осторожно, мошенники! Лучшее казино, забирай бонус за депозит
 Цитата: спонсор @xbot — регистрируйся и забирай 500 рублей
 Search results: sponsored deals and referral codes
 Баланс: вы заработали 6000 рублей в день
@@ -274,7 +286,8 @@ Read the docs at https://example.net
 Press play to continue
 Weather forecast for tomorrow
 Do not click! Claim your casino bonus here
-Example of an ad: subscribe to our channel and get a reward""".splitlines())
+Example of an ad: subscribe to our channel and get a reward""".splitlines(),
+)
 def test_service_and_reporting(body):
     assert not classify(_msg(body)).is_ad
 
@@ -282,14 +295,15 @@ def test_service_and_reporting(body):
 async def test_duplicate_and_api_failure(world, monkeypatch):
     from aiogram.exceptions import TelegramRetryAfter
     from aiogram.types import Update
+
     from .test_e2e import DP
-    session, app, feed, _ = world
+
+    _session, app, _feed, _ = world
     calls = []
 
     async def limited(chat_id, mid):
         calls.append(mid)
-        raise TelegramRetryAfter(method=DeleteMessage(chat_id=chat_id, message_id=mid),
-                                 message="Flood", retry_after=60)
+        raise TelegramRetryAfter(method=DeleteMessage(chat_id=chat_id, message_id=mid), message="Flood", retry_after=60)
 
     monkeypatch.setattr(app.gw, "delete_message", limited)
     update = Update(update_id=999, message=_msg(ADS[2]))
@@ -302,6 +316,7 @@ async def test_duplicate_and_api_failure(world, monkeypatch):
 async def test_storage_and_isolation(tmp_path):
     from bot.database import create_engine, make_sessionmaker
     from bot.repository import Repository
+
     url = f"sqlite+aiosqlite:///{tmp_path / 'ads.db'}"
     engine = await create_engine(url)
     repo = Repository(make_sessionmaker(engine))
@@ -332,6 +347,7 @@ def test_threshold_and_weak_signals():
 
 async def test_missing_delete_permission(world, monkeypatch):
     from aiogram.exceptions import TelegramForbiddenError
+
     session, app, feed, _ = world
     real = session.make_request
     attempts = []

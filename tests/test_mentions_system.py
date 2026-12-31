@@ -6,7 +6,6 @@ import datetime as dt
 import sqlite3
 from types import SimpleNamespace
 
-import pytest
 from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
 from aiogram.methods import (
     AnswerCallbackQuery,
@@ -20,7 +19,6 @@ from aiogram.types import (
     CallbackQuery,
     Chat,
     Message,
-    MessageOriginUser,
     PhotoSize,
     Sticker,
     User,
@@ -29,7 +27,6 @@ from aiogram.types import (
 from bot.database import create_engine, make_sessionmaker
 from bot.handlers import mention_all
 from bot.handlers.mention_all import _parse, _split_template
-from bot.models import MentionLog, MentionTemplate
 from bot.repository import Repository
 from bot.services.mentions import (
     CAPTION_LIMIT,
@@ -38,7 +35,6 @@ from bot.services.mentions import (
     HeaderSpec,
     MediaRef,
     MemberCandidate,
-    MentionService,
     build_plan,
     dump_allowed_ids,
     media_from_command,
@@ -51,7 +47,7 @@ from bot.services.mentions import (
 from bot.services.ranks import Rank
 
 from . import test_e2e
-from .test_e2e import ADMIN, BOT_ID, GROUP, USER
+from .test_e2e import ADMIN, GROUP, USER
 
 world = test_e2e.world
 GROUP2 = -100222
@@ -94,14 +90,21 @@ def test_render_mention_priority_and_no_fake_usernames():
 
 
 def test_render_header_styles_and_escaping():
-    spec = HeaderSpec(actor_html="<a href=\"tg://user?id=1\">Админ</a>", title="Срочный сбор <b>",
-                      body="Все <сюда>", emoji="🚨", style="banner", template_name="x")
+    spec = HeaderSpec(
+        actor_html='<a href="tg://user?id=1">Админ</a>',
+        title="Срочный сбор <b>",
+        body="Все <сюда>",
+        emoji="🚨",
+        style="banner",
+        template_name="x",
+    )
     out = render_header(spec)
     assert "🚨" in out and "Срочный сбор &lt;b&gt;" in out and "Все &lt;сюда&gt;" in out
     plain = render_header(HeaderSpec(actor_html="A", title="Т", body="B", style="plain", template_name="x"))
     assert plain.startswith("<b>Т</b>") and "🚨" not in plain
-    compact = render_header(HeaderSpec(actor_html="A", title="Т", body="B", emoji="🔔",
-                                       style="compact", template_name="x"))
+    compact = render_header(
+        HeaderSpec(actor_html="A", title="Т", body="B", emoji="🔔", style="compact", template_name="x")
+    )
     assert compact.startswith("🔔 <b>Т</b> — B")
     legacy = render_header(HeaderSpec(actor_html="A", extra="сбор"))
     assert "зовёт всех</b>: сбор" in legacy
@@ -114,8 +117,13 @@ def test_parse_template_input_formats_and_validation():
     )
     assert err is None
     assert data == {
-        "name": "срочно", "title": "Срочный сбор участников!", "body": "Все в голосовой чат",
-        "emoji": "🚨", "mention_mode": "links", "layout": "separate", "style": "compact",
+        "name": "срочно",
+        "title": "Срочный сбор участников!",
+        "body": "Все в голосовой чат",
+        "emoji": "🚨",
+        "mention_mode": "links",
+        "layout": "separate",
+        "style": "compact",
     }
     data, err = parse_template_input("Игра | 🔔 Все сюда! | Собираемся | 🔔 | auto | inline | banner")
     assert err is None and data["name"] == "игра" and data["title"] == "🔔 Все сюда!"
@@ -209,8 +217,7 @@ def test_media_from_message_and_reply():
     sticker_msg = SimpleNamespace(content_type="sticker", sticker=SimpleNamespace(file_id="st"))
     reply_cmd = SimpleNamespace(content_type="text", text="/all", reply_to_message=sticker_msg)
     assert media_from_command(reply_cmd) == MediaRef("sticker", "st")
-    own = SimpleNamespace(content_type="video", video=SimpleNamespace(file_id="vid"),
-                          reply_to_message=sticker_msg)
+    own = SimpleNamespace(content_type="video", video=SimpleNamespace(file_id="vid"), reply_to_message=sticker_msg)
     assert media_from_command(own) == MediaRef("video", "vid")
 
 
@@ -240,11 +247,11 @@ class MiniGateway:
         self.text_attempts.append((chat_id, text))
         if self.retry_after:
             wait = self.retry_after.pop(0)
-            raise TelegramRetryAfter(method=SendMessage(chat_id=chat_id, text=text),
-                                     message="Too Many Requests", retry_after=wait)
+            raise TelegramRetryAfter(
+                method=SendMessage(chat_id=chat_id, text=text), message="Too Many Requests", retry_after=wait
+            )
         if self.fail_text:
-            raise TelegramBadRequest(method=SendMessage(chat_id=chat_id, text=text),
-                                     message="Bad Request: can't parse")
+            raise TelegramBadRequest(method=SendMessage(chat_id=chat_id, text=text), message="Bad Request: can't parse")
         self.sent.append((chat_id, text))
         return len(self.sent)
 
@@ -281,8 +288,13 @@ async def test_service_filters_and_coverage(env):
     assert total == 500  # честный охват: знаем/всего
 
     # Настройки исключений независимы и переключаемы.
-    await repo.update_group(GROUP, mention_exclude_blacklist=False, mention_respect_optout=False,
-                            mention_exclude_bots=False, mention_exclude_admins=False)
+    await repo.update_group(
+        GROUP,
+        mention_exclude_blacklist=False,
+        mention_respect_optout=False,
+        mention_exclude_bots=False,
+        mention_exclude_admins=False,
+    )
     group = await repo.get_group(GROUP)
     members2, _, _ = await app.mentions.collect(gw, group, ADMIN)
     ids2 = {m.user_id for m in members2}
@@ -290,8 +302,13 @@ async def test_service_filters_and_coverage(env):
     assert ADMIN not in ids2  # сам позвавший не упоминается
 
     # Ограничение количества участников.
-    await repo.update_group(GROUP, mention_max_people=2, mention_exclude_bots=True,
-                            mention_exclude_blacklist=True, mention_respect_optout=True)
+    await repo.update_group(
+        GROUP,
+        mention_max_people=2,
+        mention_exclude_bots=True,
+        mention_exclude_blacklist=True,
+        mention_respect_optout=True,
+    )
     group = await repo.get_group(GROUP)
     limited, _, _ = await app.mentions.collect(gw, group, ADMIN)
     assert len(limited) == 2
@@ -320,9 +337,7 @@ async def test_service_summon_media_caption_and_log(env):
     await repo.update_group(GROUP, mention_interval=0, mention_cooldown=0)
     group = await repo.get_group(GROUP)
     gw.member_counts[GROUP] = 2
-    res = await app.mentions.summon(
-        gw, group, ADMIN, "Админ", media=MediaRef("photo", "photo-file")
-    )
+    res = await app.mentions.summon(gw, group, ADMIN, "Админ", media=MediaRef("photo", "photo-file"))
     assert res.found == 2 and res.sent == 2 and res.messages == 1 and res.errors == 0
     assert res.coverage_known == 2 and res.coverage_total == 2
     assert len(gw.sent_media) == 1
@@ -333,7 +348,7 @@ async def test_service_summon_media_caption_and_log(env):
 
 
 async def test_service_caption_fallback_and_retry_after(env):
-    repo, app, env_gw = env.app.repo, env.app, env.gw
+    repo, app = env.app.repo, env.app
     await repo.note_member(GROUP, 501, "Один")
     await repo.update_group(GROUP, mention_interval=0)
     group = await repo.get_group(GROUP)
@@ -395,8 +410,15 @@ async def test_service_template_overrides_media_from_template(env):
     await repo.update_group(GROUP, mention_interval=0)
     group = await repo.get_group(GROUP)
     tpl = await repo.save_mention_template(
-        GROUP, "игра", "Начинаем игру!", "Все в голосовой чат", emoji="🎮",
-        mention_mode="links", layout="separate", media_kind="sticker", media_file_id="st",
+        GROUP,
+        "игра",
+        "Начинаем игру!",
+        "Все в голосовой чат",
+        emoji="🎮",
+        mention_mode="links",
+        layout="separate",
+        media_kind="sticker",
+        media_file_id="st",
     )
     gw = MiniGateway()
     res = await app.mentions.summon(gw, group, ADMIN, "Админ", template=tpl)
@@ -415,7 +437,7 @@ async def test_repository_templates_optout_exclusions_logs_isolated(env):
     repo = env.app.repo
     await repo.register_group(GROUP2, "Вторая")
     t1 = await repo.save_mention_template(GROUP, "Сбор", "Т1", "Тело")
-    t2 = await repo.save_mention_template(GROUP2, "Сбор", "Т2", "Тело 2")
+    await repo.save_mention_template(GROUP2, "Сбор", "Т2", "Тело 2")
     t1b = await repo.save_mention_template(GROUP, "Сбор", "Т1 обновлён", "Новое тело")
     assert t1b.id == t1.id and t1b.title == "Т1 обновлён"
     assert (await repo.get_mention_template(GROUP, "@сбор")).title == "Т1 обновлён"
@@ -443,8 +465,18 @@ async def test_repository_templates_optout_exclusions_logs_isolated(env):
     assert await repo.set_mention_optout(GROUP, 901, False) is True
 
     log_id = await repo.add_mention_log(
-        GROUP, ADMIN, "Админ", 10, 9, 2, 1, template_name="сбор", media_kind="photo",
-        text_preview="сбор", coverage_known=4, coverage_total=100,
+        GROUP,
+        ADMIN,
+        "Админ",
+        10,
+        9,
+        2,
+        1,
+        template_name="сбор",
+        media_kind="photo",
+        text_preview="сбор",
+        coverage_known=4,
+        coverage_total=100,
     )
     logs = await repo.list_mention_logs(GROUP, 5)
     assert logs[0].id == log_id and logs[0].found_count == 10 and logs[0].coverage_total == 100
@@ -528,7 +560,8 @@ def _cb(data: str, from_id: int = ADMIN, message_id: int = 1) -> CallbackQuery:
         chat_instance="x",
         data=data,
         message=Message(
-            message_id=message_id, date=dt.datetime.now(),
+            message_id=message_id,
+            date=dt.datetime.now(),
             chat=Chat(id=from_id, type="private"),
         ),
     )
@@ -545,7 +578,7 @@ def _edited_html(session) -> list[str]:
 
 
 async def _private(world, user_id: int, text: str, **extra) -> None:
-    session, app, feed, message = world
+    _session, _app, feed, message = world
     update = message(user_id, user_id, text)
     update["message"] = update["message"].model_copy(update=extra) if extra else update["message"]
     await feed(update)
@@ -554,7 +587,8 @@ async def _private(world, user_id: int, text: str, **extra) -> None:
 def _photo_msg(user_id: int, caption: str | None, file_id: str = "photo-1", mid: int = 900) -> dict:
     return {
         "message": Message(
-            message_id=mid, date=dt.datetime.now(),
+            message_id=mid,
+            date=dt.datetime.now(),
             chat=Chat(id=GROUP, type="supergroup", title="Группа"),
             from_user=User(id=user_id, is_bot=False, first_name=f"user{user_id}"),
             caption=caption,
@@ -564,7 +598,7 @@ def _photo_msg(user_id: int, caption: str | None, file_id: str = "photo-1", mid:
 
 
 async def test_e2e_media_caption_photo_and_reply_sticker(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     mention_all._paused._data.clear()
     await app.repo.update_group(GROUP, mention_cooldown=0, mention_interval=0)
     await app.repo.note_member(GROUP, 500, "Аня", username="Anya")
@@ -579,16 +613,27 @@ async def test_e2e_media_caption_photo_and_reply_sticker(world):
 
     # Стикер ответом на /all: без подписи, упоминания отдельным сообщением.
     sticker = Message(
-        message_id=1, date=dt.datetime.now(), chat=Chat(id=GROUP, type="supergroup"),
+        message_id=1,
+        date=dt.datetime.now(),
+        chat=Chat(id=GROUP, type="supergroup"),
         from_user=User(id=500, is_bot=False, first_name="Аня"),
-        sticker=Sticker(file_id="sticker-1", file_unique_id="s", type="regular",
-                        width=512, height=512, is_animated=False, is_video=False),
+        sticker=Sticker(
+            file_id="sticker-1",
+            file_unique_id="s",
+            type="regular",
+            width=512,
+            height=512,
+            is_animated=False,
+            is_video=False,
+        ),
     )
     cmd = Message(
-        message_id=950, date=dt.datetime.now(),
+        message_id=950,
+        date=dt.datetime.now(),
         chat=Chat(id=GROUP, type="supergroup", title="Группа"),
         from_user=User(id=ADMIN, is_bot=False, first_name="Админ"),
-        text="/all", reply_to_message=sticker,
+        text="/all",
+        reply_to_message=sticker,
     )
     await feed({"message": cmd})
     sent_stickers = session.of(SendSticker)
@@ -602,7 +647,9 @@ async def test_e2e_media_caption_photo_and_reply_sticker(world):
     from aiogram.types import VideoNote
 
     vn = Message(
-        message_id=2, date=dt.datetime.now(), chat=Chat(id=GROUP, type="supergroup"),
+        message_id=2,
+        date=dt.datetime.now(),
+        chat=Chat(id=GROUP, type="supergroup"),
         from_user=User(id=500, is_bot=False, first_name="Аня"),
         video_note=VideoNote(file_id="vn-1", file_unique_id="v", length=240, duration=3),
     )
@@ -611,8 +658,7 @@ async def test_e2e_media_caption_photo_and_reply_sticker(world):
     vns = session.of(SendVideoNote)
     assert vns and vns[-1].video_note == "vn-1"
     assert getattr(vns[-1], "caption", None) is None
-    assert any("tg://user?id=501" in (c.text or "") for c in session.of(SendMessage)
-               if c.chat_id == GROUP)
+    assert any("tg://user?id=501" in (c.text or "") for c in session.of(SendMessage) if c.chat_id == GROUP)
 
 
 async def test_e2e_optout_and_template_panel_flow(world):
@@ -628,10 +674,10 @@ async def test_e2e_optout_and_template_panel_flow(world):
     mark = len(session.calls)
     await feed(message(GROUP, ADMIN, "/all"))
     call_slice = session.calls[mark:]
-    sent = "\n".join([c.text or "" for c in call_slice
-                     if isinstance(c, SendMessage) and c.chat_id == GROUP])
-    sent += "\n".join([c.rich_message.html for c in call_slice
-                      if isinstance(c, SendRichMessage) and c.chat_id == GROUP])
+    sent = "\n".join([c.text or "" for c in call_slice if isinstance(c, SendMessage) and c.chat_id == GROUP])
+    sent += "\n".join(
+        [c.rich_message.html for c in call_slice if isinstance(c, SendRichMessage) and c.chat_id == GROUP]
+    )
     assert "tg://user?id=501" in sent and "tg://user?id=500" not in sent
     await feed(message(GROUP, 500, "/all on"))
     assert await app.repo.is_mention_opted_out(GROUP, 500) is False
@@ -680,7 +726,8 @@ async def test_e2e_optout_and_template_panel_flow(world):
     prompt = _edited_html(session)[-1]
     assert "Пришлите шаблон" in prompt
     await _private(
-        world, ADMIN,
+        world,
+        ADMIN,
         "название: срочно\nзаголовок: Срочный сбор участников!\nтекст: Все в голосовой чат\n"
         "эмодзи: 🚨\nрежим: auto\nпоказ: inline\nстиль: banner",
     )

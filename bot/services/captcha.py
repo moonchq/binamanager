@@ -14,14 +14,13 @@ from __future__ import annotations
 import logging
 import secrets
 import time
+from collections.abc import Callable
 from enum import Enum
-from typing import Callable
 
-from .. import texts
+from .. import keyboards, texts
 from ..models import Captcha
 from ..repository import Repository
 from ..telegram_gateway import Gateway
-from .. import keyboards, texts
 
 log = logging.getLogger(__name__)
 

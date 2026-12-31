@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .services.multibots import MultiBotManager
+
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -9,6 +14,7 @@ from pathlib import Path
 from .repository import Repository
 from .services.adfilter import AdFilter
 from .services.antiflood import FloodTracker
+from .services.cache import TTLCache
 from .services.captcha import CaptchaService
 from .services.guard import GroupGuard
 from .services.journal import Journal
@@ -44,11 +50,15 @@ class AppContext:
     cipher: TokenCipher | None = None  # шифрование токенов персональных ботов
     main_bot_id: int | None = None  # ID основного бота (для изоляции групп)
     dev_id: int | None = None  # фиксированный ID разработчика (только основной бот)
-    multibots: object | None = None  # services.multibots.MultiBotManager
+    multibots: MultiBotManager | None = None  # services.multibots.MultiBotManager
     help_url: str | None = None  # полная справка в Telegraph
+    postgres_url: str | None = field(default=None, repr=False)
     db_path: Path | None = None  # файл SQLite — для «бэкап»
     speech: SpeechToText | None = None  # расшифровка голосовых; None — нет ключа STT_API_KEY
     vision: VisionModerator | None = None  # проверка картинок и видео на 18+; None — нет ключа OPENAI_API_KEY
+    confirmations: TTLCache[str] = field(default_factory=lambda: TTLCache(max_size=5000))
+    member_actions: TTLCache[tuple] = field(default_factory=lambda: TTLCache(max_size=5000))
+    updates: TTLCache[bool] = field(default_factory=TTLCache)
     started: float = field(default_factory=time.monotonic)  # для «пинг»: сколько работаю
 
     def __post_init__(self) -> None:
@@ -94,5 +104,15 @@ def build_context(
     flood = FloodTracker()
     captcha = CaptchaService(repo, gw)
     guard = GroupGuard(repo, gw, subs, perms, flood, captcha, vision=vision)
-    return AppContext(repo=repo, gw=gw, perms=perms, subs=subs, flood=flood, captcha=captcha, guard=guard,
-                      ads=AdFilter(), vision=vision, dev_id=dev_id)
+    return AppContext(
+        repo=repo,
+        gw=gw,
+        perms=perms,
+        subs=subs,
+        flood=flood,
+        captcha=captcha,
+        guard=guard,
+        ads=AdFilter(),
+        vision=vision,
+        dev_id=dev_id,
+    )

@@ -10,6 +10,7 @@ import os
 
 DEFAULT_PACKS: tuple[tuple[int, int], ...] = ((100, 50), (500, 200), (1000, 350))
 MAX_PACK = 100_000
+BOT_PRICE = 310
 
 
 def parse_packs(raw: str | None) -> tuple[tuple[int, int], ...]:

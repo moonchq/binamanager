@@ -4,12 +4,10 @@ from __future__ import annotations
 
 import itertools
 import time
-from typing import Callable, Generic, Hashable, TypeVar
-
-V = TypeVar("V")
+from collections.abc import Callable, Hashable
 
 
-class TTLCache(Generic[V]):
+class TTLCache[V]:
     def __init__(self, max_size: int = 50_000, clock: Callable[[], float] = time.monotonic) -> None:
         self._data: dict[Hashable, tuple[float, V]] = {}
         self._max = max_size
@@ -32,6 +30,13 @@ class TTLCache(Generic[V]):
         if len(self._data) >= self._max:
             self._evict()
         self._data[key] = (self._clock() + ttl, value)
+
+    def consume(self, key: Hashable, expected: V) -> bool:
+        """Одноразовое подтверждение в пределах цикла событий."""
+        if self.get(key) != expected:
+            return False
+        self.pop(key)
+        return True
 
     def pop(self, key: Hashable) -> None:
         self._data.pop(key, None)

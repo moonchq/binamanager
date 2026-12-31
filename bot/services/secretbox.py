@@ -42,9 +42,7 @@ class TokenCipher:
         if not raw:
             base = (fallback or "").strip()
             if not base:
-                raise RuntimeError(
-                    "Нет ключа шифрования токенов: задайте BOT_TOKEN_CIPHER_KEY в .env"
-                )
+                raise RuntimeError("Нет ключа шифрования токенов: задайте BOT_TOKEN_CIPHER_KEY в .env")
             # Детерминированный ключ из BOT_TOKEN: не открытый текст, но лучше задать свой.
             raw = hashlib.sha256(("bina:" + base).encode("utf-8")).hexdigest()
         self._master = hashlib.sha256(raw.encode("utf-8")).digest()
@@ -69,8 +67,7 @@ class TokenCipher:
             return False
         current = self.fingerprint(token)
         legacy = token_hash(token)
-        return (hmac.compare_digest(current, fingerprint)
-                or hmac.compare_digest(legacy, fingerprint))
+        return hmac.compare_digest(current, fingerprint) or hmac.compare_digest(legacy, fingerprint)
 
     def _keystream(self, nonce: bytes, size: int) -> bytes:
         out = bytearray()

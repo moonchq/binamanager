@@ -10,13 +10,18 @@ rich во всех состояниях."""
 
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Sequence
+from collections.abc import Sequence
+from datetime import UTC, datetime
 
 from . import emoji as ce
 from .keyboards import (
-    BTN_BUY, BTN_CONNECT, BTN_GROUPS, BTN_HELP, BTN_LOG_CHANNEL, BTN_LOG_GROUP, BTN_MULTIBOT,
-    BTN_PICK_CHANNEL, BTN_PICK_GROUP, BTN_PICK_USER, BTN_PROFILE, BTN_STATUS, add_to_group_url,
+    BTN_CONNECT,
+    BTN_LOG_CHANNEL,
+    BTN_LOG_GROUP,
+    BTN_PICK_CHANNEL,
+    BTN_PICK_GROUP,
+    BTN_PICK_USER,
+    add_to_group_url,
 )
 from .models import Group, MentionLog, MentionTemplate, Resource
 from .rich import esc, mention
@@ -30,7 +35,7 @@ def _kind(r: Resource) -> str:
 
 
 def _on(flag: bool) -> str:
-    return f"{ce.BADGE} вкл" if flag else f"{ce.STOP} выкл"
+    return "🟢 Включено" if flag else "⚪ Выключено"
 
 
 def _button(url: str, label: str, style: str = "primary", icon: ce.Emoji | None = None) -> str:
@@ -54,8 +59,10 @@ def sub_notice(user_id: int, name: str, missing: Sequence[Resource], rules_url: 
     )
 
 
-VOICE_NO_KEY = ("Расшифровка голосовых не настроена на сервере: владелец бота должен указать "
-                "ключ распознавания STT_API_KEY в .env (бесплатный — console.groq.com/keys).")
+VOICE_NO_KEY = (
+    "Расшифровка голосовых не настроена на сервере: владелец бота должен указать "
+    "ключ распознавания STT_API_KEY в .env (бесплатный — console.groq.com/keys)."
+)
 CONTENT_RULE = {"mat": "здесь нельзя материться", "nsfw": "контент 18+ здесь запрещён"}
 
 
@@ -145,10 +152,7 @@ ANONYMOUS_ADMIN = (
     "<i>Отключите «Анонимность» в своих правах или настройте группу из лички с ботом.</i>"
 )
 NOT_ADMIN = f"{ce.STOP} Это действие доступно только администраторам группы."
-NOT_SETTINGS = (
-    f"{ce.STOP} Настройки группы доступны только владельцу и заместителю. "
-    "Ранг выдаёт владелец группы."
-)
+NOT_SETTINGS = f"{ce.STOP} Настройки группы доступны только владельцу и заместителю. Ранг выдаёт владелец группы."
 NOT_SETTINGS_SHORT = "Настройки доступны только владельцу группы и заместителю."
 NO_GROUPS = (
     "Пока нет групп, где вы администратор и бот подключён.\n"
@@ -180,9 +184,7 @@ PICK_TRUSTED = (
 )
 
 
-PICK_LOG = (
-    f"Выберите кнопкой внизу экрана: «{BTN_LOG_CHANNEL}» или «{BTN_LOG_GROUP}»."
-)
+PICK_LOG = f"Выберите кнопкой внизу экрана: «{BTN_LOG_CHANNEL}» или «{BTN_LOG_GROUP}»."
 
 
 def added_resource(title: str, existed: bool) -> str:
@@ -237,16 +239,11 @@ NSFW_VISION_NOTE = " (картинки — после ключа OpenAI)"
 # =====================================================================
 def welcome_generic(bot_username: str) -> str:
     return (
-        f"<h3>{ce.WAVE} Привет!</h3>"
-        "<p>Я помогаю администраторам групп: проверяю обязательную подписку, модерирую и защищаю чат от спама.</p>"
-        "<ul>"
-        "<li>В группах с обязательной подпиской писать могут только подписчики нужных каналов и групп.</li>"
-        "<li>При потоке сообщений попрошу пройти короткую проверку в личке, затем выдам временный мут.</li>"
-        "<li>Команды модерации работают обычными словами: <code>мут</code>, <code>бан</code>, <code>варн</code>.</li>"
-        "</ul>"
-        + _button_rows([_button(add_to_group_url(bot_username), "Добавить меня в группу", "success", ce.PLUS)])
-        + f"<footer>Все разделы — кнопками внизу: «{BTN_GROUPS}», «{BTN_MULTIBOT}», «{BTN_PROFILE}», "
-        f"«{BTN_BUY}» и «{BTN_HELP}».</footer>"
+        "<h3>BinaUpbot</h3>"
+        "<p>Управляйте группами и защищайте чаты от спама.</p>"
+        "<p>Добавьте бота в группу, назначьте администратором и отправьте <code>/setup</code>.</p>"
+        + _button_rows([_button(add_to_group_url(bot_username), "Добавить в группу", "success", ce.PLUS)])
+        + "<footer>Уже подключились? Откройте «Мои группы».</footer>"
     )
 
 
@@ -254,7 +251,12 @@ def welcome_group(group: Group, resources: Sequence[Resource]) -> str:
     out = f"<h3>{ce.LIST} Правила «{esc(group.title)}»</h3>"
     if group.sub_enabled and resources:
         out += "<p>Чтобы писать в группе, подпишитесь:</p>"
-        out += _button_rows([_button(r.url, f"{r.title} · {_kind(r)}", icon=ce.MEGAPHONE if r.kind == "channel" else ce.PEOPLE) for r in resources[:10]])
+        out += _button_rows(
+            [
+                _button(r.url, f"{r.title} · {_kind(r)}", icon=ce.MEGAPHONE if r.kind == "channel" else ce.PEOPLE)
+                for r in resources[:10]
+            ]
+        )
     else:
         out += "<p>Обязательной подписки в этой группе сейчас нет.</p>"
     if group.flood_enabled:
@@ -263,29 +265,13 @@ def welcome_group(group: Group, resources: Sequence[Resource]) -> str:
 
 
 def help_private(bot_username: str, guide_url: str | None = None) -> str:
-    """Краткая справка; подробности — интерактивные разделы и статья."""
     return (
-        f"<h3>{ce.INFO} Кратко</h3>"
-        "<p>Выберите раздел кнопкой ниже или найдите команду поиском. В справке есть примеры, "
-        "ограничения и требования к рангу.</p>"
-        "<table bordered compact>"
-        f"<tr><td>{ce.MEGAPHONE} Подписка</td><td>писать могут только подписчики обязательных каналов и групп</td></tr>"
-        f"<tr><td>{ce.SHIELD} Антифлуд</td><td>проверка CAPTCHA в личке, затем временный мут</td></tr>"
-        f"<tr><td>{ce.TRASH} Антиреклама</td><td>удаляет рекламу, которую присылают боты</td></tr>"
-        f"<tr><td>{ce.HAND} Модерация</td><td>мут, бан, кик, удаление, варны, доверие, списки и амнистия</td></tr>"
-        f"<tr><td>{ce.PEOPLE} Ранги</td><td>владелец, заместитель, главный админ, админ, модератор</td></tr>"
-        f"<tr><td>{ce.ALERT} Жалобы</td><td>участники жалуются — модераторы решают кнопкой в личке</td></tr>"
-        f"<tr><td>{ce.LIST} Журнал</td><td>все действия — в отдельный канал или группу</td></tr>"
-        "</table>"
-        "<h4>Подсказки и поиск</h4>"
-        "<p><code>мут?</code> — как пользоваться командой. <code>помощь варны</code>, <code>/help реклама</code>, "
-        f"<code>search мультибот</code> или <code>?подписка</code> — поиск по справке. "
-        f"В любом чате: <code>@{esc(bot_username)} бан</code>.</p>"
+        "<h3>Помощь · Кратко</h3>"
+        "<p>Для подключения назначьте бота администратором и отправьте <code>/setup</code>.</p>"
+        "<p>Ответьте на сообщение командой <code>!мут 30м флуд</code>. "
+        "Подсказка — <code>мут?</code>.</p>"
+        "<p>Поиск по справке — <code>!помощь мут</code> или <code>/help подписка</code>.</p>"
         + _button_rows([_button(add_to_group_url(bot_username), "Добавить в группу", "success", ce.PLUS)])
-        + (
-            "<footer>Откройте раздел ниже или полную справку со всеми командами.</footer>"
-            if guide_url else "<footer>Откройте раздел кнопкой ниже — там примеры и ограничения.</footer>"
-        )
     )
 
 
@@ -300,10 +286,7 @@ def help_menu() -> str:
 
 
 def help_group(bot_username: str, guide_url: str | None) -> str:
-    text = (
-        f"{ce.INFO} Подсказка по команде: <code>мут?</code>\n"
-        f"Поиск по справке: <code>@{esc(bot_username)} мут</code>"
-    )
+    text = f"{ce.INFO} Подсказка по команде: <code>мут?</code>\nПоиск по справке: <code>@{esc(bot_username)} мут</code>"
     if guide_url:
         text += f'\n<a href="{esc(guide_url)}">Полная справка</a>'
     return text
@@ -333,9 +316,11 @@ def help_section(section, guide_url: str | None = None) -> str:
     examples = list(getattr(section, "examples", ()) or ())
     missing_examples = [(cmd, result) for cmd, result in examples if cmd not in rendered]
     if missing_examples:
-        out += "<p><b>Примеры</b></p><ul>" + "".join(
-            f"<li><code>{esc(cmd)}</code> — {esc(result)}</li>" for cmd, result in missing_examples
-        ) + "</ul>"
+        out += (
+            "<p><b>Примеры</b></p><ul>"
+            + "".join(f"<li><code>{esc(cmd)}</code> — {esc(result)}</li>" for cmd, result in missing_examples)
+            + "</ul>"
+        )
 
     who = getattr(section, "who", "") or ""
     if who and who not in rendered:
@@ -347,7 +332,7 @@ def _slice_results(query: str, sections, page: int, page_size: int) -> tuple[lis
     total = len(sections)
     pages = max(1, (total + page_size - 1) // page_size)
     page = max(0, min(int(page or 0), pages - 1))
-    return list(sections[page * page_size:(page + 1) * page_size]), page, pages
+    return list(sections[page * page_size : (page + 1) * page_size]), page, pages
 
 
 def help_results(query: str, sections, page: int = 0, page_size: int = HELP_PAGE_SIZE) -> str:
@@ -381,10 +366,10 @@ def help_page_meta(total: int, page: int = 0, page_size: int = HELP_PAGE_SIZE) -
 # =====================================================================
 def mod_done(action: str, target: str, duration: str = "", reason: str = "", extra: str = "") -> str:
     lines = {
-        "mute": f"{ce.MUTE} {target} замьючен {duration}.",
-        "unmute": f"{ce.BADGE} {target} размьючен.",
-        "ban": f"{ce.STOP} {target} забанен {duration}.",
-        "unban": f"{ce.BADGE} {target} разбанен — можно вернуться в группу.",
+        "mute": f"{ce.MUTE} {target} ограничен {duration}.",
+        "unmute": f"{ce.BADGE} {target} снова может писать.",
+        "ban": f"{ce.STOP} {target} заблокирован {duration}.",
+        "unban": f"{ce.BADGE} {target} снова может вступить в группу.",
         "kick": f"{ce.HAND} {target} исключён из группы.",
         "trust": f"{ce.SHIELD_CHECK} {target} добавлен в доверенные.",
         "untrust": f"{ce.SHIELD} {target} убран из доверенных.",
@@ -404,7 +389,7 @@ def punishment_label(minutes: int) -> str:
 
 
 def punishment_done(minutes: int) -> str:
-    return "забанен навсегда" if minutes == 0 else f"замьючен {fmt_duration(minutes * 60)}"
+    return "заблокирован навсегда" if minutes == 0 else f"ограничен {fmt_duration(minutes * 60)}"
 
 
 def warn_done(target: str, count: int, limit: int, punishment: str, reason: str = "", term: str = "") -> str:
@@ -424,7 +409,7 @@ def warn_limit_hit(target: str, limit: int, minutes: int, reason: str = "") -> s
 
 
 def unwarn_done(target: str, left: int, limit: int) -> str:
-    return f"{ce.BADGE} С {target} снято предупреждение, осталось {left}/{limit}."
+    return f"{ce.BADGE} {target} · Предупреждение снято, осталось {left}/{limit}."
 
 
 UNWARN_NONE = "У этого участника нет действующих предупреждений."
@@ -460,7 +445,9 @@ def _sanction_rows(items, now: int) -> list[str]:
     for i, b in enumerate(items[:BANLIST_SHOW], 1):
         term = "навсегда" if not b.until else f"ещё {_left(b.until - now)}"
         reason = f" — {esc(b.reason)}" if b.reason else " — <i>без причины</i>"
-        rows.append(f"{i}. {mention(b.user_id, b.name or f'ID {b.user_id}')} · <code>{b.user_id}</code> · {term}{reason}")
+        rows.append(
+            f"{i}. {mention(b.user_id, b.name or f'ID {b.user_id}')} · <code>{b.user_id}</code> · {term}{reason}"
+        )
     if len(items) > BANLIST_SHOW:
         rows.append(f"…и ещё {len(items) - BANLIST_SHOW}")
     return rows
@@ -483,7 +470,7 @@ def warnlist(rows, limit: int) -> str:
         return f"{ce.BADGE} Ни у кого нет действующих предупреждений."
     out = [f"{ce.WARN} <b>Предупреждения: {len(rows)}</b>"]
     for i, (uid, name, count, reasons) in enumerate(rows[:BANLIST_SHOW], 1):
-        why = f" — {esc('; '.join(reasons))}" if reasons else " — <i>без причины</i>"
+        why = f" — {esc('; '.join(reasons)[:200])}" if reasons else " — <i>без причины</i>"
         out.append(f"{i}. {mention(uid, name or f'ID {uid}')} · <code>{uid}</code> · {count}/{limit}{why}")
     if len(rows) > BANLIST_SHOW:
         out.append(f"…и ещё {len(rows) - BANLIST_SHOW}")
@@ -515,8 +502,10 @@ GROUP_LINK_NO_RIGHTS = (
 
 
 def add_invite_dm(group_title: str) -> str:
-    return (f"{ce.PERSON_ADD} Вас пригласили вернуться в группу «{esc(group_title)}».\n"
-            "<i>Ссылка одноразовая и действует сутки.</i>")
+    return (
+        f"{ce.PERSON_ADD} Вас пригласили вернуться в группу «{esc(group_title)}».\n"
+        "<i>Ссылка одноразовая и действует сутки.</i>"
+    )
 
 
 def add_done(who: str, unbanned: bool, delivered_by: str | None) -> str:
@@ -527,12 +516,14 @@ def add_done(who: str, unbanned: bool, delivered_by: str | None) -> str:
 
 
 def add_link_for_admin(who: str, link: str) -> str:
-    return (f"{ce.PERSON_ADD} Ссылка для {who} — одноразовая, действует сутки. Перешлите её:\n{link}")
+    return f"{ce.PERSON_ADD} Ссылка для {who} — одноразовая, действует сутки. Перешлите её:\n{link}"
 
 
 def amnesty_ask(n: int, who: str) -> str:
-    return (f"{ce.WARN} Разбанить всех из банлиста ({n})? Они смогут вернуться в группу.\n"
-            f"<i>Подтвердить может только {who}.</i>")
+    return (
+        f"{ce.WARN} Разбанить всех из банлиста ({n})? Они смогут вернуться в группу.\n"
+        f"<i>Подтвердить может только {who}.</i>"
+    )
 
 
 def amnesty_done(n: int, failed: int, who: str) -> str:
@@ -579,9 +570,7 @@ RANK_CAN = {
     5: "Всё. Владелец группы не меняется.",
 }
 
-MOD_NO_TARGET = (
-    "Кому? Ответьте этой командой на сообщение человека или укажите <code>@username</code> или ID."
-)
+MOD_NO_TARGET = "Кому? Ответьте этой командой на сообщение человека или укажите <code>@username</code> или ID."
 MOD_UNKNOWN_USER = (
     "Не знаю такого @username: бот запоминает только тех, кто писал при нём. "
     "Ответьте командой на сообщение человека или укажите его ID."
@@ -621,9 +610,7 @@ MOD_MODERATOR_LIMIT = "Модератор может мутить не доль�
 MOD_OWNER_FIXED = "Владельца группы нельзя назначить или понизить."
 MOD_NO_REPLY = "Ответьте этой командой на сообщение, которое нужно удалить."
 MOD_FAILED = "Telegram не выполнил действие. Проверьте права бота в группе."
-MOD_RANK_USAGE = (
-    "Какой ранг? Цифрой или словом: 1 — модератор, 2 — админ, 3 — ст. админ, 4 — заместитель."
-)
+MOD_RANK_USAGE = "Какой ранг? Цифрой или словом: 1 — модератор, 2 — админ, 3 — ст. админ, 4 — заместитель."
 MOD_RANK_TOP = "Выше заместителя повысить нельзя."
 MOD_NOT_LOWER = "Это не понижение: укажите ранг ниже нынешнего."
 
@@ -639,10 +626,14 @@ def mod_bot_rights(need: str) -> str:
 def cmd_hint(section, action: str, rank_title: str, allowed: bool) -> str:
     """Подсказка «мут?»: что делает команда, как писать, примеры, хватает ли ранга."""
     lines = [f"{ce.INFO} <b>{esc(section.title)}</b> — {esc(section.summary)}"]
-    lines += [f"• {note}" for note in section.notes]
-    lines.append("<b>Примеры</b>")
-    lines += [f"<code>{esc(c)}</code> — {esc(r)}" for c, r in section.examples]
-    lines.append(f"Кто может: {section.who}.")
+    from .commands import BY_NAME, example
+
+    lines.append(f"Пример · <code>{example(BY_NAME[action])}</code>")
+    if action == "mute":
+        lines.append("Без срока — 1 час. Для выбора участника ответьте на сообщение.")
+    elif action == "ban":
+        lines.append("Без срока — навсегда. Для выбора участника ответьте на сообщение.")
+    lines.append(f"Подробнее · <code>/help {action}</code>")
     mark = ce.BADGE if allowed else ce.STOP
     lines.append(f"{mark} Ваш ранг: {rank_title}" + ("" if allowed else " — этой команды пока нет"))
     return "\n".join(lines)
@@ -654,8 +645,7 @@ REPORT_COOLDOWN = "Жалобу можно отправлять не чаще р
 REPORT_DUPLICATE = f"{ce.BADGE} На это сообщение уже пожаловались — модераторы в курсе."
 REPORT_SELF = "Нельзя пожаловаться на себя."
 REPORT_NOBODY = (
-    "Жалобу некому отправить: никто из модераторов не открывал личку с ботом. "
-    "Она записана в журнал, если он включён."
+    "Жалобу некому отправить: никто из модераторов не открывал личку с ботом. Она записана в журнал, если он включён."
 )
 
 
@@ -679,8 +669,12 @@ def report_dm(r) -> str:
     return text
 
 
-REPORT_DECISIONS = {"d": "сообщение удалено", "m": "замьючен на 1 час", "b": "забанен навсегда",
-                    "x": "жалоба отклонена"}
+REPORT_DECISIONS = {
+    "d": "сообщение удалено",
+    "m": "ограничен на 1 час",
+    "b": "заблокирован навсегда",
+    "x": "жалоба отклонена",
+}
 
 
 def report_resolved(decision: str, by_id: int, by_name: str) -> str:
@@ -689,11 +683,29 @@ def report_resolved(decision: str, by_id: int, by_name: str) -> str:
 
 # ---------- журнал ----------
 LOG_TAGS = {
-    "mute": "#мут", "unmute": "#размут", "ban": "#бан", "unban": "#разбан", "kick": "#кик", "del": "#удаление",
-    "warn": "#варн", "unwarn": "#разварн", "trust": "#доверие", "untrust": "#доверие",
-    "promote": "#ранг", "demote": "#ранг", "report": "#жалоба", "resolve": "#жалоба", "ad": "#реклама",
-    "flood": "#антифлуд", "warn_limit": "#варн", "amnesty": "#амнистия", "add": "#возврат", "perms": "#права",
-    "all": "#все", "mat": "#мат", "nsfw": "#18плюс",
+    "mute": "#мут",
+    "unmute": "#размут",
+    "ban": "#бан",
+    "unban": "#разбан",
+    "kick": "#кик",
+    "del": "#удаление",
+    "warn": "#варн",
+    "unwarn": "#разварн",
+    "trust": "#доверие",
+    "untrust": "#доверие",
+    "promote": "#ранг",
+    "demote": "#ранг",
+    "report": "#жалоба",
+    "resolve": "#жалоба",
+    "ad": "#реклама",
+    "flood": "#антифлуд",
+    "warn_limit": "#варн",
+    "amnesty": "#амнистия",
+    "add": "#возврат",
+    "perms": "#права",
+    "all": "#все",
+    "mat": "#мат",
+    "nsfw": "#18плюс",
 }
 
 
@@ -703,18 +715,26 @@ def log_entry(kind: str, group_title: str, lines: Sequence[str]) -> str:
 
 
 def log_flood_mute(group_title: str, user_id: int, name: str, minutes: int) -> str:
-    return log_entry("flood", group_title, [
-        f"Кому: {mention(user_id, name)} (ID <code>{user_id}</code>)",
-        f"Мут {fmt_duration(minutes * 60)} за продолжение флуда",
-    ])
+    return log_entry(
+        "flood",
+        group_title,
+        [
+            f"Кому: {mention(user_id, name)} (ID <code>{user_id}</code>)",
+            f"Мут {fmt_duration(minutes * 60)} за продолжение флуда",
+        ],
+    )
 
 
 def log_content(kind: str, group_title: str, user_id: int, name: str, reason: str) -> str:
     what = "мат" if kind == "mat" else "18+"
-    return log_entry(kind, group_title, [
-        f"Кто: {mention(user_id, name)} (ID <code>{user_id}</code>)",
-        f"Сообщение удалено: {what} — «{esc(reason[:80])}»",
-    ])
+    return log_entry(
+        kind,
+        group_title,
+        [
+            f"Кто: {mention(user_id, name)} (ID <code>{user_id}</code>)",
+            f"Сообщение удалено: {what} — «{esc(reason[:80])}»",
+        ],
+    )
 
 
 # ---------- универсальные наказания ----------
@@ -727,21 +747,30 @@ VIOLATION_LABEL = {
 }
 
 
-def log_punish(kind: str, group_title: str, user_id: int, name: str, label: str,
-               summary: str, reason: str, number: int) -> str:
-    return log_entry(kind, group_title, [
-        f"Кто: {mention(user_id, name)} (ID <code>{user_id}</code>)",
-        f"Нарушение: {esc(label)} · №{number}",
-        f"Действие: {esc(summary)}",
-        f"Причина: {esc(reason[:120])}" if reason else "",
-    ])
+def log_punish(
+    kind: str, group_title: str, user_id: int, name: str, label: str, summary: str, reason: str, number: int
+) -> str:
+    return log_entry(
+        kind,
+        group_title,
+        [
+            f"Кто: {mention(user_id, name)} (ID <code>{user_id}</code>)",
+            f"Нарушение: {esc(label)} · №{number}",
+            f"Действие: {esc(summary)}",
+            f"Причина: {esc(reason[:120])}" if reason else "",
+        ],
+    )
 
 
 def log_punish_error(kind: str, group_title: str, user_id: int, error: str) -> str:
-    return log_entry(kind, group_title, [
-        f"Кому: ID <code>{user_id}</code>",
-        f"{ce.WARN} Не удалось применить наказание: {esc(error)}",
-    ])
+    return log_entry(
+        kind,
+        group_title,
+        [
+            f"Кому: ID <code>{user_id}</code>",
+            f"{ce.WARN} Не удалось применить наказание: {esc(error)}",
+        ],
+    )
 
 
 def captcha(group_title: str, question: str) -> str:
@@ -761,34 +790,41 @@ CAPTCHA_SOLVED = (
 )
 CAPTCHA_WRONG = f"<h3>{ce.CROSS} Неверно</h3><p>Отправил новую задачу ниже.</p>"
 CAPTCHA_WRONG_FINAL = f"<h3>{ce.CROSS} Неверно</h3>"
-CAPTCHA_LIMIT = f"<h3>{ce.TIMER} Слишком много попыток</h3><p>Попробуйте позже: напишите в группу, и я пришлю новую проверку.</p>"
+CAPTCHA_LIMIT = (
+    f"<h3>{ce.TIMER} Слишком много попыток</h3><p>Попробуйте позже: напишите в группу, и я пришлю новую проверку.</p>"
+)
 CAPTCHA_EXPIRED = f"<h3>{ce.CLOCK} Проверка устарела</h3>"
 CAPTCHA_USED = "Эта проверка уже использована."
 CAPTCHA_FOREIGN = "Эта проверка выдана не вам."
 
 
-def panel(group: Group, resources: Sequence[Resource]) -> str:
-    spam_on = (group.flood_enabled or group.ads_enabled or group.mat_enabled
-               or group.nsfw_enabled or group.voice_text_enabled)
+def panel(group: Group, resources: Sequence[Resource], rights=None) -> str:
+    deletion = "Права не проверены"
+    if rights is not None:
+        deletion = "🟢 Доступно" if rights.can_delete_messages else "🔴 Нет права удалять сообщения"
+    subscription = _on(group.sub_enabled)
+    if group.sub_enabled and not resources:
+        subscription = "🟡 Добавьте ресурс"
+    enabled = sum((group.flood_enabled, group.ads_enabled, group.mat_enabled, group.nsfw_enabled))
     return (
-        f"<h3>{ce.GEAR} {esc(group.title)}</h3>"
+        f"<h3>{esc(group.title)}</h3>"
         "<table bordered compact>"
-        f"<tr><td>{ce.SHIELD} Защита</td><td>{_on(spam_on)}</td></tr>"
-        f"<tr><td>{ce.MEGAPHONE} Подписка</td><td>{_on(group.sub_enabled)} · {_count(len(resources))}</td></tr>"
-        f"<tr><td>{ce.WARN} Антиспам</td><td>флуд {_on(group.flood_enabled)} · реклама {_on(group.ads_enabled)}</td></tr>"
-        f"<tr><td>{ce.STOP} Контент</td><td>мат {_on(group.mat_enabled)} · 18+ {_on(group.nsfw_enabled)}"
-        f" · голос {_on(group.voice_text_enabled)}</td></tr>"
-        f"<tr><td>{ce.LIST} Журнал</td><td>{_on(bool(group.log_chat_id))}</td></tr>"
-        "</table>"
-        "<footer>Выберите раздел — настройки откроются здесь же.</footer>"
+        f"<tr><td>Удаление</td><td>{deletion}</td></tr>"
+        f"<tr><td>Защита · по настройкам</td><td>{enabled} из 4</td></tr>"
+        f"<tr><td>Подписка</td><td>{subscription} · {len(resources)}</td></tr>"
+        f"<tr><td>Журнал</td><td>{'Настроен' if group.log_chat_id else 'Не подключён'}</td></tr>"
+        "</table><footer>Права бота и статистика — в обзоре.</footer>"
     )
 
 
 def _count(n: int) -> str:
     if n == 0:
         return "каналов нет"
-    word = "канал" if n % 10 == 1 and n % 100 != 11 else (
-        "канала" if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else "каналов")
+    word = (
+        "канал"
+        if n % 10 == 1 and n % 100 != 11
+        else ("канала" if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else "каналов")
+    )
     return f"{n} {word}"
 
 
@@ -809,8 +845,10 @@ def flood_view(group: Group) -> str:
 
 def resources_view(group: Group, resources: Sequence[Resource]) -> str:
     """Обязательные каналы и группы: подписка на них нужна, чтобы писать."""
-    head = (f"<h4>{ce.MEGAPHONE} Каналы и группы для подписки</h4>"
-            "<p>Чтобы писать в группе, нужно быть подписанным на всё из списка.</p>")
+    head = (
+        f"<h4>{ce.MEGAPHONE} Каналы и группы для подписки</h4>"
+        "<p>Чтобы писать в группе, нужно быть подписанным на всё из списка.</p>"
+    )
     if not resources:
         return head + "<p>Пока пусто — нажмите «Добавить». Без списка писать могут все.</p>"
     rows = "".join(
@@ -818,7 +856,10 @@ def resources_view(group: Group, resources: Sequence[Resource]) -> str:
         f"<td>{f'{ce.WARN} нет доступа' if r.error else ce.BADGE}</td></tr>"
         for i, r in enumerate(resources, 1)
     )
-    return head + f"<table bordered striped compact><tr><th>#</th><th>Название</th><th>Тип</th><th>Доступ</th></tr>{rows}</table>"
+    return (
+        head
+        + f"<table bordered striped compact><tr><th>#</th><th>Название</th><th>Тип</th><th>Доступ</th></tr>{rows}</table>"
+    )
 
 
 def choose_group() -> str:
@@ -826,17 +867,11 @@ def choose_group() -> str:
 
 
 # ---------- /a: панель группы ----------
-A_NOT_CONNECTED = (
-    f"{ce.STOP} Группа не подключена. Добавьте бота администратором — "
-    "защита включится сама."
-)
+A_NOT_CONNECTED = f"{ce.STOP} Группа не подключена. Добавьте бота администратором — защита включится сама."
 
 
 def A_OPEN_PANEL(title: str) -> str:
-    return (
-        f"<h4>{ce.GEAR} {esc(title)}</h4>"
-        "<p>Настройки откроются в личке — их увидите только вы.</p>"
-    )
+    return f"<h4>{ce.GEAR} {esc(title)}</h4><p>Настройки откроются в личке — их увидите только вы.</p>"
 
 
 def moderation_view(group: Group) -> str:
@@ -854,10 +889,10 @@ def moderation_view(group: Group) -> str:
 
 def spam_view(group: Group) -> str:
     return (
-        f"<h4>{ce.SHIELD} Антиспам</h4>"
+        f"<h4>{esc(group.title)} · Защита сообщества</h4>"
         "<table bordered compact>"
         f"<tr><td>{ce.SHIELD} Флуд</td><td>{_on(group.flood_enabled)} · {_strength(group)}</td></tr>"
-        f"<tr><td>{ce.TRASH} Реклама</td><td>{_on(group.ads_enabled)}</td></tr>"
+        f"<tr><td>Антиреклама</td><td>{_on(group.ads_enabled)} · {'наблюдение' if group.ads_observe else 'удаление'}</td></tr>"
         f"<tr><td>{ce.STOP} Антимат</td><td>{_on(group.mat_enabled)}</td></tr>"
         f"<tr><td>{ce.LOCK} Анти-18+</td><td>{_on(group.nsfw_enabled)}</td></tr>"
         f"<tr><td>{ce.MIC} Голосовые → текст</td><td>{_on(group.voice_text_enabled)}</td></tr>"
@@ -901,10 +936,18 @@ def me_home(*, name: str, username: str | None, user_id: int, groups: int, owner
     )
 
 
-def me_profile(name: str, username: str | None, user_id: int, groups: int,
-               registered_at: int | None, balance: int, bots: int, owner: bool) -> str:
+def me_profile(
+    name: str,
+    username: str | None,
+    user_id: int,
+    groups: int,
+    registered_at: int | None,
+    balance: int,
+    bots: int,
+    owner: bool,
+) -> str:
     who = f"@{username}" if username else "—"
-    registered = datetime.fromtimestamp(registered_at).strftime("%d.%m.%Y") if registered_at else "неизвестно"
+    registered = datetime.fromtimestamp(registered_at, UTC).strftime("%d.%m.%Y") if registered_at else "неизвестно"
     role = "владелец бота (основного)" if owner else "пользователь"
     return (
         f"<h3>{ce.PERSON} Мой профиль</h3>"
@@ -925,7 +968,7 @@ def me_profile(name: str, username: str | None, user_id: int, groups: int,
 def me_help(bot_username: str) -> str:
     return (
         f"<h4>{ce.INFO} Помощь</h4>"
-        "<p><code>/a</code> — закрытая панель разработчика; <code>/settings</code> — настройки группы, "
+        "<p><code>/settings</code> — настройки группы, "
         "<code>/me</code> — профиль, "
         "<code>/help</code> — справка.</p>"
         f"<footer>В группе: мут, бан, варн — ответом на сообщение. "
@@ -951,9 +994,7 @@ def luna_home(balance: int) -> str:
 
 
 def luna_buy(packs) -> str:
-    rows = "".join(
-        f"<tr><td>{amount} Luna</td><td>{stars} Stars</td></tr>" for amount, stars in packs
-    )
+    rows = "".join(f"<tr><td>{amount} Luna</td><td>{stars} Stars</td></tr>" for amount, stars in packs)
     return (
         f"<h4>{ce.PLUS} Купить Luna</h4>"
         "<p>Luna — внутренняя валюта бота для создания и обслуживания мультиботов. "
@@ -973,8 +1014,8 @@ def luna_history(rows) -> str:
     lines = []
     for row in rows:
         sign = "+" if row.amount > 0 else "−"
-        when = datetime.fromtimestamp(row.created_at).strftime("%d.%m %H:%M")
-        label = LUNA_LABEL.get(row.kind, row.kind)
+        when = datetime.fromtimestamp(row.created_at, UTC).strftime("%d.%m %H:%M UTC")
+        label = esc(LUNA_LABEL.get(row.kind, row.kind))
         reason = f" · {esc(row.reason)}" if row.reason else ""
         lines.append(f"<li>{when} · {label}{reason} · <b>{sign}{abs(row.amount)}</b></li>")
     return f"<h4>{ce.LIST} История Luna</h4><ul>{''.join(lines)}</ul>"
@@ -1037,7 +1078,8 @@ def warns_view(group: Group) -> str:
 def journal_view(group: Group) -> str:
     state = (
         f"<p>{ce.BADGE} Включён: записи уходят в чат <code>{group.log_chat_id}</code>.</p>"
-        if group.log_chat_id else f"<p>{ce.STOP} Выключен.</p>"
+        if group.log_chat_id
+        else f"<p>{ce.STOP} Выключен.</p>"
     )
     return (
         f"<h4>{ce.LIST} Журнал действий</h4>{state}"
@@ -1059,9 +1101,10 @@ JOURNAL_FAILED = "Не получилось написать в выбранны
 
 
 def ranks_view(group: Group, members, titles) -> str:
-    rows = "".join(
-        f"<tr><td>{esc(m.name)}</td><td>{titles[m.rank]}</td></tr>" for m in members
-    ) or "<tr><td>пока никого</td><td></td></tr>"
+    rows = (
+        "".join(f"<tr><td>{esc(m.name)}</td><td>{titles[m.rank]}</td></tr>" for m in members)
+        or "<tr><td>пока никого</td><td></td></tr>"
+    )
     return (
         f"<h4>{ce.PEOPLE} Ранги «{esc(group.title)}»</h4>"
         f"<table bordered striped compact><tr><th>Кто</th><th>Ранг</th></tr>{rows}</table>"
@@ -1096,17 +1139,25 @@ def status(
     captchas_24h: int,
     ads_24h: int = 0,
 ) -> str:
-    rights = f"{ce.BADGE} все нужные права есть" if not need_rights else f"{ce.WARN} не хватает: " + ", ".join(esc(n) for n in need_rights)
-    res_rows = "".join(
-        f"<li>{esc(r.title)} — {f'{ce.WARN} нет доступа для проверки' if r.error else ce.BADGE}</li>" for r in resources
-    ) or "<li>нет</li>"
+    rights = (
+        f"{ce.BADGE} все нужные права есть"
+        if not need_rights
+        else f"{ce.WARN} не хватает: " + ", ".join(esc(n) for n in need_rights)
+    )
+    res_rows = (
+        "".join(
+            f"<li>{esc(r.title)} — {f'{ce.WARN} нет доступа для проверки' if r.error else ce.BADGE}</li>"
+            for r in resources
+        )
+        or "<li>нет</li>"
+    )
     return (
         f"<h3>{ce.GAUGE} Статус «{esc(group.title)}»</h3>"
         "<table bordered compact>"
-        f"<tr><td>Права бота</td><td>{rights}</td></tr>"
+        f"<tr><td>ID группы</td><td><code>{group.chat_id}</code></td></tr><tr><td>Права бота</td><td>{rights}</td></tr>"
         f"<tr><td>Обязательная подписка</td><td>{_on(group.sub_enabled)}</td></tr>"
         f"<tr><td>Антифлуд</td><td>{_on(group.flood_enabled)}</td></tr>"
-        f"<tr><td>Антиреклама · бета</td><td>{_on(group.ads_enabled)}</td></tr>"
+        f"<tr><td>Реклама от ботов</td><td>{_on(group.ads_enabled)}</td></tr>"
         f"<tr><td>Антимат</td><td>{_on(group.mat_enabled)}</td></tr>"
         f"<tr><td>Анти-18+</td><td>{_on(group.nsfw_enabled)}</td></tr>"
         f"<tr><td>Голосовые → текст</td><td>{_on(group.voice_text_enabled)}</td></tr>"
@@ -1165,7 +1216,7 @@ SELF_SETUP_HINT = (
 
 def self_groups(groups=()) -> str:
     items = "".join(
-        f"<li><a href=\"{esc(g.invite_link)}\">{esc(g.title)}</a></li>" if g.invite_link else f"<li>{esc(g.title)}</li>"
+        f'<li><a href="{esc(g.invite_link)}">{esc(g.title)}</a></li>' if g.invite_link else f"<li>{esc(g.title)}</li>"
         for g in groups
     )
     return (
@@ -1188,8 +1239,11 @@ def self_card(title: str, rank: str, muted: bool, banned: bool, warns: int, limi
 
 
 SELF_DONE = {
-    "um": "Мут снят.", "ub": "Бан снят.", "uw": "Предупреждения сняты.",
-    "tr": "Вы в доверенных.", "ut": "Вы больше не в доверенных.",
+    "um": "Мут снят.",
+    "ub": "Бан снят.",
+    "uw": "Предупреждения сняты.",
+    "tr": "Вы в доверенных.",
+    "ut": "Вы больше не в доверенных.",
 }
 SELF_NOTE = "Сам себе (владелец бота)"
 SELF_BTN_OPEN = "Открыть"
@@ -1216,17 +1270,18 @@ def self_rank_line(old: str, new: str | None) -> str:
     return f"Ранг: {old} → {new or SELF_RANK_NONE}"
 
 
-
 def self_rank_done(rank: str) -> str:
     return f"Ранг: {rank}."
 
 
 # ---------- права («доступ») ----------
 RANK_SHORT = {1: "модератор", 2: "администратор", 3: "главный админ", 4: "заместитель", 5: "владелец"}
-PERMS_HELP = ("Изменить: <code>пк бан 5</code> — бан только у владельца. "
-              "Вернуть как было: <code>пк бан сброс</code>, всё сразу — <code>пк сброс</code>.\n"
-              "<i>1 — модератор, 2 — администратор, 3 — главный админ, 4 — заместитель, 5 — владелец. "
-              "Работает и <code>доступ</code>.</i>")
+PERMS_HELP = (
+    "Изменить: <code>пк бан 5</code> — бан только у владельца. "
+    "Вернуть как было: <code>пк бан сброс</code>, всё сразу — <code>пк сброс</code>.\n"
+    "<i>1 — модератор, 2 — администратор, 3 — главный админ, 4 — заместитель, 5 — владелец. "
+    "Работает и <code>доступ</code>.</i>"
+)
 PERMS_UNKNOWN = "Не знаю такой функции. Список всех — <code>пк</code>."
 PERMS_ABOVE_OWN = "Нельзя поставить ранг выше своего."
 
@@ -1266,8 +1321,9 @@ def all_call(who: str, text: str, mentions: list[str]) -> str:
     return head + ("\n" + ", ".join(mentions) if mentions else "")
 
 
-ALL_NOBODY = ("Пока некого звать: бот ещё не накопил участников этой группы "
-              "(они появляются из сообщений и событий вступления).")
+ALL_NOBODY = (
+    "Пока некого звать: бот ещё не накопил участников этой группы (они появляются из сообщений и событий вступления)."
+)
 
 
 def all_wait(minutes: int) -> str:
@@ -1300,12 +1356,19 @@ def _delay_label(seconds: int) -> str:
     return f"{seconds} с"
 
 
-def mentions_view(group: Group, *, known: int, total: int | None, templates: int,
-                  exclusions: int, optouts: int, allowed: int, rank_title: str) -> str:
-    cat = ("все известные" if group.mention_category == "all"
-           else f"активные за {group.mention_window_days} дн.")
-    coverage = (f"{known} из {total}" if total is not None
-                else f"{known} (всего в группе Telegram не сообщает)")
+def mentions_view(
+    group: Group,
+    *,
+    known: int,
+    total: int | None,
+    templates: int,
+    exclusions: int,
+    optouts: int,
+    allowed: int,
+    rank_title: str,
+) -> str:
+    cat = "все известные" if group.mention_category == "all" else f"активные за {group.mention_window_days} дн."
+    coverage = f"{known} из {total}" if total is not None else f"{known} (всего в группе Telegram не сообщает)"
     return (
         f"<h4>{ce.MEGAPHONE} Система призывов</h4>"
         "<table bordered compact>"
@@ -1318,7 +1381,8 @@ def mentions_view(group: Group, *, known: int, total: int | None, templates: int
         f"<tr><td>Исключения</td><td>шаблоны: {templates} · чёрный список: {exclusions} · "
         f"отказы: {optouts}</td></tr>"
         f"<tr><td>Доступ</td><td>ранг «{esc(rank_title)}» и выше"
-        + (f" · лично разрешено: {allowed}" if allowed else "") + "</td></tr>"
+        + (f" · лично разрешено: {allowed}" if allowed else "")
+        + "</td></tr>"
         "</table>"
         "<footer>В группе: <code>/all текст</code>, <code>/all шаблон имя</code>. "
         "Участник может отказаться: <code>/all off</code> / <code>/all on</code>.</footer>"
@@ -1326,8 +1390,10 @@ def mentions_view(group: Group, *, known: int, total: int | None, templates: int
 
 
 def mentions_templates_view(group: Group, items: Sequence[MentionTemplate]) -> str:
-    head = (f"<h4>{ce.LIST} Шаблоны призывов</h4>"
-            "<p>Шаблон хранит заголовок, текст, эмодзи, оформление, способ упоминаний и медиа.</p>")
+    head = (
+        f"<h4>{ce.LIST} Шаблоны призывов</h4>"
+        "<p>Шаблон хранит заголовок, текст, эмодзи, оформление, способ упоминаний и медиа.</p>"
+    )
     if not items:
         return head + "<p>Пока нет шаблонов. Нажмите «Добавить шаблон».</p>"
     rows = "".join(
@@ -1358,13 +1424,11 @@ MENTION_TEMPLATE_PROMPT = (
 
 
 def mentions_exclusions_view(group: Group, exclusions: Sequence, optouts: int) -> str:
-    rows = "".join(
-        f"<tr><td><code>{e.user_id}</code></td><td>{esc(e.name or '—')}</td></tr>"
-        for e in exclusions[:30]
-    )
+    rows = "".join(f"<tr><td><code>{e.user_id}</code></td><td>{esc(e.name or '—')}</td></tr>" for e in exclusions[:30])
     table = (
         "<table bordered striped compact><tr><th>ID</th><th>Имя</th></tr>" + rows + "</table>"
-        if exclusions else "<p>Ручной чёрный список пуст.</p>"
+        if exclusions
+        else "<p>Ручной чёрный список пуст.</p>"
     )
     return (
         f"<h4>{ce.STOP} Исключения из призывов</h4>"
@@ -1382,14 +1446,15 @@ def mentions_allowed_view(group: Group, ids: Sequence[int], rank_title: str) -> 
     rows = "".join(f"<tr><td><code>{uid}</code></td></tr>" for uid in ids)
     table = (
         "<table bordered striped compact><tr><th>ID администратора</th></tr>" + rows + "</table>"
-        if ids else "<p>Личного списка нет — работают ранги.</p>"
+        if ids
+        else "<p>Личного списка нет — работают ранги.</p>"
     )
     return (
         f"<h4>{ce.LOCK} Кто может звать всех</h4>"
         f"<p>По умолчанию — ранг «{esc(rank_title)}» и выше. Меняется командой "
         f"<code>доступ все 1–5</code> или кнопкой ниже для отдельных администраторов.</p>"
-        + table +
-        "<footer>Лично разрешённые администраторы могут вызывать /all, даже если их ранг ниже.</footer>"
+        + table
+        + "<footer>Лично разрешённые администраторы могут вызывать /all, даже если их ранг ниже.</footer>"
     )
 
 
@@ -1417,8 +1482,7 @@ AL_TEMPLATE_REMOVED = "Шаблон удалён."
 AL_TEMPLATE_ALREADY_REMOVED = "Уже удалён."
 AL_BAD_ID = "Неверный ID."
 AL_EXCLUSION_PROMPT = (
-    f"{ce.STOP} Пришлите ID участника, его @username или перешлите его сообщение — "
-    "добавим в чёрный список призывов."
+    f"{ce.STOP} Пришлите ID участника, его @username или перешлите его сообщение — добавим в чёрный список призывов."
 )
 AL_EXCLUSION_BAD_USER = "Не понял пользователя. Пришлите числовой ID, известный @username или перешлите сообщение."
 AL_EXCLUSION_ADDED = "Добавлен в чёрный список призывов."
@@ -1456,8 +1520,11 @@ def mentions_history_view(group: Group, logs: Sequence[MentionLog]) -> str:
     for item in logs:
         stamp = datetime.fromtimestamp(item.created_at).strftime("%d.%m %H:%M") if item.created_at else "—"
         who = esc(item.actor_name or str(item.actor_id))
-        coverage = (f"{item.coverage_known}/{item.coverage_total}" if item.coverage_total is not None
-                    else str(item.coverage_known))
+        coverage = (
+            f"{item.coverage_known}/{item.coverage_total}"
+            if item.coverage_total is not None
+            else str(item.coverage_known)
+        )
         tpl = f" · шаблон {esc(item.template_name)}" if item.template_name else ""
         media = f" · медиа {esc(item.media_kind)}" if item.media_kind else ""
         rows.append(
@@ -1467,8 +1534,7 @@ def mentions_history_view(group: Group, logs: Sequence[MentionLog]) -> str:
         )
     return head + (
         "<table bordered striped compact><tr><th>Когда</th><th>Кто</th><th>Найдено</th>"
-        "<th>Упомянуто</th><th>Сообщений</th><th>Ошибок</th><th>Охват</th></tr>"
-        + "".join(rows) + "</table>"
+        "<th>Упомянуто</th><th>Сообщений</th><th>Ошибок</th><th>Охват</th></tr>" + "".join(rows) + "</table>"
     )
 
 
@@ -1476,6 +1542,7 @@ def mentions_history_view(group: Group, logs: Sequence[MentionLog]) -> str:
 def admin_menu(stats: dict[str, int], uptime: float, memory_mb: float | None, db_mb: float | None) -> str:
     def n(key: str) -> int:
         return stats.get(key, 0)
+
     system = f"работаю {_uptime(uptime)}"
     if memory_mb is not None:
         system += f" · память {memory_mb:.0f} МБ"
@@ -1487,8 +1554,11 @@ def admin_menu(stats: dict[str, int], uptime: float, memory_mb: float | None, db
         ("Писали в группах за 30 дней", n("active")),
     ]
     day = [
-        ("Мутов", n("mod_mute") + n("mute")), ("Банов", n("mod_ban")), ("Киков", n("mod_kick")),
-        ("Предупреждений", n("warns")), ("CAPTCHA", n("captcha") + n("captcha_failed")),
+        ("Мутов", n("mod_mute") + n("mute")),
+        ("Банов", n("mod_ban")),
+        ("Киков", n("mod_kick")),
+        ("Предупреждений", n("warns")),
+        ("CAPTCHA", n("captcha") + n("captcha_failed")),
         ("Рекламы удалено", n("ad")),
     ]
     table = "".join(f"<tr><td>{t}</td><td>{v}</td></tr>" for t, v in rows)
@@ -1505,9 +1575,14 @@ def admin_menu(stats: dict[str, int], uptime: float, memory_mb: float | None, db
 # =====================================================================
 # Панель владельца (/a) и мультиботы
 # =====================================================================
-def owner_home(name: str, groups: int, bots: int, balance: int,
-               stats: dict[str, int] | None = None,
-               bot_username: str | None = None) -> str:
+def owner_home(
+    name: str,
+    groups: int,
+    bots: int,
+    balance: int,
+    stats: dict[str, int] | None = None,
+    bot_username: str | None = None,
+) -> str:
     stats = stats or {}
     target = f"@{esc(bot_username)}" if bot_username else "Bina"
     return (
@@ -1543,20 +1618,24 @@ def _bot_added_by(group: Group) -> str:
 
 def owner_groups_list(groups, page: int = 0, page_size: int = 8) -> str:
     if not groups:
-        return (f"<h4>{ce.PEOPLE} Группы</h4><p>Пока нет групп, где вам доступны настройки.</p>"
-                "<footer>Добавьте бота в группу администратором и нажмите «Подключить группу».</footer>")
+        return (
+            f"<h4>{ce.PEOPLE} Группы</h4><p>Пока нет групп, где вам доступны настройки.</p>"
+            "<footer>Добавьте бота в группу администратором и нажмите «Подключить группу».</footer>"
+        )
     total = len(groups)
     page = max(0, min(page, (total - 1) // page_size))
     start = page * page_size
     items = [
         f"<li>{ce.BADGE} {esc(g.title) or g.chat_id} · <code>{g.chat_id}</code>"
         f"<br>Добавил в систему: {_added_by(g)} · добавил бота в Telegram: {_bot_added_by(g)}</li>"
-        for g in groups[start:start + page_size]
+        for g in groups[start : start + page_size]
     ]
-    return (f"<h4>{ce.PEOPLE} Группы</h4>"
-            f"<ul>{''.join(items)}</ul>"
-            f"<p>Страница {page + 1} из {(total + page_size - 1) // page_size} · всего {total}</p>"
-            "<footer>Нажмите группу, чтобы открыть её настройки.</footer>")
+    return (
+        f"<h4>{ce.PEOPLE} Группы</h4>"
+        f"<ul>{''.join(items)}</ul>"
+        f"<p>Страница {page + 1} из {(total + page_size - 1) // page_size} · всего {total}</p>"
+        "<footer>Нажмите группу, чтобы открыть её настройки.</footer>"
+    )
 
 
 def owner_group_hub(group: Group, trusted: int, bots: int, log_on: bool) -> str:
@@ -1566,7 +1645,7 @@ def owner_group_hub(group: Group, trusted: int, bots: int, log_on: bool) -> str:
         f"<tr><td>{ce.STOP} Антимат</td><td>{_on(group.mat_enabled)}</td></tr>"
         f"<tr><td>{ce.LOCK} Анти-18+</td><td>{_on(group.nsfw_enabled)}</td></tr>"
         f"<tr><td>{ce.TRASH} Антиреклама</td><td>{_on(group.ads_enabled)}</td></tr>"
-        f"<tr><td>{ce.SHIELD} Антиспам</td><td>{_on(group.flood_enabled)}</td></tr>"
+        f"<tr><td>{ce.SHIELD} Антифлуд</td><td>{_on(group.flood_enabled)}</td></tr>"
         f"<tr><td>{ce.PERSON} Доверенных</td><td>{trusted}</td></tr>"
         f"<tr><td>{ce.LIST} Журнал</td><td>{_on(log_on)}</td></tr>"
         f"<tr><td>{ce.PEOPLE} Ботов в группе</td><td>{bots}</td></tr>"
@@ -1579,9 +1658,7 @@ def owner_group_hub(group: Group, trusted: int, bots: int, log_on: bool) -> str:
 
 def owner_punish_overview(group: Group, rows) -> str:
     """rows: (ключ, название, описание)."""
-    table = "".join(
-        f"<tr><td>{esc(label)}</td><td>{esc(summary)}</td></tr>" for _, label, summary in rows
-    )
+    table = "".join(f"<tr><td>{esc(label)}</td><td>{esc(summary)}</td></tr>" for _, label, summary in rows)
     return (
         f"<h4>{ce.WARN} Система наказаний</h4>"
         f"<p>Группа «{esc(group.title)}». Настройки независимы для каждого нарушения.</p>"
@@ -1628,10 +1705,7 @@ OWNER_USER_NOT_FOUND = "Пользователь не найден."
 OWNER_WARN_LIMIT_SAVED_PREFIX = "Предупреждений до перехода"
 OWNER_BAN_SAVED = "Длительность бана сохранена."
 OWNER_RESET_SAVED = "Сброс счётчика сохранён."
-OWNER_SEARCH_PROMPT = (
-    f"<h4>{ce.PERSON} Поиск пользователя</h4>"
-    "<p>Введите Telegram ID или часть username.</p>"
-)
+OWNER_SEARCH_PROMPT = f"<h4>{ce.PERSON} Поиск пользователя</h4><p>Введите Telegram ID или часть username.</p>"
 OWNER_SEARCH_TOO_LONG = "Введите ID или username длиной до 64 символов."
 OWNER_WORD = "владелец"
 OWNER_WORD_ALT = "панель владельца"
@@ -1710,7 +1784,6 @@ def toggle_full(name: str, on: bool) -> str:
     return f"{name}: {'включено' if on else 'выключено'}"
 
 
-
 def owner_mute_saved(seconds: int) -> str:
     if seconds:
         return f"Мут: {_reset_label(seconds)}"
@@ -1734,16 +1807,12 @@ def owner_reset_label(seconds: int) -> str:
 def owner_section_prompt(field: str, label: str) -> str:
     icons = {"mat": ce.STOP, "nsfw": ce.LOCK, "ads": ce.TRASH, "flood": ce.SHIELD}
     return (
-        f"<h4>{icons.get(field, ce.GEAR)} {esc(label)}</h4>"
-        "<p>Нажмите группу, чтобы включить или выключить модуль.</p>"
+        f"<h4>{icons.get(field, ce.GEAR)} {esc(label)}</h4><p>Нажмите группу, чтобы включить или выключить модуль.</p>"
     )
 
 
 def owner_punish_groups_prompt() -> str:
-    return (
-        f"<h4>{ce.WARN} Система наказаний</h4>"
-        "<p>Выберите группу.</p>"
-    )
+    return f"<h4>{ce.WARN} Система наказаний</h4><p>Выберите группу.</p>"
 
 
 def owner_trusted_prompt() -> str:
@@ -1754,10 +1823,7 @@ def owner_trusted_prompt() -> str:
 
 
 def owner_journal_prompt() -> str:
-    return (
-        f"<h4>{ce.LIST} Журнал модерации</h4>"
-        "<p>Выберите группу, чтобы подключить или отключить журнал.</p>"
-    )
+    return f"<h4>{ce.LIST} Журнал модерации</h4><p>Выберите группу, чтобы подключить или отключить журнал.</p>"
 
 
 def owner_users_view(total: int, query: str | None, page: int, has_rows: bool) -> str:
@@ -1778,8 +1844,15 @@ def owner_search_results(query: str, total: int, has_rows: bool) -> str:
     return out
 
 
-def owner_user_detail(user_id: int, first_name: str | None, username: str | None,
-                      registered: str, groups: int, balance: int, recent: Sequence[str]) -> str:
+def owner_user_detail(
+    user_id: int,
+    first_name: str | None,
+    username: str | None,
+    registered: str,
+    groups: int,
+    balance: int,
+    recent: Sequence[str],
+) -> str:
     return (
         f"<h4>{ce.PERSON} Пользователь · <code>{user_id}</code></h4>"
         f"<p>Имя: {esc(first_name or 'неизвестно')}<br>"
@@ -1787,8 +1860,7 @@ def owner_user_detail(user_id: int, first_name: str | None, username: str | None
         f"Регистрация: {esc(registered)}<br>"
         f"Известен в группах: {groups}<br>"
         f"Luna: {balance}</p>"
-        "<h5>Последние нарушения</h5>"
-        + (f"<ul>{''.join(recent)}</ul>" if recent else "<p>Записей нет.</p>")
+        "<h5>Последние нарушения</h5>" + (f"<ul>{''.join(recent)}</ul>" if recent else "<p>Записей нет.</p>")
     )
 
 
@@ -1902,8 +1974,10 @@ GUARD_REASON_IMAGE = "картинка"
 GUARD_REASON_STICKER = "стикеры"
 MENTIONS_TEMPLATE_EMPTY = "Пришлите описание шаблона."
 MENTIONS_TEMPLATE_BAD_LINE = "Не понял строку шаблона. Формат: «название: …», «заголовок: …», «текст: …»."
-MENTIONS_TEMPLATE_FORMAT = ("Формат: Название | Заголовок | Текст | эмодзи | режим (auto/links) | "
-                            "показ (inline/separate) | стиль (banner/plain/compact)")
+MENTIONS_TEMPLATE_FORMAT = (
+    "Формат: Название | Заголовок | Текст | эмодзи | режим (auto/links) | "
+    "показ (inline/separate) | стиль (banner/plain/compact)"
+)
 MENTIONS_TEMPLATE_NO_NAME = "Нужно название шаблона (по нему вызывать: /all шаблон имя)."
 MENTIONS_TEMPLATE_BAD_NAME = "В названии шаблона не должно быть «|» и «:»."
 MENTIONS_TEMPLATE_NO_TITLE = "Нужен заголовок шаблона."
@@ -1992,8 +2066,11 @@ def punish_warn_limit_label(limit: int) -> str:
 
 
 _RUNTIME_LABEL = {
-    "running": "работает", "stopped": "остановлен", "starting": "запускается",
-    "restarting": "перезапускается", "error": "ошибка",
+    "running": "работает",
+    "stopped": "остановлен",
+    "starting": "запускается",
+    "restarting": "перезапускается",
+    "error": "ошибка",
 }
 
 
@@ -2003,9 +2080,17 @@ def runtime_label(bot) -> str:
     return _RUNTIME_LABEL.get(getattr(bot, "runtime_status", "stopped") or "stopped", "остановлен")
 
 
-def my_bots(balance: int, bots, price: int, group_counts: dict[int, int] | None = None,
-            *, query: str | None = None, page: int = 0, pages: int = 1,
-            total: int | None = None) -> str:
+def my_bots(
+    balance: int,
+    bots,
+    price: int,
+    group_counts: dict[int, int] | None = None,
+    *,
+    query: str | None = None,
+    page: int = 0,
+    pages: int = 1,
+    total: int | None = None,
+) -> str:
     counts = group_counts or {}
     shown_total = len(bots) if total is None else total
     if not bots and not query:
@@ -2042,8 +2127,9 @@ def my_bots(balance: int, bots, price: int, group_counts: dict[int, int] | None 
     )
 
 
-def owner_stats(stats: dict[str, int], uptime: float, memory_mb: float | None,
-                db_mb: float | None, bot_username: str | None = None) -> str:
+def owner_stats(
+    stats: dict[str, int], uptime: float, memory_mb: float | None, db_mb: float | None, bot_username: str | None = None
+) -> str:
     def n(key: str) -> int:
         return stats.get(key, 0)
 
@@ -2083,13 +2169,13 @@ def owner_stats(stats: dict[str, int], uptime: float, memory_mb: float | None,
 
 def bot_create_instruction(price: int, balance: int) -> str:
     return (
-        f"<h3>{ce.PLUS} Создание персонального бота</h3>"
+        f"<h3>{ce.PLUS} Создание персонального бота · 1/3</h3>"
         "<ol>"
         "<li>Откройте в Telegram <b>@BotFather</b>.</li>"
         "<li>Отправьте <code>/newbot</code> и придумайте имя и username.</li>"
         "<li>BotFather пришлёт токен вида <code>123456789:AA…</code>.</li>"
         "<li>Вернитесь сюда и нажмите «Добавить созданного бота».</li>"
-        "<li>Пришлите токен — я проверю его через getMe и покажу подтверждение.</li>"
+        "<li>Пришлите токен — я проверю его и покажу стоимость.</li>"
         "</ol>"
         f"<p>Стоимость: <b>{price} Luna</b>. Баланс: <b>{balance}</b>. "
         "Списание произойдёт только после проверки и подтверждения.</p>"
@@ -2108,7 +2194,7 @@ def bot_token_invalid(error: str) -> str:
 def bot_confirm(info, price: int, balance: int, description: str | None = None) -> str:
     desc = f"<p>Описание: {esc(description)}</p>" if description else ""
     return (
-        f"<h3>{ce.BADGE} Токен принят</h3>"
+        f"<h3>{ce.BADGE} Подтверждение · 3/3</h3>"
         "<table bordered compact>"
         f"<tr><td>Бот</td><td><b>@{esc(info.username)}</b></td></tr>"
         f"<tr><td>Имя</td><td>{esc(info.name)}</td></tr>"
@@ -2116,7 +2202,7 @@ def bot_confirm(info, price: int, balance: int, description: str | None = None) 
         f"<tr><td>Стоимость</td><td><b>{price} Luna</b></td></tr>"
         f"<tr><td>Баланс</td><td>{balance}</td></tr>"
         "</table>"
-        f"{desc}"
+        f"{desc}<p>После оплаты — {balance - price} Luna.</p>"
         "<footer>Подтвердите создание — Luna спишутся один раз.</footer>"
     )
 
@@ -2136,8 +2222,11 @@ def bot_create_error(error: str, balance: int) -> str:
 def bot_panel(bot, groups: int, price: int) -> str:
     status = f"{ce.BADGE if bot.is_active else ce.STOP} {runtime_label(bot)}"
     desc = f"<tr><td>Описание</td><td>{esc(bot.description)}</td></tr>" if bot.description else ""
-    err = (f"<p>{ce.WARN} Последняя ошибка: <code>{esc((bot.last_error or '')[:300])}</code></p>"
-           if getattr(bot, "last_error", None) else "")
+    err = (
+        f"<p>{ce.WARN} Последняя ошибка: <code>{esc((bot.last_error or '')[:300])}</code></p>"
+        if getattr(bot, "last_error", None)
+        else ""
+    )
     return (
         f"<h3>{ce.SHIELD} @{esc(bot.bot_username)}</h3>"
         "<table bordered compact>"
@@ -2156,13 +2245,19 @@ def bot_groups_view(bot, groups) -> str:
     if not groups:
         body = "<p>Бот пока не добавлен ни в одну группу.</p>"
     else:
-        body = "<ul>" + "".join(
-            f"<li>{esc(g.group_title) or g.group_id}"
-            f"{' · <i>ошибка: ' + esc(getattr(g, 'last_error', None)) + '</i>' if getattr(g, 'last_error', None) else ''}</li>"
-            for g in groups
-        ) + "</ul>"
-    return (f"<h4>{ce.PEOPLE} Группы @{esc(bot.bot_username)}</h4>{body}"
-            "<footer>Добавьте бота в группу кнопкой ниже — защита включится сама.</footer>")
+        body = (
+            "<ul>"
+            + "".join(
+                f"<li>{esc(g.group_title) or g.group_id}"
+                f"{' · <i>ошибка: ' + esc(getattr(g, 'last_error', None)) + '</i>' if getattr(g, 'last_error', None) else ''}</li>"
+                for g in groups
+            )
+            + "</ul>"
+        )
+    return (
+        f"<h4>{ce.PEOPLE} Группы @{esc(bot.bot_username)}</h4>{body}"
+        "<footer>Добавьте бота в группу кнопкой ниже — защита включится сама.</footer>"
+    )
 
 
 def bot_delete_ask(bot) -> str:
@@ -2214,10 +2309,9 @@ def mb_need_balance(price: int, balance: int) -> str:
 
 def bot_token_wait() -> str:
     return (
-        f"<h3>{ce.CLOCK} Добавление бота</h3>"
-        "<p>Пришлите токен от @BotFather одним сообщением. Я проверю его через "
-        "<code>getMe</code>, не показывая токен в чате.</p>"
-        "<footer>Сообщение с токеном будет удалено автоматически.</footer>"
+        f"<h3>{ce.CLOCK} Подключение · 2/3</h3>"
+        "<p>Пришлите токен от @BotFather одним сообщением. Не пересылайте его другим людям.</p>"
+        "<footer>Я попробую удалить сообщение с токеном.</footer>"
     )
 
 
@@ -2259,10 +2353,13 @@ def bot_settings_view(bot) -> str:
 
 
 def bot_commands_view(bot, commands) -> str:
-    lines = "".join(
-        f"<tr><td>/{esc(getattr(c, 'command', ''))}</td><td>{esc(getattr(c, 'description', ''))}</td></tr>"
-        for c in commands
-    ) or '<tr><td colspan="2">Команды не заданы</td></tr>'
+    lines = (
+        "".join(
+            f"<tr><td>/{esc(getattr(c, 'command', ''))}</td><td>{esc(getattr(c, 'description', ''))}</td></tr>"
+            for c in commands
+        )
+        or '<tr><td colspan="2">Команды не заданы</td></tr>'
+    )
     return (
         f"<h4>{ce.LIST} Команды @{esc(bot.bot_username)}</h4>"
         "<p>Меню команд (setMyCommands) для личных чатов и групп. "
@@ -2316,10 +2413,13 @@ def bot_errors_view(bot, errors) -> str:
     if not errors:
         body = "<p>Ошибок пока нет.</p>"
     else:
-        body = "<ul>" + "".join(
-            f"<li><b>{_dt(e.created_at)}</b> · <code>{esc((e.error or '')[:300])}</code></li>"
-            for e in errors
-        ) + "</ul>"
+        body = (
+            "<ul>"
+            + "".join(
+                f"<li><b>{_dt(e.created_at)}</b> · <code>{esc((e.error or '')[:300])}</code></li>" for e in errors
+            )
+            + "</ul>"
+        )
     return (
         f"<h4>{ce.WARN} Журнал ошибок @{esc(bot.bot_username)}</h4>{body}"
         "<footer>Токены и секреты не записываются. Показаны последние записи.</footer>"
@@ -2327,11 +2427,14 @@ def bot_errors_view(bot, errors) -> str:
 
 
 def economy_view(balance: int, price: int, txs) -> str:
-    rows = "".join(
-        f"<tr><td>{_dt(tx.created_at)}</td><td>{esc(tx.kind)}</td>"
-        f"<td>{'+' if tx.amount > 0 else ''}{tx.amount}</td><td>{esc(tx.status)}</td></tr>"
-        for tx in txs
-    ) or "<tr><td colspan=\"4\">Пока пусто</td></tr>"
+    rows = (
+        "".join(
+            f"<tr><td>{_dt(tx.created_at)}</td><td>{esc(tx.kind)}</td>"
+            f"<td>{'+' if tx.amount > 0 else ''}{tx.amount}</td><td>{esc(tx.status)}</td></tr>"
+            for tx in txs
+        )
+        or '<tr><td colspan="4">Пока пусто</td></tr>'
+    )
     return (
         f"<h3>{ce.BADGE} Экономика и Luna</h3>"
         "<table bordered compact>"

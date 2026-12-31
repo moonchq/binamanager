@@ -20,48 +20,86 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from aiogram import Bot  # noqa: E402
-from aiogram.fsm.storage.memory import MemoryStorage  # noqa: E402
-from aiogram.methods import (  # noqa: E402
-    AnswerCallbackQuery, DeleteMessage, EditMessageText, SendDocument, SendInvoice, SendMessage, SendRichMessage,
+from aiogram import Bot
+from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.methods import (
+    AnswerCallbackQuery,
+    DeleteMessage,
+    EditMessageText,
+    SendDocument,
+    SendInvoice,
+    SendMessage,
+    SendRichMessage,
 )
-from aiogram.types import (  # noqa: E402
-    CallbackQuery, Chat, ChatMemberLeft, InlineKeyboardButton, ChatMemberMember, ChatMemberUpdated, InlineKeyboardMarkup, Message,
-    ReplyKeyboardMarkup, Update, User,
+from aiogram.types import (
+    CallbackQuery,
+    Chat,
+    ChatMemberLeft,
+    ChatMemberMember,
+    ChatMemberUpdated,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+    ReplyKeyboardMarkup,
+    Update,
+    User,
 )
 
-from bot import texts  # noqa: E402
-from bot.context import build_context  # noqa: E402
-from bot.database import create_engine, make_sessionmaker  # noqa: E402
-from bot.repository import Repository  # noqa: E402
-from bot.services.ranks import Rank  # noqa: E402
-from bot.telegram_gateway import AiogramGateway  # noqa: E402
-from tests.test_e2e import BOT_ID, CHANNEL, DP, FakeSession  # noqa: E402
+from bot import keyboards, texts
+from bot.context import build_context
+from bot.database import create_engine, make_sessionmaker
+from bot.repository import Repository
+from bot.services.botmanager import BOT_PRICE, BotInfo
+from bot.services.ranks import Rank
+from bot.telegram_gateway import AiogramGateway
+from tests.test_e2e import BOT_ID, CHANNEL, DP, FakeSession
 
 GROUP, GROUP2, LOG_CHAT = -100111, -100222, -100999
-OWNER, ADMIN, MOD, USER, NEWBIE, OLYA, KOLYA, ADMIN2, FLOODER = (
-    7000000001, 1, 21, 42, 77, 55, 66, 5, 88)
-NAMES = {OWNER: "Владелец", ADMIN: "Админ", MOD: "Петя", USER: "Вася", NEWBIE: "Новичок", OLYA: "Олег",
-         KOLYA: "Коля", ADMIN2: "Админ2", FLOODER: "Флудер"}
-WHO = {OWNER: "владелец бота", ADMIN: "создатель группы", MOD: "модератор", USER: "участник",
-       NEWBIE: "новичок без подписки", FLOODER: "участник"}
+OWNER, ADMIN, MOD, USER, NEWBIE, OLYA, KOLYA, ADMIN2, FLOODER = (7000000001, 1, 21, 42, 77, 55, 66, 5, 88)
+NAMES = {
+    OWNER: "Владелец",
+    ADMIN: "Админ",
+    MOD: "Петя",
+    USER: "Вася",
+    NEWBIE: "Новичок",
+    OLYA: "Олег",
+    KOLYA: "Коля",
+    ADMIN2: "Админ2",
+    FLOODER: "Флудер",
+}
+WHO = {
+    OWNER: "владелец бота",
+    ADMIN: "создатель группы",
+    MOD: "модератор",
+    USER: "участник",
+    NEWBIE: "новичок без подписки",
+    FLOODER: "участник",
+}
 
 
 # ---------- HTML бота → читаемый Markdown ----------
 def plain(text: str) -> str:
-    t = re.sub(r"<tg-emoji[^>]*>(.*?)</tg-emoji>", r"\1", text, flags=re.S)
+    t = re.sub(r"<tg-emoji[^>]*>(.*?)</tg-emoji>", r"\1", text, flags=re.DOTALL)
     t = re.sub(r"<br\s*/?>", "\n", t)
-    t = re.sub(r"<h\d[^>]*>(.*?)</h\d>", r"**\1**\n", t, flags=re.S)
-    t = re.sub(r"<tr>(.*?)</tr>", lambda m: " — ".join(
-        c.strip() for c in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", m.group(1), flags=re.S) if c.strip()) + "\n",
-        t, flags=re.S)
+    t = re.sub(r"<h\d[^>]*>(.*?)</h\d>", r"**\1**\n", t, flags=re.DOTALL)
+    t = re.sub(
+        r"<tr>(.*?)</tr>",
+        lambda m: (
+            " — ".join(
+                c.strip() for c in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", m.group(1), flags=re.DOTALL) if c.strip()
+            )
+            + "\n"
+        ),
+        t,
+        flags=re.DOTALL,
+    )
     t = re.sub(r"<li>", "• ", t)
     t = re.sub(r"</li>|</p>|</ul>|</ol>|</table>|</blockquote>", "\n", t)
-    t = re.sub(r"<footer>(.*?)</footer>", r"\n_\1_", t, flags=re.S)
+    t = re.sub(r"<footer>(.*?)</footer>", r"\n_\1_", t, flags=re.DOTALL)
     t = re.sub(r"</?(b|strong)>", "**", t)
     t = re.sub(r"</?(i|em)>", "_", t)
     t = re.sub(r"</?code>", "`", t)
-    t = re.sub(r"<a [^>]*>(.*?)</a>", r"\1", t, flags=re.S)
+    t = re.sub(r"<a [^>]*>(.*?)</a>", r"\1", t, flags=re.DOTALL)
     t = re.sub(r"<[^>]+>", "", t)
     t = html.unescape(t)
     t = t.replace("****", "")
@@ -149,20 +187,35 @@ class Catalog:
         self.mid += 1
         private = chat_id > 0
         return Message(
-            message_id=self.mid, date=dt.datetime.now(),
+            message_id=self.mid,
+            date=dt.datetime.now(),
             chat=Chat(id=chat_id, type="private" if private else "supergroup", title=None if private else "Моя группа"),
             from_user=User(id=user, is_bot=False, first_name=NAMES.get(user, "Участник")),
-            text=text, reply_to_message=reply,
+            text=text,
+            reply_to_message=reply,
         )
 
     def victim(self, user: int, text: str = "купи крипту, пиши в лс") -> Message:
         self.mid += 1
-        return Message(message_id=self.mid, date=dt.datetime.now(),
-                       chat=Chat(id=GROUP, type="supergroup", title="Моя группа"),
-                       from_user=User(id=user, is_bot=False, first_name=NAMES[user]), text=text)
+        return Message(
+            message_id=self.mid,
+            date=dt.datetime.now(),
+            chat=Chat(id=GROUP, type="supergroup", title="Моя группа"),
+            from_user=User(id=user, is_bot=False, first_name=NAMES[user]),
+            text=text,
+        )
 
-    async def say(self, title: str, user: int, text: str, *, chat: int | None = None, reply_to: int | None = None,
-                  note: str = "", record: bool = True) -> None:
+    async def say(
+        self,
+        title: str,
+        user: int,
+        text: str,
+        *,
+        chat: int | None = None,
+        reply_to: int | None = None,
+        note: str = "",
+        record: bool = True,
+    ) -> None:
         chat = GROUP if chat is None else chat
         reply = self.victim(reply_to) if reply_to else None
         start = len(self.session.calls)
@@ -183,12 +236,23 @@ class Catalog:
         """Сообщение другого бота в группе."""
         start = len(self.session.calls)
         self.mid += 1
-        markup = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=button[0], url=button[1])]]) \
-            if button else None
-        await self._feed({"message": Message(
-            message_id=self.mid, date=dt.datetime.now(), chat=Chat(id=GROUP, type="supergroup", title="Моя группа"),
-            from_user=User(id=5550001, is_bot=True, first_name="GameBot", username="game_bot"),
-            text=text, reply_markup=markup)})
+        markup = (
+            InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=button[0], url=button[1])]])
+            if button
+            else None
+        )
+        await self._feed(
+            {
+                "message": Message(
+                    message_id=self.mid,
+                    date=dt.datetime.now(),
+                    chat=Chat(id=GROUP, type="supergroup", title="Моя группа"),
+                    from_user=User(id=5550001, is_bot=True, first_name="GameBot", username="game_bot"),
+                    text=text,
+                    reply_markup=markup,
+                )
+            }
+        )
         self.out.append(f"### {title}\n")
         shown = text + (f" [кнопка «{button[0]}» → {button[1]}]" if button else "")
         self.out.append(f"**Бот @game_bot пишет в группе:** `{shown}`\n")
@@ -199,10 +263,17 @@ class Catalog:
         """Кто-то добавил бота в группу (событие my_chat_member)."""
         start = len(self.session.calls)
         me = User(id=BOT_ID, is_bot=True, first_name="Bina")
-        await self._feed({"my_chat_member": ChatMemberUpdated(
-            chat=Chat(id=chat, type="supergroup", title="Новая группа"),
-            from_user=User(id=by, is_bot=False, first_name=NAMES[by]), date=dt.datetime.now(),
-            old_chat_member=ChatMemberLeft(user=me), new_chat_member=ChatMemberMember(user=me))})
+        await self._feed(
+            {
+                "my_chat_member": ChatMemberUpdated(
+                    chat=Chat(id=chat, type="supergroup", title="Новая группа"),
+                    from_user=User(id=by, is_bot=False, first_name=NAMES[by]),
+                    date=dt.datetime.now(),
+                    old_chat_member=ChatMemberLeft(user=me),
+                    new_chat_member=ChatMemberMember(user=me),
+                )
+            }
+        )
         self.out.append(f"### {title}\n")
         self.out.append(f"**{NAMES[by]} ({WHO.get(by, 'администратор')}) добавляет бота в группу.**\n")
         self.out.extend(self._collect(start) or ["*Бот ничего не отвечает.*\n"])
@@ -210,30 +281,48 @@ class Catalog:
     async def press(self, title: str, user: int, data: str, *, chat: int, text: str = "…") -> None:
         start = len(self.session.calls)
         self.mid += 1
-        message = Message(message_id=self.mid, date=dt.datetime.now(),
-                          chat=Chat(id=chat, type="private" if chat > 0 else "supergroup", title="Моя группа"),
-                          text=text)
-        await self._feed({"callback_query": CallbackQuery(
-            id=f"q{self.mid}", from_user=User(id=user, is_bot=False, first_name=NAMES[user]),
-            chat_instance="c", data=data, message=message)})
+        message = Message(
+            message_id=self.mid,
+            date=dt.datetime.now(),
+            chat=Chat(id=chat, type="private" if chat > 0 else "supergroup", title="Моя группа"),
+            text=text,
+        )
+        await self._feed(
+            {
+                "callback_query": CallbackQuery(
+                    id=f"q{self.mid}",
+                    from_user=User(id=user, is_bot=False, first_name=NAMES[user]),
+                    chat_instance="c",
+                    data=data,
+                    message=message,
+                )
+            }
+        )
         self.out.append(f"### {title}\n")
         self.out.append(f"**{NAMES[user]} нажимает кнопку.**\n")
         self.out.extend(self._collect(start) or ["*Бот ничего не отвечает.*\n"])
 
 
 async def run() -> str:
-    tmp = Path(tempfile.mkdtemp())
+    workdir = tempfile.TemporaryDirectory()
+    tmp = Path(workdir.name)
     session = FakeSession()
     bot = Bot("123456:TEST", session=session)
     engine = await create_engine(f"sqlite+aiosqlite:///{tmp / 'bot.db'}")
     repo = Repository(make_sessionmaker(engine))
-    app = build_context(repo, AiogramGateway(bot, BOT_ID, "binaupbot"), owner_ids=frozenset({OWNER}))
+    app = build_context(repo, AiogramGateway(bot, BOT_ID, "binaupbot"), dev_id=OWNER, owner_ids=frozenset({OWNER}))
     app.help_url = "https://telegra.ph/Spravka-binaupbot-12-07"
     app.db_path = tmp / "bot.db"
     DP.fsm.storage = MemoryStorage()
     st = session.statuses
-    st.update({(GROUP, BOT_ID): "creator", (GROUP, ADMIN): "creator", (CHANNEL, BOT_ID): "creator",
-               (GROUP, ADMIN2): "administrator"})
+    st.update(
+        {
+            (GROUP, BOT_ID): "creator",
+            (GROUP, ADMIN): "creator",
+            (CHANNEL, BOT_ID): "creator",
+            (GROUP, ADMIN2): "administrator",
+        }
+    )
     for u in (OWNER, ADMIN, MOD, USER, OLYA, KOLYA, ADMIN2, FLOODER):
         st[(CHANNEL, u)] = "member"
     await repo.register_group(GROUP, "Моя группа")
@@ -246,8 +335,12 @@ async def run() -> str:
     async def named_request(bot_, method, timeout=None):  # имена админов вместо «u1»
         result = await real_list(bot_, method, timeout)
         if type(method).__name__ == "GetChatAdministrators":
-            result = [m.model_copy(update={"user": m.user.model_copy(
-                update={"first_name": NAMES.get(m.user.id, m.user.first_name)})}) for m in result]
+            result = [
+                m.model_copy(
+                    update={"user": m.user.model_copy(update={"first_name": NAMES.get(m.user.id, m.user.first_name)})}
+                )
+                for m in result
+            ]
         return result
 
     session.make_request = named_request
@@ -258,12 +351,18 @@ async def run() -> str:
         "Собрано автоматически: настоящий бот прогнан по сценариям на имитации Telegram "
         "(`python tools/texts_catalog.py > docs/texts.md`). Имена — для примера: «Вася» — участник, "
         "«Петя» — модератор, «Админ» — создатель группы. Обычный шрифт — то, что видно в Telegram; "
-        "премиум-эмодзи показаны обычными.\n")
-    c.out.append("Команды в группе работают и со знаком `/` (`/mute`), и словами (`мут`), "
-                 "в начале можно ставить `!` или `.`. Ошибки («кому?», «не хватает ранга») исчезают через 20 секунд, "
-                 "остальные ответы остаются.\n")
+        "премиум-эмодзи показаны обычными.\n"
+    )
+    c.out.append(
+        "Команды в группе работают и со знаком `/` (`/mute`), и словами (`мут`), "
+        "в начале можно ставить `!` или `.`. Ошибки («кому?», «не хватает ранга») исчезают через 20 секунд, "
+        "остальные ответы остаются.\n"
+    )
 
     # --- описание
+    import random
+
+    app.captcha._rng = random.Random(42)
     c.section("Описание бота", "Видно в профиле бота и в пустом чате с ним.")
     c.out.append(f"**Короткое описание (профиль, поиск):**\n\n{quote(texts.BOT_SHORT_DESCRIPTION)}\n")
     c.out.append(f"**Описание (пустой чат — «Что умеет этот бот?»):**\n\n{quote(texts.BOT_DESCRIPTION)}\n")
@@ -277,6 +376,35 @@ async def run() -> str:
     await c.say("Мои группы — панель настроек", ADMIN, "/setup", chat=ADMIN)
     await c.say("Состояние защиты", ADMIN, "/status", chat=ADMIN)
 
+    c.section("Каталог и профиль")
+    await c.press("Каталог", USER, "catalog:0", chat=USER)
+    await c.press("Команда", USER, "command:mute", chat=USER)
+    await c.press("Алиасы", USER, "aliases:mute", chat=USER)
+    await c.say("Профиль", USER, "/me", chat=USER)
+    c.section("Мультибот")
+    await c.say("Мои боты", USER, "/multibot", chat=USER)
+    for action in ("new", "add", "cancel"):
+        await c.press("Подключение", USER, "mb:" + action, chat=USER)
+    c.section(
+        "Подключение с достаточным балансом",
+        "Примеры экранов на тестовых данных. Запросы к BotFather и платежи не выполняются.",
+    )
+    info = BotInfo(123456789, "ExampleBot", "Пример")
+    balance = BOT_PRICE + 100
+    for label, body, markup in (
+        ("Ввод токена", texts.bot_token_wait(), keyboards.bot_cancel_kb()),
+        ("Ошибка проверки", texts.bot_token_invalid(texts.MB_RT_TOKEN_REJECTED), None),
+        ("Подтверждение", texts.bot_confirm(info, BOT_PRICE, balance), keyboards.bot_confirm_kb("example", BOT_PRICE)),
+        ("Подключённый бот", texts.bot_created(info, balance - BOT_PRICE, BOT_PRICE), keyboards.bot_created_kb(1)),
+        ("Успешная оплата Stars", texts.luna_paid(100, 100), keyboards.luna_menu()),
+        ("Повтор доставки оплаты", texts.luna_duplicate(100, 100), None),
+    ):
+        c.out.append(f"### {label}\n")
+        c.out.append(quote(plain(body)) + "\n")
+        if markup:
+            c.out.append(quote("Кнопки: " + buttons(markup)) + "\n")
+    c.section("Разработчик")
+    await c.say("Закрытая панель", OWNER, "/a", chat=OWNER)
     c.section("Luna — покупка за Telegram Stars", "Luna покупается только в личке с ботом.")
     await c.press("Кнопка «Luna» в личном кабинете", USER, "luna:home", chat=USER)
     await c.press("Кнопка «Купить Luna»", USER, "luna:buy", chat=USER)
@@ -284,9 +412,20 @@ async def run() -> str:
     await c.press("Кнопка «История»", USER, "luna:history", chat=USER)
 
     c.section("Панель настроек — кнопки", "Панель открывается командой /setup в личке (см. выше).")
-    for title, action in (("Каналы и группы", "list"), ("Антифлуд", "flood"), ("Статус", "status"),
-                          ("Журнал", "log"), ("Доверенные", "trust"), ("Ранги", "ranks"),
-                          ("Подписка: выключить", "tsub"), ("Подписка: включить", "tsub")):
+    for title, action in (
+        ("Права команд", "perm"),
+        ("Модерация · права", "perm:section:mod"),
+        ("Префиксы", "prefix"),
+        ("Защита сообщества", "spam"),
+        ("Каналы и группы", "list"),
+        ("Антифлуд", "flood"),
+        ("Обзор", "stats"),
+        ("Журнал", "log"),
+        ("Доверенные", "trust"),
+        ("Ранги", "ranks"),
+        ("Подписка: выключить", "tsub:0"),
+        ("Подписка: включить", "tsub:1"),
+    ):
         await c.press(f"Кнопка «{title}»", ADMIN, f"pa:{GROUP}:{action}", chat=ADMIN)
         await c.say("", ADMIN, "/cancel", chat=ADMIN, record=False)
 
@@ -300,9 +439,13 @@ async def run() -> str:
     await c.say("Пишет тот, кто не подписан на канал", NEWBIE, "привет всем")
     for i in range(7):
         await c.say("", FLOODER, f"флуд {i}", record=False)
-    await c.say("Флуд: 8-е сообщение за 10 секунд", FLOODER, "флуд 7",
-                note="Перед этим Флудер отправил 7 сообщений подряд. Дальнейшие его сообщения удаляются, "
-                     "пока он не пройдёт проверку в личке; с 14-го — мут.")
+    await c.say(
+        "Флуд: 8-е сообщение за 10 секунд",
+        FLOODER,
+        "флуд 7",
+        note="Перед этим Флудер отправил 7 сообщений подряд. Дальнейшие его сообщения удаляются, "
+        "пока он не пройдёт проверку в личке; с 14-го — мут.",
+    )
     await c.say("Флудер нажимает «Пройти проверку» — CAPTCHA в личке", FLOODER, f"/start cap_{GROUP}", chat=FLOODER)
 
     c.section("Подсказки по командам", "Знак «?» после любой команды — как ей пользоваться.")
@@ -355,7 +498,12 @@ async def run() -> str:
     await c.say("Предлист", MOD, "предлист")
     await c.say("Банлист у модератора", MOD, "банлист")
     await c.say("Амнистия", ADMIN, "амнистия")
-    await c.press("Подтверждение амнистии", ADMIN, f"am:{ADMIN}:y", chat=GROUP)
+    await c.press(
+        "Подтверждение амнистии",
+        ADMIN,
+        session.of(SendMessage)[-1].reply_markup.inline_keyboard[0][0].callback_data,
+        chat=GROUP,
+    )
 
     c.section("Вернуть участника")
     st[(GROUP, KOLYA)] = "kicked"
@@ -368,8 +516,7 @@ async def run() -> str:
 
     c.section("Жалобы")
     await c.say("Пожаловаться", USER, "репорт спам", reply_to=NEWBIE)
-    await c.press("Модератор в личке нажимает «Мут 1 час»", ADMIN,
-                  f"rp:{GROUP}:{NEWBIE}:{c.mid - 1}:m", chat=ADMIN)
+    await c.press("Модератор в личке нажимает «Мут 1 час»", ADMIN, f"rp:{GROUP}:{NEWBIE}:{c.mid - 1}:m", chat=ADMIN)
 
     c.section("Пинг и резервная копия")
     await c.say("Пинг в группе", USER, "пинг")
@@ -395,17 +542,21 @@ async def run() -> str:
     await c.say("Ответом человеку, который запускал бота", ADMIN, "ссылка", reply_to=MOD)
     await c.say("Ответом человеку, который бота не запускал", ADMIN, "чат ссылка", reply_to=OLYA)
 
-    c.section("Антиреклама · бета", "Удаление молча; запись в журнале с кнопкой «Это не реклама».")
+    c.section("Антиреклама от ботов", "Удаление без наказаний и уведомлений.")
     await repo.update_group(GROUP, log_chat_id=LOG_CHAT)
-    app.ads._asked._data.clear()  # последнюю минуту никто не звал ботов
-    await c.bot_post("Бот сам прислал ссылку на чужой канал", "Новинки тут",
-                     button=("Открыть", "https://t.me/other_channel"))
-    await c.bot_post("Два рекламных слова", "Лучшее казино — подпишись!")
-    await c.bot_post("Игровой бот с кнопкой на себя — остаётся", "Ход Васи",
-                     button=("Играть", "https://t.me/game_bot?start=1"))
+    await repo.update_group(GROUP, ads_enabled=True, ads_observe=False)
+    await c.bot_post(
+        "Бот сам прислал ссылку на чужой канал", "Новинки тут", button=("Открыть", "https://t.me/other_channel")
+    )
+    await c.bot_post("Бонус за депозит", "Лучшее казино! Забирай 200% к первому депозиту")
+    await c.bot_post(
+        "Игровой бот с кнопкой на себя — остаётся", "Ход Васи", button=("Играть", "https://t.me/game_bot?start=1")
+    )
     await repo.update_group(GROUP, log_chat_id=None)
 
-    c.section("Антимат и анти-18+", "Включаются в панели. Сообщение удаляется, короткое уведомление и запись в журнале.")
+    c.section(
+        "Антимат и анти-18+", "Включаются в панели. Сообщение удаляется, короткое уведомление и запись в журнале."
+    )
     await repo.update_group(GROUP, mat_enabled=True, nsfw_enabled=True, log_chat_id=LOG_CHAT)
     app.flood.reset(GROUP, USER)  # Вася флудил в разделе про антифлуд
     await repo.set_flood_state(GROUP, USER, "normal")
@@ -415,8 +566,10 @@ async def run() -> str:
     await c.say("Обычные слова не трогаются", OLYA, "застрахуй машину, а то небо хмурое")
     await repo.update_group(GROUP, mat_enabled=False, nsfw_enabled=False, log_chat_id=None)
 
-    c.section("Владелец бота сам себе",
-              "В группах владелец бота — обычный участник, но может снять с себя наказания и поменять себе ранг.")
+    c.section(
+        "Владелец бота сам себе",
+        "В группах владелец бота — обычный участник, но может снять с себя наказания и поменять себе ранг.",
+    )
     await c.say("Админ мутит владельца бота", ADMIN, "мут 1ч флуд", reply_to=OWNER)
     await c.say("Админ даёт ему предупреждение", ADMIN, "пред", reply_to=OWNER)
     await c.say("Владелец бота открывает «я»", OWNER, "/me", chat=OWNER)
@@ -425,19 +578,30 @@ async def run() -> str:
     await c.press("Кнопка «Заместитель»", OWNER, f"me:{GROUP}:r4", chat=OWNER)
     await c.say("Владелец группы понижает обратно", ADMIN, "снять ранг", reply_to=OWNER)
 
-    c.section("Подключение и удаление группы",
-              "Подключает и удаляет группу только её владелец.")
+    c.section("Подключение и удаление группы", "Подключает и удаляет группу только её владелец.")
     group2 = GROUP2
     st.update({(group2, ADMIN): "creator", (group2, ADMIN2): "administrator", (group2, BOT_ID): "administrator"})
     await c.bot_added("Бота добавил не владелец", group2, ADMIN2)
     await c.press("Кнопку «Подключить защиту» нажимает не владелец", ADMIN2, f"gs:{group2}", chat=group2)
     await c.press("Кнопку нажимает владелец", ADMIN, f"gs:{group2}", chat=group2)
     await c.press("Панель → «Удалить группу»", ADMIN, f"pa:{GROUP}:drop", chat=ADMIN)
-    await c.press("Подтверждение «Удалить»", ADMIN, f"pa:{GROUP}:dropy", chat=ADMIN)
+    await c.press(
+        "Подтверждение «Удалить»",
+        ADMIN,
+        session.of(EditMessageText)[-1].reply_markup.inline_keyboard[0][0].callback_data,
+        chat=ADMIN,
+    )
 
     await app.tidy.close()
     await engine.dispose()
-    return "\n".join(c.out)
+    workdir.cleanup()
+    rendered = "\n".join(c.out)
+    # Значения текущего процесса меняются при каждом запуске CI.
+    rendered = re.sub(r"Регистрация — \d{2}\.\d{2}\.\d{4}", "Регистрация — ДД.ММ.ГГГГ", rendered)
+    rendered = re.sub(r"память \d+ МБ", "память N МБ", rendered)
+    rendered = re.sub(r"база \d+\.\d+ МБ", "база N МБ", rendered)
+    rendered = re.sub(r"Понг! \d+ мс", "Понг! N мс", rendered)
+    return re.sub(r"bot-[0-9_-]+\.db\.gz\n> \d+ КБ", "bot-YYYY-MM-DD_HH-MM.db.gz\n> N КБ", rendered)
 
 
 if __name__ == "__main__":

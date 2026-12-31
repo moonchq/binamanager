@@ -8,8 +8,8 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable
 
 from .cache import TTLCache
 
@@ -32,6 +32,7 @@ class Report:
     reason: str = ""
     dms: list[tuple[int, int]] = field(default_factory=list)
     resolved: str | None = None
+    processing: bool = False
 
 
 class Reports:

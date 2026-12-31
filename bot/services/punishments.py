@@ -169,11 +169,18 @@ def parse_levels(raw: str | None) -> tuple[Level, ...]:
 def dump_levels(levels: list[Level]) -> str | None:
     if not levels:
         return None
-    return json.dumps([
-        {"action": lv.action, "mute_duration": lv.mute_duration,
-         "ban_duration": lv.ban_duration, "warn_limit": lv.warn_limit}
-        for lv in levels
-    ], ensure_ascii=False)
+    return json.dumps(
+        [
+            {
+                "action": lv.action,
+                "mute_duration": lv.mute_duration,
+                "ban_duration": lv.ban_duration,
+                "warn_limit": lv.warn_limit,
+            }
+            for lv in levels
+        ],
+        ensure_ascii=False,
+    )
 
 
 def rules_from_setting(setting, kind: str) -> Rules:
@@ -181,16 +188,24 @@ def rules_from_setting(setting, kind: str) -> Rules:
         return Rules(enabled=True, levels=(Level(DEFAULT_ACTIONS.get(kind, "delete_only")),), legacy=True)
     levels = parse_levels(setting.levels)
     if levels:
-        return Rules(enabled=bool(setting.enabled), levels=levels,
-                     reset_interval=max(0, int(setting.reset_interval or 0)), legacy=False)
+        return Rules(
+            enabled=bool(setting.enabled),
+            levels=levels,
+            reset_interval=max(0, int(setting.reset_interval or 0)),
+            legacy=False,
+        )
     level = Level(
         action=setting.action if setting.action in ACTIONS else DEFAULT_ACTIONS.get(kind, "delete_only"),
         mute_duration=max(0, int(setting.mute_duration or 0)),
         ban_duration=max(0, int(setting.ban_duration or 0)),
         warn_limit=max(1, int(setting.warn_limit or 1)),
     )
-    return Rules(enabled=bool(setting.enabled), levels=(level,),
-                 reset_interval=max(0, int(setting.reset_interval or 0)), legacy=True)
+    return Rules(
+        enabled=bool(setting.enabled),
+        levels=(level,),
+        reset_interval=max(0, int(setting.reset_interval or 0)),
+        legacy=True,
+    )
 
 
 def describe_level(level: Level) -> str:
@@ -207,8 +222,11 @@ def describe_level(level: Level) -> str:
 def _human(seconds: int) -> str:
     if seconds <= 0:
         return "навсегда"
-    for size, names in ((86400, ("день", "дня", "дней")), (3600, ("час", "часа", "часов")),
-                        (60, ("минуту", "минуты", "минут"))):
+    for size, names in (
+        (86400, ("день", "дня", "дней")),
+        (3600, ("час", "часа", "часов")),
+        (60, ("минуту", "минуты", "минут")),
+    ):
         if seconds >= size:
             n = max(1, round(seconds / size))
             return f"{n} {_plural(n, names)}"
@@ -224,8 +242,9 @@ def _plural(n: int, forms: tuple[str, str, str]) -> str:
 
 
 class PunishmentEngine:
-    def __init__(self, repo: Repository, gw: Gateway, perms: Permissions, journal=None,
-                 clock=time.time, mono=time.monotonic) -> None:
+    def __init__(
+        self, repo: Repository, gw: Gateway, perms: Permissions, journal=None, clock=time.time, mono=time.monotonic
+    ) -> None:
         self.repo = repo
         self.gw = gw
         self.perms = perms
@@ -296,7 +315,9 @@ class PunishmentEngine:
             result.deleted = await self.gw.delete_message(group.chat_id, message_id)
             if not result.deleted:
                 await self._fail(
-                    group, user_id, kind,
+                    group,
+                    user_id,
+                    kind,
                     texts.PUNISH_REASON_DELETE_FAILED,
                     result,
                 )
@@ -309,25 +330,29 @@ class PunishmentEngine:
             await self._ban(group, user_id, user_name, kind, level, reason, now, result)
 
         expires = now + rules.reset_interval if rules.reset_interval > 0 else None
-        await self.repo.add_punishment_history(
-            group.chat_id, user_id, kind, number, reason[:255], expires
-        )
+        await self.repo.add_punishment_history(group.chat_id, user_id, kind, number, reason[:255], expires)
         await self.repo.add_punishment(
-            group.chat_id, user_id, kind, reason[:255],
+            group.chat_id,
+            user_id,
+            kind,
+            reason[:255],
             level.mute_duration if level.action in MUTE_ACTIONS else None,
         )
         result.applied = result.deleted or result.warned or result.muted or result.banned
         await self._journal_result(group, user_id, user_name, kind, reason, result)
         return result
 
-    async def _warn(self, group: Group, user_id: int, user_name: str, kind: str, level: Level,
-                    reason: str, result: Result) -> None:
-        await self.repo.add_warn(group.chat_id, user_id, self.gw.bot_id, reason or texts.VIOLATION_LABEL.get(kind, kind),
-                                 user_name)
+    async def _warn(
+        self, group: Group, user_id: int, user_name: str, kind: str, level: Level, reason: str, result: Result
+    ) -> None:
+        await self.repo.add_warn(
+            group.chat_id, user_id, self.gw.bot_id, reason or texts.VIOLATION_LABEL.get(kind, kind), user_name
+        )
         result.warned = True
 
-    async def _mute(self, group: Group, user_id: int, user_name: str, kind: str, level: Level,
-                    reason: str, now: int, result: Result) -> None:
+    async def _mute(
+        self, group: Group, user_id: int, user_name: str, kind: str, level: Level, reason: str, now: int, result: Result
+    ) -> None:
         if not await self._can("restrict", group, user_id, kind, texts.PUNISH_WHAT_MUTE, result):
             return
         seconds = level.mute_duration
@@ -338,8 +363,9 @@ class PunishmentEngine:
         await self.repo.add_mute(group.chat_id, user_id, user_name, until, reason or kind, self.gw.bot_id)
         result.muted = True
 
-    async def _ban(self, group: Group, user_id: int, user_name: str, kind: str, level: Level,
-                   reason: str, now: int, result: Result) -> None:
+    async def _ban(
+        self, group: Group, user_id: int, user_name: str, kind: str, level: Level, reason: str, now: int, result: Result
+    ) -> None:
         if not await self._can("restrict", group, user_id, kind, texts.PUNISH_WHAT_BAN, result):
             return
         seconds = level.ban_duration
@@ -355,7 +381,9 @@ class PunishmentEngine:
         ok = bool(info and (info.can_restrict_members if right == "restrict" else info.can_delete_messages))
         if not ok:
             await self._fail(
-                group, user_id, kind,
+                group,
+                user_id,
+                kind,
                 f"{texts.PUNISH_CANNOT_GIVE}{what}{texts.PUNISH_REASON_NO_RESTRICT}",
                 result,
             )
@@ -365,15 +393,20 @@ class PunishmentEngine:
         result.failed = True
         result.error = error
         log.warning("Наказание %s в %s для %s: %s", kind, group.chat_id, user_id, error)
-        await self._write_journal(group, texts.log_punish_error(
-            kind, group.title, user_id, error
-        ))
+        await self._write_journal(group, texts.log_punish_error(kind, group.title, user_id, error))
 
-    async def _journal_result(self, group: Group, user_id: int, user_name: str, kind: str,
-                              reason: str, result: Result) -> None:
+    async def _journal_result(
+        self, group: Group, user_id: int, user_name: str, kind: str, reason: str, result: Result
+    ) -> None:
         text = texts.log_punish(
-            kind, group.title, user_id, user_name,
-            texts.VIOLATION_LABEL.get(kind, kind), result.summary, reason, result.violation_number,
+            kind,
+            group.title,
+            user_id,
+            user_name,
+            texts.VIOLATION_LABEL.get(kind, kind),
+            result.summary,
+            reason,
+            result.violation_number,
         )
         await self._write_journal(group, text)
 

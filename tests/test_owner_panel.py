@@ -7,25 +7,29 @@ import datetime as dt
 from aiogram.methods import EditMessageText, SendRichMessage
 from aiogram.types import CallbackQuery, Chat, Message, User
 
-from bot.services.punishments import parse_levels
-from bot.services.botmanager import BotInfo
-from bot.services.secretbox import TokenCipher
-from bot.services import botmanager
 from bot.handlers import multibots as multibot_handler
+from bot.services import botmanager
+from bot.services.botmanager import BotInfo
+from bot.services.punishments import parse_levels
+from bot.services.secretbox import TokenCipher
 
 from .conftest import OWNER
-from .test_e2e import GROUP, USER, world
+from .test_e2e import GROUP, USER
+from .test_e2e import world as _world
+
+world = _world
 
 
 def _cb(data: str) -> dict:
-    return {"callback_query": CallbackQuery(
-        id=f"cb-{data}",
-        from_user=User(id=USER, is_bot=False, first_name="Иван"),
-        chat_instance="x",
-        data=data,
-        message=Message(message_id=777, date=dt.datetime.now(),
-                        chat=Chat(id=USER, type="private")),
-    )}
+    return {
+        "callback_query": CallbackQuery(
+            id=f"cb-{data}",
+            from_user=User(id=USER, is_bot=False, first_name="Иван"),
+            chat_instance="x",
+            data=data,
+            message=Message(message_id=777, date=dt.datetime.now(), chat=Chat(id=USER, type="private")),
+        )
+    }
 
 
 async def test_owner_panel_home_and_group_toggle(world):
@@ -52,7 +56,7 @@ async def test_owner_panel_home_and_group_toggle(world):
 
 
 async def test_owner_panel_punishment_editor_saves_levels(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     app.dev_id = USER
     session.statuses[(GROUP, USER)] = "creator"
 
@@ -120,7 +124,11 @@ async def test_multibot_ui_creates_paid_bot(world, monkeypatch):
     await feed(_cb("mb:add"))
     await feed(message(USER, USER, token))
     assert any(m.chat_id == USER for m in session.of(SendRichMessage))
+    confirm = session.of(SendRichMessage)[-1].reply_markup.inline_keyboard[0][0].callback_data
     await feed(_cb("mb:create"))
+    assert not await app.repo.list_personal_bots(USER)
+    await feed(_cb(confirm))
+    await feed(_cb(confirm))
 
     bots = await app.repo.list_personal_bots(USER)
     assert len(bots) == 1 and bots[0].bot_username == "ui_bot"
@@ -159,7 +167,9 @@ async def test_personal_bot_buyer_has_no_creator_panel(world):
     await feed(_cb("ow:home"))
     await feed(_cb("mb:home"))
     assert session.of(EditMessageText)
-    assert all("Панель создателя" not in (e.rich_message.html if e.rich_message else "") for e in session.of(EditMessageText))
+    assert all(
+        "Панель создателя" not in (e.rich_message.html if e.rich_message else "") for e in session.of(EditMessageText)
+    )
 
 
 async def test_personal_bot_has_no_owner_admin_menu(world):

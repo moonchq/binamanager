@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import time
-from typing import Callable, Iterable
+from collections.abc import Callable, Iterable
 
-from ..telegram_gateway import ChatUnavailable, Gateway, MemberInfo
 from .. import texts
+from ..telegram_gateway import ChatUnavailable, Gateway, MemberInfo
 from .cache import TTLCache
 
 ADMIN_TTL = 300  # событие chat_member сбрасывает кэш раньше

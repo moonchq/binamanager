@@ -14,73 +14,288 @@ from aiogram.types import BotCommand
 
 @dataclass(frozen=True, slots=True)
 class CommandSpec:
-    name: str                 # каноническая команда без «/»
+    name: str  # каноническая команда без «/»
     aliases: tuple[str, ...]  # дополнительные команды и текстовые алиасы
     description: str
-    scope: str                # private | group | all
+    scope: str  # private | group | all
     owner_only: bool = False
+    category: str = "internal"
+
+
+CATEGORIES = {
+    "moderation": "Модерация",
+    "members": "Участники и списки",
+    "automation": "Автоматизация",
+    "protection": "Защита и управление",
+    "account": "Профиль и Luna",
+}
 
 
 COMMANDS: tuple[CommandSpec, ...] = (
-    # --- основные разделы ---
-    CommandSpec("start", (), "Главное меню", "private"),
-    CommandSpec("help", ("справка", "помощь"), "Справка и поиск по командам", "all"),
-    CommandSpec("me", ("profile", "профиль", "я"), "Профиль и баланс Luna", "private"),
-    CommandSpec("setup", ("groups", "группы"), "Мои группы и подключение", "all"),
-    CommandSpec("multibot", ("bots", "мультиботы"), "Мои мультиботы", "private"),
-    CommandSpec("buy", ("luna", "луна"), "Купить Luna за Telegram Stars", "private"),
-    CommandSpec("settings", ("panel", "админка", "настройки"), "Настройки группы", "all"),
-    CommandSpec("status", ("stats", "статус"), "Состояние защиты группы", "all"),
-    CommandSpec("cancel", ("отмена",), "Отменить действие", "private"),
-    CommandSpec("ping", ("пинг",), "Проверка связи", "all"),
-    CommandSpec("link", ("ссылка", "ссылка на группу", "инвайт", "приглашение"), "Ссылка на группу", "all"),
-    # --- закрытые команды владельца основного бота (не в меню Telegram) ---
+    CommandSpec("start", ("старт", "начать", "begin"), "Главное меню", "private", category="account"),
+    CommandSpec(
+        "help",
+        ("справка", "помощь", "хелп", "команды", "h", "commands"),
+        "Справка и поиск по командам",
+        "all",
+        category="account",
+    ),
+    CommandSpec(
+        "me", ("profile", "профиль", "я", "мой профиль"), "Профиль и баланс Luna", "private", category="account"
+    ),
+    CommandSpec(
+        "setup",
+        ("groups", "группы", "настройка", "управление", "config"),
+        "Мои группы и подключение",
+        "all",
+        category="protection",
+    ),
+    CommandSpec(
+        "multibot",
+        ("bots", "мультиботы", "мультибот", "мои боты", "боты", "mybots"),
+        "Мои мультиботы",
+        "private",
+        category="account",
+    ),
+    CommandSpec(
+        "buy",
+        ("luna", "луна", "купить", "купить луна", "купить люну", "buyluna"),
+        "Купить Luna за Telegram Stars",
+        "private",
+        category="account",
+    ),
+    CommandSpec(
+        "settings",
+        ("panel", "админка", "настройки", "панель", "панель группы"),
+        "Настройки группы",
+        "all",
+        category="protection",
+    ),
+    CommandSpec(
+        "status", ("stats", "статус", "состояние", "state"), "Состояние защиты группы", "all", category="protection"
+    ),
+    CommandSpec("cancel", ("отмена", "отменить", "abort"), "Отменить действие", "private", category="account"),
+    CommandSpec(
+        "ping",
+        (
+            "пинг",
+            "пинк",
+            "понг",
+            "pong",
+            "тест бота",
+            "бот жив",
+            "бот живой",
+            "ты жив",
+            "ты живой",
+            "бот тут",
+            "бот на месте",
+            "бот",
+            "жив",
+            "живой",
+        ),
+        "Проверка связи",
+        "all",
+        category="account",
+    ),
+    CommandSpec(
+        "link",
+        (
+            "ссылка",
+            "ссылка на группу",
+            "инвайт",
+            "приглашение",
+            "чат ссылка",
+            "ссылка чата",
+            "ссылка на чат",
+            "ссылка группы",
+            "группа ссылка",
+        ),
+        "Ссылка на группу",
+        "group",
+        category="automation",
+    ),
     CommandSpec("a", (), "Панель создателя", "private", owner_only=True),
     CommandSpec("admin", ("админ",), "Админ-меню владельца", "private", owner_only=True),
     CommandSpec("backup", ("бэкап",), "Резервная копия базы", "private", owner_only=True),
-    # --- модерация в группах ---
-    CommandSpec("mute", ("мут", "мьют", "замутить", "замьютить", "заглушить", "ро"),
-                "Запретить писать на время", "group"),
-    CommandSpec("unmute", ("размут", "размутить", "анмут", "разглушить"),
-                "Снять мут", "group"),
-    CommandSpec("ban", ("бан", "забанить", "блок"), "Забанить участника", "group"),
-    CommandSpec("unban", ("разбан", "разбанить", "анбан", "разблок"),
-                "Разбанить участника", "group"),
-    CommandSpec("kick", ("кик", "кикнуть", "выгнать", "исключить"),
-                "Исключить из группы с правом вернуться", "group"),
-    CommandSpec("del", ("удалить", "дел", "delete"), "Удалить сообщение ответом", "group"),
-    CommandSpec("warn", ("варн", "варнуть", "пред", "предупреждение", "предупредить"),
-                "Выдать предупреждение", "group"),
-    CommandSpec("unwarn", ("разварн", "анварн", "снять варн", "снять пред"),
-                "Снять последнее предупреждение", "group"),
-    CommandSpec("warns", ("варны", "преды", "предупреждения"),
-                "Предупреждения участника", "group"),
-    CommandSpec("report", ("репорт", "жалоба", "пожаловаться"),
-                "Пожаловаться на сообщение", "group"),
-    CommandSpec("staff", ("ранги", "админы", "модераторы", "состав"),
-                "Состав модерации", "group"),
-    CommandSpec("rank", ("ранг", "мой ранг", "кто я"), "Ранг и права участника", "all"),
-    CommandSpec("promote", ("назначить", "повысить", "дать ранг"),
-                "Назначить ранг", "group"),
-    CommandSpec("demote", ("разжаловать", "понизить", "снять ранг"),
-                "Понизить или снять ранг", "group"),
-    CommandSpec("banlist", ("банлист", "бан-лист", "бан лист", "баны", "забаненные"),
-                "Список забаненных", "group"),
-    CommandSpec("mutelist", ("мутлист", "мут-лист", "мут лист", "муты", "замьюченные", "замученные"),
-                "Список замьюченных", "group"),
-    CommandSpec("warnlist", ("предлист", "пред-лист", "пред лист", "варнлист", "варн-лист", "варн лист"),
-                "Список с предупреждениями", "group"),
-    CommandSpec("amnesty", ("амнистия", "разбанить всех", "разбан всех"),
-                "Разбанить всех из банлиста", "group"),
-    CommandSpec("trust", ("доверие", "доверять", "+доверие", "доверить"),
-                "Добавить в доверенные", "group"),
-    CommandSpec("untrust", ("недоверие", "-доверие", "убрать доверие"),
-                "Убрать из доверенных", "group"),
-    CommandSpec("add", ("добавить", "доб", "вернуть", "пригласить", "invite"),
-                "Вернуть участника по ссылке", "group"),
-    CommandSpec("rights", ("пк", "права", "доступ", "perms"),
-                "Права команд по рангам", "group"),
-    CommandSpec("all", ("алл", "everyone"), "Позвать всех участников", "group"),
+    CommandSpec(
+        "mute",
+        ("мут", "мьют", "замутить", "замьютить", "заглушить", "ро", "тишина", "m", "silence", "ro"),
+        "Запретить писать на время",
+        "group",
+        category="moderation",
+    ),
+    CommandSpec(
+        "unmute",
+        ("размут", "размутить", "анмут", "разглушить", "снятьмут", "снять мут", "um", "unsilence"),
+        "Снять мут",
+        "group",
+        category="moderation",
+    ),
+    CommandSpec(
+        "ban", ("бан", "забанить", "блок", "банить", "b", "block"), "Забанить участника", "group", category="moderation"
+    ),
+    CommandSpec(
+        "unban",
+        ("разбан", "разбанить", "анбан", "разблок", "снятьбан", "снять бан", "ub", "unblock"),
+        "Разбанить участника",
+        "group",
+        category="moderation",
+    ),
+    CommandSpec(
+        "kick",
+        ("кик", "кикнуть", "выгнать", "исключить", "k", "remove"),
+        "Исключить из группы с правом вернуться",
+        "group",
+        category="moderation",
+    ),
+    CommandSpec(
+        "del",
+        ("удалить", "дел", "delete", "уд", "убрать", "d"),
+        "Удалить сообщение ответом",
+        "group",
+        category="moderation",
+    ),
+    CommandSpec(
+        "warn",
+        ("варн", "варнуть", "пред", "предупреждение", "предупредить", "предуп", "w", "warning"),
+        "Выдать предупреждение",
+        "group",
+        category="moderation",
+    ),
+    CommandSpec(
+        "unwarn",
+        ("разварн", "анварн", "снять варн", "снять пред", "снятьпред", "снятьварн", "uw", "delwarn"),
+        "Снять последнее предупреждение",
+        "group",
+        category="moderation",
+    ),
+    CommandSpec(
+        "warns",
+        ("варны", "преды", "предупреждения", "warnings"),
+        "Предупреждения участника",
+        "group",
+        category="members",
+    ),
+    CommandSpec(
+        "report", ("репорт", "жалоба", "пожаловаться", "rep"), "Пожаловаться на сообщение", "group", category="members"
+    ),
+    CommandSpec(
+        "staff",
+        ("ранги", "админы", "модераторы", "состав", "персонал", "модеры", "mods", "admins"),
+        "Состав модерации",
+        "group",
+        category="members",
+    ),
+    CommandSpec(
+        "rank",
+        ("ранг", "мой ранг", "кто я", "звание", "уровень", "role"),
+        "Ранг и права участника",
+        "group",
+        category="members",
+    ),
+    CommandSpec(
+        "promote",
+        ("назначить", "повысить", "дать ранг", "повышение", "up"),
+        "Назначить ранг",
+        "group",
+        category="members",
+    ),
+    CommandSpec(
+        "demote",
+        ("разжаловать", "понизить", "снять ранг", "понижение", "down"),
+        "Понизить или снять ранг",
+        "group",
+        category="members",
+    ),
+    CommandSpec(
+        "banlist",
+        ("банлист", "бан-лист", "бан лист", "баны", "забаненные", "bans", "bl"),
+        "Список забаненных",
+        "group",
+        category="members",
+    ),
+    CommandSpec(
+        "mutelist",
+        ("мутлист", "мут-лист", "мут лист", "муты", "замьюченные", "замученные", "заглушенные", "mutes", "ml"),
+        "Список замьюченных",
+        "group",
+        category="members",
+    ),
+    CommandSpec(
+        "warnlist",
+        ("предлист", "пред-лист", "пред лист", "варнлист", "варн-лист", "варн лист", "список предов", "wl"),
+        "Список с предупреждениями",
+        "group",
+        category="members",
+    ),
+    CommandSpec(
+        "amnesty",
+        ("амнистия", "разбанить всех", "разбан всех", "помилование", "pardon"),
+        "Разбанить всех из банлиста",
+        "group",
+        category="moderation",
+    ),
+    CommandSpec(
+        "trust",
+        ("доверие", "доверять", "+доверие", "доверить", "доверенный"),
+        "Добавить в доверенные",
+        "group",
+        category="members",
+    ),
+    CommandSpec(
+        "untrust",
+        ("недоверие", "-доверие", "убрать доверие", "снятьдоверие", "снять доверие"),
+        "Убрать из доверенных",
+        "group",
+        category="members",
+    ),
+    CommandSpec(
+        "add",
+        ("добавить", "доб", "вернуть", "пригласить", "invite"),
+        "Вернуть участника по ссылке",
+        "group",
+        category="members",
+    ),
+    CommandSpec(
+        "rights",
+        ("пк", "права", "доступ", "perms", "permissions"),
+        "Права команд по рангам",
+        "group",
+        category="protection",
+    ),
+    CommandSpec(
+        "all",
+        ("алл", "everyone", "олл", "все сюда", "всем сюда", "все", "призыв", "созвать", "сбор", "call", "tagall"),
+        "Позвать всех участников",
+        "group",
+        category="automation",
+    ),
+    CommandSpec(
+        "stopall",
+        ("стоппризыв", "отменить призыв", "stopcall"),
+        "Остановить текущий призыв",
+        "group",
+        category="automation",
+    ),
+    CommandSpec("rules", ("правила", "устав"), "Показать условия участия в группе", "group", category="automation"),
+    CommandSpec("menu", ("меню", "главное", "home"), "Главное меню", "private", category="account"),
+    CommandSpec("balance", ("баланс", "люна", "bal"), "Баланс Luna", "private", category="account"),
+    CommandSpec("id", ("ид", "айди", "userid"), "Показать ID", "all", category="account"),
+    CommandSpec(
+        "info", ("инфо", "кто", "информация", "who", "userinfo"), "Карточка участника", "group", category="members"
+    ),
+    CommandSpec(
+        "trustlist", ("доверенные", "список доверенных", "trusted"), "Доверенные участники", "group", category="members"
+    ),
+    CommandSpec(
+        "subscription", ("подписка", "обязподписка", "sub"), "Управление подпиской", "group", category="automation"
+    ),
+    CommandSpec("captcha", ("капча", "проверка входа"), "Порог CAPTCHA при флуде", "group", category="protection"),
+    CommandSpec("antiflood", ("антифлуд", "флуд"), "Настройка антифлуда", "group", category="protection"),
+    CommandSpec("antispam", ("антиспам", "защита", "спамфильтр"), "Защита группы", "group", category="protection"),
+    CommandSpec(
+        "antilink", ("антиреклама", "антиссылки", "antiads"), "Реклама от ботов", "group", category="protection"
+    ),
 )
 
 BY_NAME = {c.name: c for c in COMMANDS}
@@ -103,17 +318,116 @@ def aliases_of(name: str) -> tuple[str, ...]:
     return BY_NAME[name].aliases
 
 
+EXPLICIT_ONLY = frozenset(
+    [
+        "m",
+        "b",
+        "k",
+        "w",
+        "d",
+        "um",
+        "ub",
+        "uw",
+        "h",
+        "bl",
+        "ml",
+        "wl",
+        "rep",
+        "up",
+        "down",
+        "remove",
+        "block",
+        "warning",
+        "тишина",
+        "убрать",
+        "составить",
+        "помилование",
+        "сбор",
+        "все",
+        "созвать",
+        "призыв",
+        "флуд",
+    ]
+)
+PUBLIC = tuple(c for c in COMMANDS if not c.owner_only)
+INDEX: dict[str, CommandSpec] = {}
+for spec in COMMANDS:
+    for word in (spec.name, *spec.aliases):
+        key = word.casefold()
+        if key in INDEX:
+            raise ValueError(f"Повтор команды: {key}")
+        INDEX[key] = spec
+MAX_WORDS = max(len(word.split()) for word in INDEX)
+
+
 def find(alias: str) -> CommandSpec | None:
-    """Найти команду по имени или алиасу (для справки и подсказок)."""
-    key = (alias or "").strip().lower().lstrip("/!.")
-    if not key:
+    return INDEX.get(" ".join(alias.casefold().strip().lstrip("/!.").rstrip("?").split()))
+
+
+def match(text: str, username: str):
+    """Самое длинное полное совпадение. Хвост сообщения не нормализуем."""
+    text = text.strip()
+    prefix = text[:1] if text.startswith(("/", "!", ".")) else ""
+    tokens = text[len(prefix) :].split(maxsplit=MAX_WORDS)
+    if not tokens or text[len(prefix) :].startswith((" ", "/", "!", ".")):
         return None
-    head = key.split()[0]
-    if head in BY_NAME:
-        return BY_NAME[head]
-    for spec in COMMANDS:
-        if key == spec.name or key in spec.aliases:
-            return spec
-        if head in spec.aliases:
-            return spec
+    for n in range(min(MAX_WORDS, len(tokens)), 0, -1):
+        words = " ".join(tokens[:n]).casefold()
+        hint = words.endswith("?")
+        word, sep, to = words.rstrip("?").partition("@")
+        if sep and " " in to:
+            continue
+        if sep and (not to or to != username.casefold()):
+            if word in INDEX:
+                return None
+            continue
+        command = INDEX.get(word)
+        if command is not None:
+            tail = text[len(prefix) :].split(maxsplit=n)
+            return command, prefix, word, hint, tail[n] if len(tail) > n else ""
     return None
+
+
+def example(spec: CommandSpec) -> str:
+    sample = {
+        "mute": " 30м флуд",
+        "ban": " спам",
+        "warn": " флуд",
+        "promote": " модератор",
+        "help": " мут",
+        "rights": " бан",
+        "all": " Встреча в 19:00",
+    }
+    return "/" + spec.name + sample.get(spec.name, "")
+
+
+def card(spec: CommandSpec, full=False) -> str:
+    from .services.ranks import REQUIRED, TITLES
+
+    aliases = spec.aliases if full else spec.aliases[:3]
+    target = spec.name in {
+        "mute",
+        "ban",
+        "warn",
+        "unmute",
+        "unban",
+        "unwarn",
+        "kick",
+        "trust",
+        "untrust",
+        "promote",
+        "demote",
+        "add",
+    }
+    detail = "Ответьте на сообщение или укажите ID участника.\n" if target else ""
+    if spec.name in ("del", "report"):
+        detail = "Ответьте на сообщение.\n"
+    if spec.name in ("mute", "ban", "warn"):
+        detail += "Срок и причина необязательны. Например, 1ч30м.\n"
+    if spec.name in REQUIRED:
+        detail += f"По умолчанию · {TITLES[REQUIRED[spec.name]]} (зависит от группы)\n"
+    place = {"private": "Личные сообщения", "group": "В группе", "all": "В группе и личке"}
+    return (
+        f"<b>/{spec.name}</b> · {spec.description}\n{place[spec.scope]}\n"
+        f"{detail}Пример · <code>{example(spec)}</code>\n" + " · ".join(f"<code>!{a}</code>" for a in aliases)
+    )

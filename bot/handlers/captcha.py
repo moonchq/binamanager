@@ -17,6 +17,9 @@ router = Router(name="captcha")
 
 @router.callback_query(F.data.startswith("cap:"))
 async def captcha_answer(cb: CallbackQuery, app: AppContext) -> None:
+    if cb.data is None:
+        await cb.answer("Экран устарел. Откройте раздел заново.")
+        return
     try:
         _, captcha_id, idx = cb.data.split(":", 2)
         option = int(idx)
@@ -35,6 +38,8 @@ async def captcha_answer(cb: CallbackQuery, app: AppContext) -> None:
         return
 
     await cb.answer()
+    if captcha is None:
+        return
     group = await app.repo.get_group(captcha.group_id)
     title = group.title if group else ""
 

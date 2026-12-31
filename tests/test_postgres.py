@@ -1,0 +1,73 @@
+"""Только для выделенной пустой БД после alembic upgrade head."""
+
+import asyncio
+import os
+
+import pytest
+from sqlalchemy.exc import IntegrityError
+
+from bot.database import create_engine, make_sessionmaker
+from bot.repository import Repository
+from tools.migrate_sqlite_to_postgres import migrate
+
+
+@pytest.mark.skipif(not os.getenv("BINA_TEST_POSTGRES"), reason="нет отдельной PostgreSQL")
+async def test_transfer(tmp_path, monkeypatch):
+    url = os.environ["BINA_TEST_POSTGRES"]
+    path = tmp_path / "source.db"
+    src = await create_engine(f"sqlite+aiosqlite:///{path}")
+    repo = Repository(make_sessionmaker(src))
+    gid = -1001234567890
+    await repo.register_group(gid, "Группа")
+    await repo.luna_credit(42, 100, "purchase", external_id="test-charge")
+    await repo.create_personal_bot(
+        owner_id=42,
+        bot_token_hash="fixture",
+        bot_name="Sample",
+        bot_username="sample",
+        encrypted_token="opaque",
+        telegram_bot_id=9000000000,
+    )
+    await src.dispose()
+    old = path.read_bytes()
+    assert await migrate(path, url) == await migrate(path, url, True)
+    assert old == path.read_bytes()
+    with pytest.raises(ValueError):
+        await migrate(path, url, True)
+    engine = await create_engine(url)
+    try:
+        repo = Repository(make_sessionmaker(engine))
+        assert (await repo.get_group(gid)).title == "Группа"
+        group = await repo.get_group(gid)
+        assert await repo.replace_permissions(group, "{}")
+        assert not await repo.replace_permissions(group, None)
+        await repo.record_ad_deletion(gid)
+        assert await repo.group_counts(gid, 0) == (0, 0, 0, 1)
+        now = repo.now()
+        monkeypatch.setattr(repo, "now", lambda: now)
+        await repo.add_warn(gid, 42, 17, "first")
+        await repo.add_warn(gid, 42, 17, "last")
+        assert (await repo.warned_members(gid, now))[0][3] == ["last", "first"]
+        assert await repo.remove_last_warn(gid, 42, now)
+        assert [w.reason for w in await repo.active_warns(gid, 42, now)] == ["first"]
+        assert (await repo.get_personal_bot_by_telegram_id(9000000000)).encrypted_token == "opaque"
+        assert not await repo.luna_credit(42, 100, "purchase", external_id="test-charge")
+        assert sum(await asyncio.gather(*(repo.luna_debit(42, 30, "test") for _ in range(10)))) == 3
+        assert await repo.luna_balance(42) == 10
+        assert all(await asyncio.gather(*(repo.luna_credit(42, 10, "test", external_id=f"pay{i}") for i in range(10))))
+        assert sum(await asyncio.gather(*(repo.luna_credit(42, 1, "test", external_id="dup") for _ in range(8)))) == 1
+        assert await repo.luna_balance(42) == 111
+        async with engine.connect() as conn:
+            assert (await conn.exec_driver_sql("SHOW timezone")).scalar() == "UTC"
+        with pytest.raises(IntegrityError):
+            async with engine.begin() as conn:
+                await conn.exec_driver_sql("UPDATE wallets SET balance=-1 WHERE user_id=42")
+        assert await repo.luna_balance(42) == 111
+        tx = await repo.create_bot_transaction(42, -100, "bot_creation", external_id="order")
+        await repo.create_personal_bot(42, "fixture2", "Test", "test", "opaque2", 9000000001, purchase_id=tx.id)
+        assert await repo.luna_balance(42) == 11
+        with pytest.raises(ValueError):
+            await repo.create_personal_bot(42, "fixture3", "Test", "third", "opaque3", 9000000002, purchase_id=tx.id)
+        assert not await repo.get_personal_bot_by_telegram_id(9000000002)
+    finally:
+        await engine.dispose()

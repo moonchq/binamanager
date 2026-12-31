@@ -16,22 +16,26 @@ from .. import texts
 from ..context import AppContext
 from ..rich import esc
 from ..services.punishments import (
-    ACTIONS,
     BAN_ACTIONS,
     MUTE_ACTIONS,
-    Level,
     VIOLATIONS,
+    Level,
     describe_level,
     dump_levels,
     rules_from_setting,
 )
-from .common import can_configure
+from .common import can_configure, require_group
 
 router = Router(name="punishment_panel")
 KINDS = ("mat", "nsfw", "flood", "other")
 LEVEL_ACTIONS = {
-    "delete_only": "d", "warn": "w", "mute": "m", "ban": "b",
-    "delete_warn": "dw", "delete_mute": "dm", "delete_ban": "db",
+    "delete_only": "d",
+    "warn": "w",
+    "mute": "m",
+    "ban": "b",
+    "delete_warn": "dw",
+    "delete_mute": "dm",
+    "delete_ban": "db",
 }
 ACTION_BY_CODE = {v: k for k, v in LEVEL_ACTIONS.items()}
 
@@ -50,11 +54,14 @@ async def _auth(cb: CallbackQuery, app: AppContext, gid: int) -> bool:
 
 
 async def _edit(cb: CallbackQuery, app: AppContext, text: str, markup) -> None:
+    if cb.message is None:
+        await cb.answer("Экран устарел. Откройте раздел заново.")
+        return
     await app.gw.edit_message(cb.message.chat.id, cb.message.message_id, text, markup)
 
 
 async def overview(app: AppContext, gid: int) -> tuple[str, object]:
-    group = await app.repo.get_group(gid)
+    group = require_group(await app.repo.get_group(gid))
     rows = []
     for kind in KINDS:
         setting = await app.repo.get_punishment_setting(gid, kind)
@@ -63,16 +70,13 @@ async def overview(app: AppContext, gid: int) -> tuple[str, object]:
         line = describe_level(rules.levels[0]) if rules.levels else texts.PUNISH_IGNORE
         rows.append((VIOLATIONS[kind], f"{state} · {line}"))
     html = texts.punish_overview(group.title, rows)
-    buttons = [
-        [kb._btn(VIOLATIONS[k], ce.WARN, callback_data=f"pr:{gid}:k:{k}")]
-        for k in KINDS
-    ]
+    buttons = [[kb._btn(VIOLATIONS[k], ce.WARN, callback_data=f"pr:{gid}:k:{k}")] for k in KINDS]
     buttons.append([kb._btn(texts.PUNISH_BACK, ce.BACK, callback_data=f"pa:{gid}:mod")])
     return html, kb._kb(buttons)
 
 
 async def _kind_view(app: AppContext, gid: int, kind: str) -> tuple[str, object]:
-    group = await app.repo.get_group(gid)
+    group = require_group(await app.repo.get_group(gid))
     setting = await app.repo.get_punishment_setting(gid, kind)
     rules = rules_from_setting(setting, kind)
     lines = []
@@ -81,14 +85,22 @@ async def _kind_view(app: AppContext, gid: int, kind: str) -> tuple[str, object]
         lines.append(f"<tr><td>{number}</td><td>{esc(describe_level(level))}</td></tr>")
     text = texts.punish_kind_view(VIOLATIONS[kind], group.title, rules.enabled, lines)
     rows = [
-        [kb._btn(f"{texts.PUNISH_LEVEL_BTN} {n}", ce.WARN, callback_data=f"pr:{gid}:l:{kind}:{n}")
-         for n in range(1, 5)],
-        [kb._btn(texts.PUNISH_DISABLE if rules.enabled else texts.PUNISH_ENABLE,
-                 ce.STOP if rules.enabled else ce.BADGE,
-                 callback_data=f"pr:{gid}:toggle:{kind}",
-                 style="danger" if rules.enabled else "success")],
-        [kb._btn(texts.PUNISH_RESET_7D, ce.TIMER, callback_data=f"pr:{gid}:reset:{kind}:604800"),
-         kb._btn(texts.PUNISH_RESET_30D, ce.TIMER, callback_data=f"pr:{gid}:reset:{kind}:2592000")],
+        [
+            kb._btn(f"{texts.PUNISH_LEVEL_BTN} {n}", ce.WARN, callback_data=f"pr:{gid}:l:{kind}:{n}")
+            for n in range(1, 5)
+        ],
+        [
+            kb._btn(
+                texts.PUNISH_DISABLE if rules.enabled else texts.PUNISH_ENABLE,
+                ce.STOP if rules.enabled else ce.BADGE,
+                callback_data=f"pr:{gid}:toggle:{kind}",
+                style="danger" if rules.enabled else "success",
+            )
+        ],
+        [
+            kb._btn(texts.PUNISH_RESET_7D, ce.TIMER, callback_data=f"pr:{gid}:reset:{kind}:604800"),
+            kb._btn(texts.PUNISH_RESET_30D, ce.TIMER, callback_data=f"pr:{gid}:reset:{kind}:2592000"),
+        ],
         [kb._btn(texts.PUNISH_RESET_OFF, ce.TIMER, callback_data=f"pr:{gid}:reset:{kind}:0")],
         [kb._btn(texts.PUNISH_BACK, ce.BACK, callback_data=f"pr:{gid}")],
     ]
@@ -96,35 +108,54 @@ async def _kind_view(app: AppContext, gid: int, kind: str) -> tuple[str, object]
 
 
 async def _level_view(app: AppContext, gid: int, kind: str, number: int) -> tuple[str, object]:
-    group = await app.repo.get_group(gid)
+    group = require_group(await app.repo.get_group(gid))
     setting = await app.repo.get_punishment_setting(gid, kind)
     rules = rules_from_setting(setting, kind)
     level = rules.level_for(number)
     text = texts.punish_level_view(VIOLATIONS[kind], group.title, number, describe_level(level))
     a = texts.PUNISH_ACTION_LABELS
     rows = [
-        [kb._btn(a["delete_only"], ce.TRASH, callback_data=f"pr:{gid}:a:{kind}:{number}:d"),
-         kb._btn(a["warn"], ce.WARN, callback_data=f"pr:{gid}:a:{kind}:{number}:w")],
-        [kb._btn(a["mute"], ce.MUTE, callback_data=f"pr:{gid}:a:{kind}:{number}:m"),
-         kb._btn(a["ban"], ce.STOP, callback_data=f"pr:{gid}:a:{kind}:{number}:b", style="danger")],
+        [
+            kb._btn(a["delete_only"], ce.TRASH, callback_data=f"pr:{gid}:a:{kind}:{number}:d"),
+            kb._btn(a["warn"], ce.WARN, callback_data=f"pr:{gid}:a:{kind}:{number}:w"),
+        ],
+        [
+            kb._btn(a["mute"], ce.MUTE, callback_data=f"pr:{gid}:a:{kind}:{number}:m"),
+            kb._btn(a["ban"], ce.STOP, callback_data=f"pr:{gid}:a:{kind}:{number}:b", style="danger"),
+        ],
         [kb._btn(a["delete_warn"], ce.WARN, callback_data=f"pr:{gid}:a:{kind}:{number}:dw")],
-        [kb._btn(a["delete_mute"], ce.MUTE, callback_data=f"pr:{gid}:a:{kind}:{number}:dm"),
-         kb._btn(a["delete_ban"], ce.STOP, callback_data=f"pr:{gid}:a:{kind}:{number}:db",
-                 style="danger")],
+        [
+            kb._btn(a["delete_mute"], ce.MUTE, callback_data=f"pr:{gid}:a:{kind}:{number}:dm"),
+            kb._btn(a["delete_ban"], ce.STOP, callback_data=f"pr:{gid}:a:{kind}:{number}:db", style="danger"),
+        ],
     ]
     if level.action in MUTE_ACTIONS:
         labels = texts.PUNISH_MUTE_PRESETS
-        rows.append([kb._btn(labels[0], ce.TIMER, callback_data=f"pr:{gid}:mute:{kind}:{number}:600"),
-                     kb._btn(labels[1], ce.TIMER, callback_data=f"pr:{gid}:mute:{kind}:{number}:3600"),
-                     kb._btn(labels[2], ce.TIMER, callback_data=f"pr:{gid}:mute:{kind}:{number}:86400")])
+        rows.append(
+            [
+                kb._btn(labels[0], ce.TIMER, callback_data=f"pr:{gid}:mute:{kind}:{number}:600"),
+                kb._btn(labels[1], ce.TIMER, callback_data=f"pr:{gid}:mute:{kind}:{number}:3600"),
+                kb._btn(labels[2], ce.TIMER, callback_data=f"pr:{gid}:mute:{kind}:{number}:86400"),
+            ]
+        )
     if level.action in BAN_ACTIONS:
         labels = texts.PUNISH_BAN_PRESETS
-        rows.append([kb._btn(labels[0], ce.TIMER, callback_data=f"pr:{gid}:ban:{kind}:{number}:86400"),
-                     kb._btn(labels[1], ce.TIMER, callback_data=f"pr:{gid}:ban:{kind}:{number}:604800"),
-                     kb._btn(labels[2], ce.STOP, callback_data=f"pr:{gid}:ban:{kind}:{number}:0",
-                             style="danger")])
-    rows.append([kb._btn(texts.punish_warn_limit_label(level.warn_limit), ce.WARN,
-                         callback_data=f"pr:{gid}:warn:{kind}:{number}:{level.warn_limit % 5 + 1}")])
+        rows.append(
+            [
+                kb._btn(labels[0], ce.TIMER, callback_data=f"pr:{gid}:ban:{kind}:{number}:86400"),
+                kb._btn(labels[1], ce.TIMER, callback_data=f"pr:{gid}:ban:{kind}:{number}:604800"),
+                kb._btn(labels[2], ce.STOP, callback_data=f"pr:{gid}:ban:{kind}:{number}:0", style="danger"),
+            ]
+        )
+    rows.append(
+        [
+            kb._btn(
+                texts.punish_warn_limit_label(level.warn_limit),
+                ce.WARN,
+                callback_data=f"pr:{gid}:warn:{kind}:{number}:{level.warn_limit % 5 + 1}",
+            )
+        ]
+    )
     rows.append([kb._btn(texts.PUNISH_BACK, ce.BACK, callback_data=f"pr:{gid}:k:{kind}")])
     return text, kb._kb(rows)
 
@@ -146,15 +177,24 @@ async def _save_level(app: AppContext, gid: int, kind: str, number: int, **chang
     levels[number - 1] = new
     first = levels[0]
     await app.repo.upsert_punishment_setting(
-        gid, kind, action=first.action, mute_duration=first.mute_duration,
-        ban_duration=first.ban_duration, warn_limit=first.warn_limit,
-        reset_interval=rules.reset_interval, enabled=rules.enabled, levels=dump_levels(levels),
+        gid,
+        kind,
+        action=first.action,
+        mute_duration=first.mute_duration,
+        ban_duration=first.ban_duration,
+        warn_limit=first.warn_limit,
+        reset_interval=rules.reset_interval,
+        enabled=rules.enabled,
+        levels=dump_levels(levels),
     )
     return new
 
 
 @router.callback_query(F.data.startswith("pr:"))
 async def punishment_callback(cb: CallbackQuery, app: AppContext) -> None:
+    if cb.data is None:
+        await cb.answer("Экран устарел. Откройте раздел заново.")
+        return
     parts = cb.data.split(":")
     try:
         gid = int(parts[1])
@@ -180,9 +220,14 @@ async def punishment_callback(cb: CallbackQuery, app: AppContext) -> None:
         rules = rules_from_setting(setting, kind)
         level = rules.level_for(1)
         await app.repo.upsert_punishment_setting(
-            gid, kind, action=level.action, mute_duration=level.mute_duration,
-            ban_duration=level.ban_duration, warn_limit=level.warn_limit,
-            reset_interval=rules.reset_interval, enabled=not rules.enabled,
+            gid,
+            kind,
+            action=level.action,
+            mute_duration=level.mute_duration,
+            ban_duration=level.ban_duration,
+            warn_limit=level.warn_limit,
+            reset_interval=rules.reset_interval,
+            enabled=not rules.enabled,
             levels=dump_levels(list(rules.levels)),
         )
         text, markup = await _kind_view(app, gid, kind)
@@ -216,9 +261,14 @@ async def punishment_callback(cb: CallbackQuery, app: AppContext) -> None:
         rules = rules_from_setting(setting, kind)
         first = rules.level_for(1)
         await app.repo.upsert_punishment_setting(
-            gid, kind, action=first.action, mute_duration=first.mute_duration,
-            ban_duration=first.ban_duration, warn_limit=first.warn_limit,
-            reset_interval=seconds, enabled=rules.enabled,
+            gid,
+            kind,
+            action=first.action,
+            mute_duration=first.mute_duration,
+            ban_duration=first.ban_duration,
+            warn_limit=first.warn_limit,
+            reset_interval=seconds,
+            enabled=rules.enabled,
             levels=dump_levels(list(rules.levels)),
         )
         text, markup = await _kind_view(app, gid, kind)

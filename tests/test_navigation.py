@@ -5,7 +5,7 @@ from __future__ import annotations
 from aiogram.methods import AnswerCallbackQuery, EditMessageText, SendMessage, SendRichMessage
 
 from . import test_e2e
-from .test_buttons import _cb, _private
+from .test_buttons import _cb
 from .test_e2e import ADMIN, GROUP, USER
 
 world = test_e2e.world
@@ -16,21 +16,22 @@ def _datas(markup) -> list[str]:
 
 
 async def test_me_is_personal_cabinet_for_everyone(world):
-    session, app, feed, message = world
+    session, _app, feed, message = world
     await feed(message(USER, USER, "/me"))
     card = session.of(SendRichMessage)[-1]
     html = card.rich_message.html
     assert "Групп с доступом" in html
     datas = _datas(card.reply_markup)
     # Профиль — только данные пользователя; разделы открываются из главного меню.
-    assert datas == ["me:profile", "home:show"]
-    assert "pg" not in datas and "me:help" not in datas
+    assert datas == ["me:profile", "pg", "mb:home", "luna:buy", "luna:history", "home:show"]
+    assert "me:help" not in datas
     assert "ad:menu" not in datas  # чужие не видят владельческие кнопки
 
 
 async def test_me_owner_sees_owner_tools(world):
-    session, app, feed, message = world
+    session, _app, feed, message = world
     from .test_moderation import OWNER
+
     await feed(message(OWNER, OWNER, "/me"))
     card = session.of(SendRichMessage)[-1]
     datas = _datas(card.reply_markup)
@@ -38,27 +39,25 @@ async def test_me_owner_sees_owner_tools(world):
 
 
 async def test_a_in_group_is_closed_and_settings_remains_available(world):
-    session, app, feed, message = world
+    session, _app, feed, message = world
     await feed(message(GROUP, ADMIN, "/a"))
     sent = [m for m in session.of(SendMessage) if m.ephemeral_message_parameters]
     assert not sent
-    assert "Панель разработчика закрыта" in [
-        m.text for m in session.of(SendMessage) if m.chat_id == GROUP
-    ][-1]
+    assert "Панель разработчика закрыта" in [m.text for m in session.of(SendMessage) if m.chat_id == GROUP][-1]
     await feed(message(GROUP, ADMIN, "/settings"))
     sent = [m for m in session.of(SendMessage) if m.ephemeral_message_parameters]
     assert sent and f"start=a_{GROUP}" in sent[-1].reply_markup.inline_keyboard[0][0].url
 
 
 async def test_a_in_group_denied_for_member(world):
-    session, app, feed, message = world
+    session, _app, feed, message = world
     await feed(message(GROUP, USER, "/a"))
     assert not [m for m in session.of(SendMessage) if m.ephemeral_message_parameters]
     assert "Панель разработчика закрыта" in [m.text for m in session.of(SendMessage) if m.chat_id == GROUP][-1]
 
 
 async def test_a_in_private_opens_single_group_panel(world):
-    session, app, feed, message = world
+    session, _app, feed, message = world
     await feed(message(ADMIN, ADMIN, "/a"))
     assert "только владельцу основного бота" in [m.text for m in session.of(SendMessage) if m.chat_id == ADMIN][-1]
 
@@ -66,6 +65,7 @@ async def test_a_in_private_opens_single_group_panel(world):
 async def test_a_owner_only_by_dev_id_on_main_bot(world):
     session, app, feed, message = world
     from .test_moderation import OWNER
+
     app.perms.owner_ids = frozenset({OWNER, USER})  # OWNER_IDS не даёт доступ
     app.dev_id = OWNER
     await feed(message(OWNER, OWNER, "/a"))
@@ -78,7 +78,7 @@ async def test_a_owner_only_by_dev_id_on_main_bot(world):
 
 
 async def test_user_menu_sections_open_real_flows(world):
-    session, app, feed, message = world
+    session, _app, feed, message = world
     await feed(message(USER, USER, "Мой профиль"))
     profile = [m for m in session.of(SendRichMessage) if m.chat_id == USER][-1]
     assert "Баланс Luna" in profile.rich_message.html
@@ -99,9 +99,9 @@ async def test_user_menu_sections_open_real_flows(world):
 
 
 async def test_developer_user_search_is_owner_only_and_shows_real_records(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     from .test_moderation import OWNER
-    from .test_buttons import _cb
+
     await app.repo.mark_started(USER, "Иван", "ivan_test")
 
     await feed(_cb(OWNER, "ow:users"))
@@ -116,14 +116,15 @@ async def test_developer_user_search_is_owner_only_and_shows_real_records(world)
     assert "Последние нарушения" in detail.rich_message.html
 
     await feed(_cb(USER, "ow:users"))
-    assert any("только владельцу основного бота" in item.text
-               for item in session.of(AnswerCallbackQuery) if item.show_alert)
+    assert any(
+        "только владельцу основного бота" in item.text for item in session.of(AnswerCallbackQuery) if item.show_alert
+    )
 
 
 async def test_developer_user_search_filters_by_username(world):
     session, app, feed, message = world
     from .test_moderation import OWNER
-    from .test_buttons import _cb
+
     await app.repo.mark_started(USER, "Иван", "ivan_test")
     await feed(_cb(OWNER, "ow:users:search"))
     await feed(message(OWNER, OWNER, "ivan"))
@@ -133,7 +134,7 @@ async def test_developer_user_search_filters_by_username(world):
 
 
 async def test_deep_link_opens_panel_after_rights_check(world):
-    session, app, feed, message = world
+    session, _app, feed, message = world
     await feed(message(ADMIN, ADMIN, f"/start a_{GROUP}"))
     assert "Группа" in session.of(SendRichMessage)[-1].rich_message.html
     await feed(message(USER, USER, f"/start a_{GROUP}"))
@@ -151,7 +152,7 @@ def test_main_menu_is_exactly_five_sections_in_order():
     assert len(labels) == 5
 
 
-def test_primary_inline_screens_stay_within_seven_buttons():
+def test_primary_inline_screens_fit_mobile_button_limits():
     from types import SimpleNamespace
 
     from bot import keyboards as kb
@@ -162,7 +163,9 @@ def test_primary_inline_screens_stay_within_seven_buttons():
     assert sum(len(row) for row in kb.bot_settings_kb(bot).inline_keyboard) <= 7
     assert sum(len(row) for row in kb.luna_menu().inline_keyboard) <= 7
     assert sum(len(row) for row in kb.me_menu(True).inline_keyboard) <= 7
-    assert sum(len(row) for row in kb.help_links("https://telegra.ph/x", "b").inline_keyboard) <= 7
+    help_rows = kb.help_links("https://telegra.ph/x", "b").inline_keyboard
+    assert sum(map(len, help_rows)) <= 12
+    assert all(1 <= len(row) <= 2 for row in help_rows)
 
 
 def test_command_registry_has_no_duplicate_names_or_aliases():

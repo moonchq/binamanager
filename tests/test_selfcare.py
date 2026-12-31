@@ -3,8 +3,15 @@
 
 from __future__ import annotations
 
-from aiogram.methods import AnswerCallbackQuery, BanChatMember, EditMessageText, RestrictChatMember, SendMessage, \
-    SendRichMessage, UnbanChatMember
+from aiogram.methods import (
+    AnswerCallbackQuery,
+    BanChatMember,
+    EditMessageText,
+    RestrictChatMember,
+    SendMessage,
+    SendRichMessage,
+    UnbanChatMember,
+)
 
 from bot import texts
 from bot.handlers.common import admin_groups
@@ -24,7 +31,7 @@ def _owner_msg(mid: int = 100):
 
 
 async def test_bot_owner_is_ordinary_member(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     app.perms.owner_ids = frozenset({OWNER})
     assert not await app.perms.is_admin(GROUP, OWNER, fresh=True)
     assert await app.ranks.of(GROUP, OWNER, fresh=True) == Rank.NONE
@@ -38,7 +45,7 @@ async def test_bot_owner_is_ordinary_member(world):
 
 
 async def test_self_service_in_group(world):
-    session, app, feed, message = world
+    _session, app, feed, _message = world
     app.perms.owner_ids = frozenset({OWNER})
     await feed(_group_msg(ADMIN, "пред", 310, reply=_owner_msg()))
     assert len(await app.repo.active_warns(GROUP, OWNER, app.repo.now())) == 1
@@ -56,7 +63,7 @@ async def test_self_service_in_group(world):
 
 
 async def test_self_service_in_dm(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     app.perms.owner_ids = frozenset({OWNER})
     await app.repo.update_group(GROUP, log_chat_id=LOG)
     await feed(_group_msg(ADMIN, "мут 1ч", 320, reply=_owner_msg()))
@@ -88,8 +95,9 @@ async def test_self_service_in_dm(world):
 
     await feed(_group_msg(ADMIN, "бан", 322, reply=_owner_msg()))
     await feed(_cb(OWNER, f"me:{GROUP}"))
-    assert f"me:{GROUP}:ub" in [b.callback_data for row in session.of(EditMessageText)[-1].reply_markup.inline_keyboard
-                                for b in row]
+    assert f"me:{GROUP}:ub" in [
+        b.callback_data for row in session.of(EditMessageText)[-1].reply_markup.inline_keyboard for b in row
+    ]
     await feed(_cb(OWNER, f"me:{GROUP}:ub"))
     assert session.of(UnbanChatMember)[-1].user_id == OWNER and await app.repo.active_bans(GROUP) == []
 
@@ -99,7 +107,7 @@ async def test_self_service_in_dm(world):
 
 
 async def test_others_cannot_use_self_service(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     app.perms.owner_ids = frozenset({OWNER})
     await app.repo.set_rank(GROUP, USER, Rank.NONE, ADMIN)
     await feed(_cb(USER, f"me:{GROUP}:r4"))
@@ -108,7 +116,7 @@ async def test_others_cannot_use_self_service(world):
 
 
 async def test_setup_hints_owner_to_take_rank(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     app.perms.owner_ids = frozenset({OWNER})
     session.statuses[(GROUP, OWNER)] = "administrator"  # админ Telegram, но не создатель
     assert await app.ranks.of(GROUP, OWNER, fresh=True) == Rank.ADMIN
@@ -121,7 +129,7 @@ async def test_setup_hints_owner_to_take_rank(world):
 
 
 async def test_admin_menu_with_stats(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     app.perms.owner_ids = frozenset({OWNER})
     await app.repo.add_punishment(GROUP, USER, "ad", "реклама")
     await feed(_private(OWNER, text="/admin"))
@@ -137,8 +145,9 @@ async def test_admin_menu_with_stats(world):
 
 
 async def test_owner_menu_button_and_group_link_in_me(world):
-    session, app, feed, message = world
+    session, app, feed, _message = world
     from bot import keyboards as kb
+
     assert kb.BTN_ADMIN not in str(kb.main_menu())
     app.perms.owner_ids = frozenset({OWNER})
     await feed(_private(OWNER, text="/me"))

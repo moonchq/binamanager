@@ -1,0 +1,9 @@
+*
+!requirements.txt
+!bot/**
+!assets/**
+!alembic/**
+!alembic.ini
+!tools/**
+**/__pycache__
+**/*.pyc
