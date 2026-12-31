@@ -164,7 +164,8 @@ async def test_simple_panel(world):
 
     group = await app.repo.get_group(GROUP)
     actions = [b.callback_data.split(":")[-1] for row in kb.panel(group).inline_keyboard for b in row]
-    assert {"stats", "mod", "spam", "people", "settings", "show"} <= set(actions)
+    assert {"stats", "mod", "spam", "people", "settings"} <= set(actions)
+    assert "show" not in actions
     assert not {"mute", "warns", "cth", "tsub", "flood", "tads", "list"} & set(actions)
     assert sum(len(row) for row in kb.panel(group).inline_keyboard) <= 8
 
@@ -172,6 +173,14 @@ async def test_simple_panel(world):
     shown = session.of(EditMessageText)[-1]
     assert "Защита сообщества" in (shown.text or shown.rich_message.html)
     assert "OPENAI_API_KEY" not in (shown.text or shown.rich_message.html)
+    spam_actions = [b.callback_data.split(":")[-1] for row in shown.reply_markup.inline_keyboard for b in row]
+    assert "ads" in spam_actions and not {"tads", "adlevel", "adwatch", "adallow"} & set(spam_actions)
+    await feed(_cb(ADMIN, f"pa:{GROUP}:ads"))
+    ads = session.of(EditMessageText)[-1]
+    ads_html = ads.text or ads.rich_message.html
+    assert "Реклама" in ads_html and "Порог рекламы" in ads_html
+    ads_actions = [b.callback_data.split(":")[2] for row in ads.reply_markup.inline_keyboard for b in row]
+    assert {"tads", "adlevel", "adwatch", "adallow", "spam"} <= set(ads_actions)
     await feed(_cb(ADMIN, f"pa:{GROUP}:flood"))
     edit = session.of(EditMessageText)[-1]
     shown = edit.text or edit.rich_message.html

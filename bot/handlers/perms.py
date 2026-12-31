@@ -243,7 +243,7 @@ async def permissions_view(cb, app, group, action):
             text += "<br>Для вашего ранга доступен только просмотр."
         section = next(name for name, (_, keys) in PERMISSION_SECTIONS.items() if key in keys)
         back = f"{prefix}:section:{section}"
-    rows.append([kb._btn("Назад", callback_data=back), kb._btn("Меню", callback_data="home:show")])
+    rows.append([kb._btn("Назад", callback_data=back)])
     from ..rich import esc
 
     await app.gw.edit_message(

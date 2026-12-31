@@ -322,10 +322,7 @@ def panel(group: Group, page: int = 0) -> InlineKeyboardMarkup:
                 _btn("Автоматизация", ce.MEGAPHONE, callback_data=f"pa:{g}:al"),
                 _btn("Настройки", ce.GEAR, callback_data=f"pa:{g}:settings"),
             ],
-            [
-                _btn("Мои группы", ce.BACK, callback_data=f"pg:{page}" if page else "pg"),
-                _btn("Меню", ce.BACK, callback_data="home:show"),
-            ],
+            [_btn("Мои группы", ce.BACK, callback_data=f"pg:{page}" if page else "pg")],
         ]
     )
 
@@ -337,7 +334,7 @@ def panel_moderation(group: Group) -> InlineKeyboardMarkup:
             [_btn("Правила наказаний", ce.WARN, callback_data=f"pa:{g}:penalties")],
             [_btn("Предупреждения", ce.WARN, callback_data=f"pa:{g}:warns")],
             [_btn("Мут", ce.MUTE, callback_data=f"pa:{g}:mute")],
-            [_back_home(g), _btn("Меню", ce.BACK, callback_data="home:show")],
+            [_back_home(g)],
         ]
     )
 
@@ -353,21 +350,8 @@ def panel_spam(group: Group) -> InlineKeyboardMarkup:
         [
             [
                 _btn("Флуд", flood[0], callback_data=f"pa:{g}:flood", style=flood[1]),
-                _btn("Реклама", ads[0], callback_data=f"pa:{g}:tads:{int(not group.ads_enabled)}", style=ads[1]),
+                _btn("Реклама", ads[0], callback_data=f"pa:{g}:ads", style=ads[1]),
             ],
-            [
-                _btn(
-                    "Порог рекламы: " + str(THRESHOLDS[group.ads_level]),
-                    ce.GEAR,
-                    callback_data=f"pa:{g}:adlevel:{(group.ads_level + 1) % len(THRESHOLDS)}",
-                ),
-                _btn(
-                    "Наблюдение" if group.ads_observe else "Удаление",
-                    ce.SHIELD,
-                    callback_data=f"pa:{g}:adwatch:{int(not group.ads_observe)}",
-                ),
-            ],
-            [_btn(f"Белый список ботов ({len(group.ads_allow.split())})", ce.BADGE, callback_data=f"pa:{g}:adallow")],
             [
                 _btn("Антимат", mat[0], callback_data=f"pa:{g}:tmat:{int(not group.mat_enabled)}", style=mat[1]),
                 _btn("Анти-18+", nsfw[0], callback_data=f"pa:{g}:tnsfw:{int(not group.nsfw_enabled)}", style=nsfw[1]),
@@ -380,7 +364,40 @@ def panel_spam(group: Group) -> InlineKeyboardMarkup:
                     style=voice[1],
                 )
             ],
-            [_back_home(g), _btn("Меню", ce.BACK, callback_data="home:show")],
+            [_back_home(g)],
+        ]
+    )
+
+
+def panel_ads(group: Group) -> InlineKeyboardMarkup:
+    g = group.chat_id
+    ads = (ce.BADGE, "success") if group.ads_enabled else (ce.STOP, "danger")
+    return _kb(
+        [
+            [
+                _btn(
+                    "Реклама: вкл" if group.ads_enabled else "Реклама: выкл",
+                    ads[0],
+                    callback_data=f"pa:{g}:tads:{int(not group.ads_enabled)}",
+                    style=ads[1],
+                )
+            ],
+            [
+                _btn(
+                    "Порог рекламы: " + str(THRESHOLDS[group.ads_level]),
+                    ce.GEAR,
+                    callback_data=f"pa:{g}:adlevel:{(group.ads_level + 1) % len(THRESHOLDS)}",
+                )
+            ],
+            [
+                _btn(
+                    "Наблюдение" if group.ads_observe else "Удаление",
+                    ce.SHIELD,
+                    callback_data=f"pa:{g}:adwatch:{int(not group.ads_observe)}",
+                )
+            ],
+            [_btn(f"Белый список ботов ({len(group.ads_allow.split())})", ce.BADGE, callback_data=f"pa:{g}:adallow")],
+            [_back_to(g, "spam")],
         ]
     )
 
@@ -393,7 +410,7 @@ def panel_people(group: Group) -> InlineKeyboardMarkup:
                 _btn("Ранги", ce.PEOPLE, callback_data=f"pa:{g}:ranks"),
                 _btn("Доверенные", ce.PERSON, callback_data=f"pa:{g}:trust"),
             ],
-            [_back_home(g), _btn("Меню", ce.BACK, callback_data="home:show")],
+            [_back_home(g)],
         ]
     )
 
@@ -412,7 +429,7 @@ def panel_settings(group: Group) -> InlineKeyboardMarkup:
                 _btn("Префиксы команд", ce.GEAR, callback_data=f"pa:{g}:prefix"),
             ],
             [_btn("Удалить группу", ce.TRASH, callback_data=f"pa:{g}:drop", style="danger")],
-            [_back_home(g), _btn("Меню", ce.BACK, callback_data="home:show")],
+            [_back_home(g)],
         ]
     )
 
@@ -579,7 +596,6 @@ def panel_back(group_id: int, target: str, label: str = "Назад") -> InlineK
 def mention_menu(group: Group) -> InlineKeyboardMarkup:
     g = group.chat_id
     on = (ce.BADGE, "success") if group.mention_enabled else (ce.STOP, "danger")
-    media = (ce.BADGE, "success") if group.mention_media_enabled else (ce.STOP, "danger")
     cat = "все известные" if group.mention_category == "all" else f"активные {group.mention_window_days} дн."
     return _kb(
         [
@@ -591,24 +607,11 @@ def mention_menu(group: Group) -> InlineKeyboardMarkup:
                     style=on[1],
                 )
             ],
-            [
-                _btn(f"Категория: {cat}", ce.PEOPLE, callback_data=f"pa:{g}:al_cat"),
-                _btn(
-                    "Медиа: вкл" if group.mention_media_enabled else "Медиа: выкл",
-                    media[0],
-                    callback_data=f"pa:{g}:al_media",
-                    style=media[1],
-                ),
-            ],
+            [_btn(f"Категория: {cat}", ce.PEOPLE, callback_data=f"pa:{g}:al_cat")],
             [
                 _btn("Шаблоны", ce.LIST, callback_data=f"pa:{g}:al_tpls"),
-                _btn("Исключения", ce.STOP, callback_data=f"pa:{g}:al_excs"),
-            ],
-            [
-                _btn("Задержки", ce.TIMER, callback_data=f"pa:{g}:al_delays"),
                 _btn("Доступ", ce.LOCK, callback_data=f"pa:{g}:al_allow"),
             ],
-            [_btn("История призывов", ce.CLOCK, callback_data=f"pa:{g}:al_hist")],
             [_btn("Назад", ce.BACK, callback_data=f"pa:{g}:home")],
         ]
     )
@@ -625,107 +628,22 @@ def mention_templates_kb(group_id: int, templates) -> InlineKeyboardMarkup:
     return _kb(rows)
 
 
-def mention_exclusions_kb(group: Group, exclusions) -> InlineKeyboardMarkup:
-    g = group.chat_id
-    admins = (ce.BADGE, "success") if group.mention_exclude_admins else (ce.STOP, "danger")
-    bots = (ce.BADGE, "success") if group.mention_exclude_bots else (ce.STOP, "danger")
-    black = (ce.BADGE, "success") if group.mention_exclude_blacklist else (ce.STOP, "danger")
-    opt = (ce.BADGE, "success") if group.mention_respect_optout else (ce.STOP, "danger")
-    rows = [
-        [
-            _btn(
-                "Администраторы " + ("искл." if group.mention_exclude_admins else "зовём"),
-                admins[0],
-                callback_data=f"pa:{g}:al_admins",
-                style=admins[1],
-            ),
-            _btn(
-                "Боты " + ("искл." if group.mention_exclude_bots else "зовём"),
-                bots[0],
-                callback_data=f"pa:{g}:al_bots",
-                style=bots[1],
-            ),
-        ],
-        [
-            _btn(
-                "Чёрный список " + ("искл." if group.mention_exclude_blacklist else "нет"),
-                black[0],
-                callback_data=f"pa:{g}:al_black",
-                style=black[1],
-            ),
-            _btn(
-                "Отказы " + ("учитыв." if group.mention_respect_optout else "нет"),
-                opt[0],
-                callback_data=f"pa:{g}:al_opt",
-                style=opt[1],
-            ),
-        ],
-    ]
-    for e in exclusions[:20]:
-        name = (e.name or str(e.user_id))[:28]
-        rows.append([_btn(f"Убрать: {name}", ce.MINUS, callback_data=f"pa:{g}:al_excdel:{e.user_id}")])
-    rows.append([_btn("Добавить в чёрный список", ce.PLUS, callback_data=f"pa:{g}:al_excadd", style="primary")])
-    rows.append([_btn("Назад", ce.BACK, callback_data=f"pa:{g}:al")])
-    return _kb(rows)
-
-
 def mention_allowed_kb(group_id: int, ids: Sequence[int]) -> InlineKeyboardMarkup:
     g = group_id
     rows = [[_btn(f"Убрать доступ: {uid}", ce.MINUS, callback_data=f"pa:{g}:al_allowdel:{uid}")] for uid in ids[:20]]
-    rows.append([_btn("Разрешить администратору", ce.PLUS, callback_data=f"pa:{g}:al_allowadd", style="primary")])
+    rows.append([_btn("Разрешить участнику", ce.PLUS, callback_data=f"pa:{g}:al_allowadd", style="primary")])
     rows.append([_btn("Назад", ce.BACK, callback_data=f"pa:{g}:al")])
-    return _kb(rows)
-
-
-def mention_delays_kb(group: Group) -> InlineKeyboardMarkup:
-    g = group.chat_id
-    rows = []
-    cool = [
-        _btn(
-            ("без паузы" if sec == 0 else f"{sec // 60} мин"),
-            ce.TIMER,
-            callback_data=f"pa:{g}:al_cd:{sec}",
-            style="primary" if group.mention_cooldown == sec else None,
-        )
-        for sec in (0, 60, 300, 900)
-    ]
-    rows.append(cool)
-    rows.append(
-        [
-            _btn(
-                "Пауза 30 мин",
-                ce.TIMER,
-                callback_data=f"pa:{g}:al_cd:1800",
-                style="primary" if group.mention_cooldown == 1800 else None,
-            )
-        ]
-    )
-    interval = [
-        _btn(
-            f"интервал {sec} с",
-            ce.CLOCK,
-            callback_data=f"pa:{g}:al_int:{sec}",
-            style="primary" if group.mention_interval == sec else None,
-        )
-        for sec in (0, 1, 2, 3)
-    ]
-    rows.append(interval)
-    rows.append([_btn("Назад", ce.BACK, callback_data=f"pa:{g}:al_delays_back")])
     return _kb(rows)
 
 
 def me_menu(is_owner: bool = False) -> InlineKeyboardMarkup:
-    """Профиль — только данные пользователя. Без дублей разделов и dev-кнопок.
+    """Профиль — только данные пользователя и переходы из главного меню.
 
     Разработчику доступна отдельная кнопка самообслуживания (только в основном
     боте и только при точном DEV_ID; проверка повторяется в обработчике)."""
-    rows = [
-        [_btn("Обновить", ce.GAUGE, callback_data="me:profile")],
-        [_btn("Мои группы", callback_data="pg"), _btn("Мои боты", callback_data="mb:home")],
-        [_btn("Купить Luna", callback_data="luna:buy"), _btn("История", callback_data="luna:history")],
-    ]
+    rows = []
     if is_owner:
-        rows[0].append(_btn("Самообслуживание", ce.PERSON, callback_data="me"))
+        rows.append([_btn("Самообслуживание", ce.PERSON, callback_data="me")])
     rows.append([_btn("Главное меню", ce.BACK, callback_data="home:show")])
     return _kb(rows)
 
@@ -743,21 +661,22 @@ def luna_menu() -> InlineKeyboardMarkup:
 
 
 def luna_packs(packs) -> InlineKeyboardMarkup:
-    rows = [
-        [_btn(f"{amount} Luna · {stars} Stars", ce.BADGE, callback_data=f"luna:pay:{amount}")]
+    buttons = [
+        _btn(f"{stars} Stars", ce.BADGE, callback_data=f"luna:pay:{amount}")
         for amount, stars in packs
     ]
+    buttons.append(_btn("Своя сумма", ce.PLUS, callback_data="luna:custom"))
+    rows = [buttons[i : i + 2] for i in range(0, len(buttons), 2)]
     rows.append([_btn("Назад", ce.BACK, callback_data="luna:home")])
     return _kb(rows)
 
 
+def luna_custom_back() -> InlineKeyboardMarkup:
+    return _kb([[_btn("Назад", ce.BACK, callback_data="luna:buy")]])
+
+
 def luna_back() -> InlineKeyboardMarkup:
-    return _kb(
-        [
-            [_btn("Назад", ce.BACK, callback_data="luna:home")],
-            [_btn("Главное меню", ce.BACK, callback_data="home:show")],
-        ]
-    )
+    return _kb([[_btn("Назад", ce.BACK, callback_data="luna:home")]])
 
 
 def open_group_panel(bot_username: str, group_id: int) -> InlineKeyboardMarkup:
@@ -818,34 +737,12 @@ def prefixes(group: Group) -> InlineKeyboardMarkup:
         ("bare", "Без префикса", group.bare_commands),
     ):
         rows.append([_btn(("🟢 " if on else "⚪ ") + label, callback_data=f"pa:{gid}:prefix:{key}:{int(not on)}")])
-    return _kb([*rows, [_back_to(gid, "settings"), _btn("Меню", ce.BACK, callback_data="home:show")]])
+    return _kb([*rows, [_back_to(gid, "settings")]])
 
 
 def help_links(guide_url: str | None, bot_username: str) -> InlineKeyboardMarkup | None:
     """Кнопки под справкой: полная статья, интерактивные разделы, поиск."""
     rows = []
-    rows.append(
-        [
-            _btn("Быстрый старт", ce.INFO, callback_data="hs:start"),
-            _btn("Все команды", ce.LIST, callback_data="catalog:0"),
-        ]
-    )
-    rows.extend(
-        [
-            [
-                _btn("Модерация", ce.HAND, callback_data="category:moderation"),
-                _btn("Защита", ce.SHIELD, callback_data="category:protection"),
-            ],
-            [
-                _btn("Участники", ce.PEOPLE, callback_data="category:members"),
-                _btn("Автоматизация", ce.MEGAPHONE, callback_data="category:automation"),
-            ],
-            [
-                _btn("Вопросы", ce.INFO, callback_data="hs:faq"),
-                _btn("Профиль и Luna", ce.PERSON, callback_data="category:account"),
-            ],
-        ]
-    )
     if guide_url:
         rows.append([_btn("Полная справка", ce.LIST, url=guide_url, style="primary")])
     rows.append(
@@ -879,7 +776,7 @@ def help_section_kb(prev_key: str | None = None, next_key: str | None = None) ->
     if prev_key:
         nav.append(_btn("Назад", ce.BACK, callback_data=f"hs:{prev_key}"))
     if next_key:
-        nav.append(_btn("Далее", ce.BACK, callback_data=f"hs:{next_key}"))
+        nav.append(_btn("Далее", ce.NEXT, callback_data=f"hs:{next_key}"))
     rows = [nav] if nav else []
     rows.append(
         [
@@ -896,7 +793,7 @@ def help_results_kb(page: int, pages: int) -> InlineKeyboardMarkup:
     if page > 0:
         nav.append(_btn("Назад", ce.BACK, callback_data=f"help:page:{page - 1}"))
     if page + 1 < pages:
-        nav.append(_btn("Далее", ce.BACK, callback_data=f"help:page:{page + 1}"))
+        nav.append(_btn("Далее", ce.NEXT, callback_data=f"help:page:{page + 1}"))
     rows = [nav] if nav else []
     rows.append(
         [
@@ -937,7 +834,7 @@ def owner_groups_kb(groups, page: int = 0, page_size: int = 8) -> InlineKeyboard
     if page > 0:
         nav.append(_btn("← Назад", ce.BACK, callback_data=f"ow:g:{page - 1}"))
     if start + page_size < len(groups):
-        nav.append(_btn("Далее →", ce.BACK, callback_data=f"ow:g:{page + 1}"))
+        nav.append(_btn("Далее →", ce.NEXT, callback_data=f"ow:g:{page + 1}"))
     if nav:
         rows.append(nav)
     rows.append([_btn("Назад", ce.BACK, callback_data="ow:home")])
@@ -1103,7 +1000,7 @@ def bots_list_kb(bots, page: int = 0, pages: int = 1, query: str | None = None) 
         if page > 0:
             nav.append(_btn("← Назад", ce.BACK, callback_data=f"mb:list:{page - 1}"))
         if page + 1 < pages:
-            nav.append(_btn("Далее →", ce.BACK, callback_data=f"mb:list:{page + 1}"))
+            nav.append(_btn("Далее →", ce.NEXT, callback_data=f"mb:list:{page + 1}"))
         if nav:
             rows.append(nav)
     rows.append(

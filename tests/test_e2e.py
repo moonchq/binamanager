@@ -373,3 +373,11 @@ async def test_asks_again_after_unsubscribing(world):
     app.guard._cooldowns.pop(("subg", GROUP))  # прошло больше 10 с — общая пауза группы истекла
     await feed(message(GROUP, USER, "3"))
     assert len(session.of(DeleteMessage)) == 2 and asks() == 2
+
+
+async def test_plain_start_does_not_show_group_rules(world):
+    session, app, feed, message = world
+    await app.repo.mark_sub_block(GROUP, USER)
+    await feed(message(USER, USER, "/start"))
+    rich = session.of(SendRichMessage)
+    assert rich and all("Правила «" not in (m.rich_message.html or "") for m in rich)

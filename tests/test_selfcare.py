@@ -72,7 +72,7 @@ async def test_self_service_in_dm(world):
 
     await feed(_private(OWNER, text="/me"))
     cabinet = [m for m in session.of(SendRichMessage) if m.chat_id == OWNER][-1]
-    assert "Групп с доступом" in cabinet.rich_message.html
+    assert "Баланс Luna" in cabinet.rich_message.html
     datas = [b.callback_data for row in cabinet.reply_markup.inline_keyboard for b in row]
     assert "me" in datas  # самообслуживание владельца
 
@@ -121,7 +121,7 @@ async def test_setup_hints_owner_to_take_rank(world):
     session.statuses[(GROUP, OWNER)] = "administrator"  # админ Telegram, но не создатель
     assert await app.ranks.of(GROUP, OWNER, fresh=True) == Rank.ADMIN
     await feed(_private(OWNER, text="/setup"))
-    assert texts.SELF_SETUP_HINT in [m.text for m in session.of(SendMessage) if m.chat_id == OWNER]
+    assert not any("нет ранга для настроек" in (m.text or "") for m in session.of(SendMessage) if m.chat_id == OWNER)
     await feed(_cb(OWNER, f"me:{GROUP}:r3"))
     assert await admin_groups(app, OWNER) == []  # главному админу настройки недоступны
     await feed(_cb(OWNER, f"me:{GROUP}:r4"))
@@ -152,7 +152,7 @@ async def test_owner_menu_button_and_group_link_in_me(world):
     app.perms.owner_ids = frozenset({OWNER})
     await feed(_private(OWNER, text="/me"))
     cabinet = [m for m in session.of(SendRichMessage) if m.chat_id == OWNER][-1]
-    assert "владелец бота" in cabinet.rich_message.html
+    assert "Баланс Luna" in cabinet.rich_message.html
     await feed(_cb(OWNER, "me"))
     await feed(_cb(OWNER, f"me:{GROUP}"))
     card = [m for m in session.of(EditMessageText)][-1]

@@ -5,7 +5,7 @@ from __future__ import annotations
 from aiogram.methods import SendMessage, SendRichMessage
 
 from bot.handlers import mention_all
-from bot.handlers.mention_all import _parse
+from bot.handlers.mention_all import _parse, _parse_optout_alias
 
 from . import test_e2e
 from .test_e2e import ADMIN, CHANNEL, GROUP, USER
@@ -28,6 +28,12 @@ def test_parse():
     assert _parse("/all", "bot") == "" and _parse("алл собрание в 8", "bot") == "собрание в 8"
     assert _parse("@all", "bot") == "" and _parse("Все сюда! срочно", "bot") == "срочно"
     assert _parse("/all@other", "bot") is None and _parse("всем привет", "bot") is None
+    assert _parse_optout_alias("/off", "bot") == "off"
+    assert _parse_optout_alias("анрег", "bot") == "off"
+    assert _parse_optout_alias("офф!", "bot") == "off"
+    assert _parse_optout_alias("/on", "bot") == "on"
+    assert _parse_optout_alias("он", "bot") is None
+    assert _parse_optout_alias("/off@other", "bot") is None
 
 
 async def test_all_mentions_who_wrote(world):

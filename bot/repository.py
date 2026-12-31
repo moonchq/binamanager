@@ -38,6 +38,7 @@ from .models import (
     Resource,
     StaffRank,
     TrustedUser,
+    UserActivity,
     Wallet,
     Warn,
 )
@@ -48,6 +49,7 @@ LEARN_GROUPS = 2  # в стольких разных группах удален
 LEARN_CACHE = 300
 
 SEEN_EVERY = 3600  # «писал в группе» записывается в БД не чаще раза в час на человека
+MENTION_OPTOUT_TTL = 6 * 3600  # отказ от /all действует 6 часов
 GROUP_FIELDS = {
     "title",
     "invite_link",
@@ -112,6 +114,8 @@ class Repository:
         self._sub_block_at: dict[tuple[int, int], int] = {}
         self._learned: tuple[int, frozenset[str]] | None = None  # (до какого времени, ссылки)
         self._seen: dict[tuple[int, int], int] = {}  # когда последний раз записали «писал в группе»
+        self._activity: dict[tuple[int, int, int], int] = {}  # (user, group, day) -> сообщений
+        self._last_seen_mem: dict[tuple[int, int], int] = {}
 
     def now(self) -> int:
         return int(self._clock())
@@ -219,6 +223,7 @@ class Repository:
             (Mute, Mute.group_id),
             (AdMark, AdMark.group_id),
             (GroupMember, GroupMember.group_id),
+            (UserActivity, UserActivity.group_id),
             (BotJoinEvent, BotJoinEvent.chat_id),
             (MentionTemplate, MentionTemplate.group_id),
             (MentionOptOut, MentionOptOut.group_id),
@@ -820,12 +825,93 @@ class Repository:
                         name=name[:128],
                         username=uname,
                         is_bot=bool(is_bot),
+                        first_seen=now,
                         last_seen=now,
                     )
                 )
             else:
                 row.name, row.last_seen = name[:128], now
                 row.username, row.is_bot = uname, bool(is_bot)
+                if not row.first_seen:
+                    row.first_seen = now
+
+    async def note_activity(self, group_id: int, user_id: int) -> None:
+        """Учесть сообщение пользователя (в памяти; сбрасывается при чтении статистики)."""
+        now = self.now()
+        day = now // 86400
+        key = (user_id, group_id, day)
+        self._activity[key] = self._activity.get(key, 0) + 1
+        self._last_seen_mem[(group_id, user_id)] = now
+
+    async def _flush_activity(self) -> None:
+        if not self._activity:
+            return
+        items = list(self._activity.items())
+        self._activity.clear()
+        async with self._sm() as s, s.begin():
+            for (user_id, group_id, day), count in items:
+                row = await s.get(UserActivity, (user_id, group_id, day))
+                if row is None:
+                    s.add(UserActivity(user_id=user_id, group_id=group_id, day=day, messages=count))
+                else:
+                    row.messages += count
+
+    async def user_stats(self, user_id: int, group_id: int | None = None) -> dict[str, int | None]:
+        """Актив пользователя: день, неделя, месяц, всё; первый и последний визит."""
+        await self._flush_activity()
+        now = self.now()
+        today = now // 86400
+        q = select(UserActivity.day, UserActivity.messages).where(UserActivity.user_id == user_id)
+        if group_id is not None:
+            q = q.where(UserActivity.group_id == group_id)
+        async with self._sm() as s:
+            rows = (await s.execute(q)).all()
+            if group_id is None:
+                first_seen = None
+                last_seen = await s.scalar(
+                    select(func.max(GroupMember.last_seen)).where(GroupMember.user_id == user_id)
+                )
+            else:
+                first_seen = await s.scalar(
+                    select(GroupMember.first_seen).where(
+                        GroupMember.group_id == group_id, GroupMember.user_id == user_id
+                    )
+                )
+                last_seen = await s.scalar(
+                    select(GroupMember.last_seen).where(
+                        GroupMember.group_id == group_id, GroupMember.user_id == user_id
+                    )
+                )
+        day = week = month = total = 0
+        for d, count in rows:
+            d = int(d)
+            count = int(count)
+            total += count
+            if d == today:
+                day += count
+            if d >= today - 6:
+                week += count
+            if d >= today - 29:
+                month += count
+        mem = (
+            self._last_seen_mem.get((group_id, user_id), 0)
+            if group_id is not None
+            else max((v for (g, u), v in self._last_seen_mem.items() if u == user_id), default=0)
+        )
+        last = max(int(last_seen or 0), mem)
+        return {
+            "day": day,
+            "week": week,
+            "month": month,
+            "all": total,
+            "first_seen": int(first_seen) if first_seen else None,
+            "last_active": last or None,
+        }
+
+    async def max_rank(self, user_id: int) -> int:
+        async with self._sm() as s:
+            value = await s.scalar(select(func.max(StaffRank.rank)).where(StaffRank.user_id == user_id))
+        return int(value or 0)
 
     async def forget_member(self, group_id: int, user_id: int) -> None:
         self._seen.pop((group_id, user_id), None)
@@ -861,37 +947,52 @@ class Repository:
         async with self._sm() as s:
             return int(await s.scalar(q) or 0)
 
-    # ---------- отказ участника от призывов ----------
+    # ---------- отказ участника от призывов (временно, на 6 часов) ----------
     async def set_mention_optout(self, group_id: int, user_id: int, opted_out: bool) -> bool:
-        """True — состояние изменилось."""
+        """True — состояние изменилось. Отказ действует 6 часов с момента установки."""
+        now = self.now()
         async with self._sm() as s, s.begin():
             row = await s.get(MentionOptOut, (group_id, user_id))
             if opted_out:
-                if row is not None:
+                if row is not None and now - int(row.created_at or 0) < MENTION_OPTOUT_TTL:
                     return False
-                s.add(MentionOptOut(group_id=group_id, user_id=user_id, created_at=self.now()))
+                if row is None:
+                    s.add(MentionOptOut(group_id=group_id, user_id=user_id, created_at=now))
+                else:
+                    row.created_at = now
                 return True
             if row is None:
                 return False
+            active = now - int(row.created_at or 0) < MENTION_OPTOUT_TTL
             await s.execute(
                 delete(MentionOptOut).where(MentionOptOut.group_id == group_id, MentionOptOut.user_id == user_id)
             )
-            return True
+            return active
 
     async def is_mention_opted_out(self, group_id: int, user_id: int) -> bool:
+        now = self.now()
         async with self._sm() as s:
-            return await s.get(MentionOptOut, (group_id, user_id)) is not None
+            row = await s.get(MentionOptOut, (group_id, user_id))
+            return row is not None and now - int(row.created_at or 0) < MENTION_OPTOUT_TTL
 
     async def mention_optout_ids(self, group_id: int) -> set[int]:
+        cutoff = self.now() - MENTION_OPTOUT_TTL
         async with self._sm() as s:
-            rows = await s.scalars(select(MentionOptOut.user_id).where(MentionOptOut.group_id == group_id))
+            rows = await s.scalars(
+                select(MentionOptOut.user_id).where(
+                    MentionOptOut.group_id == group_id, MentionOptOut.created_at > cutoff
+                )
+            )
             return set(rows.all())
 
     async def count_mention_optouts(self, group_id: int) -> int:
+        cutoff = self.now() - MENTION_OPTOUT_TTL
         async with self._sm() as s:
             return int(
                 await s.scalar(
-                    select(func.count()).select_from(MentionOptOut).where(MentionOptOut.group_id == group_id)
+                    select(func.count())
+                    .select_from(MentionOptOut)
+                    .where(MentionOptOut.group_id == group_id, MentionOptOut.created_at > cutoff)
                 )
                 or 0
             )
@@ -1242,6 +1343,7 @@ class Repository:
         self._trusted.clear()
         self._flood.clear()
         self._sub_block_at.clear()
+        self._last_seen_mem.clear()
 
     # ---------- банлист и мутлист ----------
     async def add_ban(

@@ -152,8 +152,8 @@ async def _show_me(app: AppContext, chat_id: int, message_id: int | None, user, 
         registered = await app.repo.user_started_at(user.id)
         balance = await app.repo.luna_balance(user.id)
         bots = await app.repo.list_personal_bots(user.id)
-    text = (
-        texts.me_profile(
+        stats = await app.repo.user_stats(user.id)
+        text = texts.me_profile(
             user.full_name,
             user.username,
             user.id,
@@ -162,10 +162,12 @@ async def _show_me(app: AppContext, chat_id: int, message_id: int | None, user, 
             balance,
             len(bots),
             is_developer(app, user.id),
+            now=app.repo.now(),
+            last_active=stats["last_active"],
+            activity=(stats["day"], stats["week"], stats["month"], stats["all"]),
         )
-        if profile
-        else _me_text(app, user, len(groups))
-    )
+    else:
+        text = _me_text(app, user, len(groups))
     markup = kb.me_menu(is_developer(app, user.id))
     if message_id is None:
         await app.gw.send_message(chat_id, text, markup)

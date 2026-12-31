@@ -23,8 +23,9 @@ from .keyboards import (
     BTN_PICK_USER,
     add_to_group_url,
 )
-from .models import Group, MentionLog, MentionTemplate, Resource
+from .models import Group, MentionTemplate, Resource
 from .rich import esc, mention
+from .services.adconfig import THRESHOLDS
 from .services.moderation import format_duration as fmt_duration
 
 KIND_LABEL = {"channel": "канал", "group": "группа"}
@@ -900,6 +901,23 @@ def spam_view(group: Group) -> str:
     )
 
 
+def ads_view(group: Group) -> str:
+    threshold = THRESHOLDS[group.ads_level] if 0 <= group.ads_level < len(THRESHOLDS) else THRESHOLDS[0]
+    mode = "наблюдение" if group.ads_observe else "удаление"
+    allowed = len(group.ads_allow.split())
+    return (
+        f"<h4>{ce.SHIELD} Реклама</h4>"
+        "<table bordered compact>"
+        f"<tr><td>Антиреклама</td><td>{_on(group.ads_enabled)}</td></tr>"
+        f"<tr><td>Порог рекламы</td><td>{threshold} из 100</td></tr>"
+        f"<tr><td>Режим</td><td>{mode}</td></tr>"
+        f"<tr><td>Белый список ботов</td><td>{allowed}</td></tr>"
+        "</table>"
+        "<footer><b>Реклама</b> — включить или выключить антирекламу.<br>"
+        "<b>Наблюдение / Удаление</b> — наблюдение пишет в журнал, удаление убирает сообщение.</footer>"
+    )
+
+
 def people_view(group: Group) -> str:
     return (
         f"<h4>{ce.PEOPLE} Участники</h4>"
@@ -936,6 +954,25 @@ def me_home(*, name: str, username: str | None, user_id: int, groups: int, owner
     )
 
 
+def _age_label(seconds: int) -> str:
+    """Возраст/давность: «23 дня 13 ч», «2 дня 11 ч», «5 мин»."""
+    seconds = max(0, int(seconds))
+    days, rem = divmod(seconds, 86400)
+    hours, rem = divmod(rem, 3600)
+    minutes = rem // 60
+    if days:
+        if days % 10 == 1 and days % 100 != 11:
+            word = "день"
+        elif 2 <= days % 10 <= 4 and not 12 <= days % 100 <= 14:
+            word = "дня"
+        else:
+            word = "дней"
+        return f"{days} {word} {hours} ч"
+    if hours:
+        return f"{hours} ч {minutes} мин"
+    return f"{minutes} мин" if minutes else "только что"
+
+
 def me_profile(
     name: str,
     username: str | None,
@@ -945,23 +982,36 @@ def me_profile(
     balance: int,
     bots: int,
     owner: bool,
+    *,
+    now: int | None = None,
+    rank: int = 0,
+    rank_title: str = "Участник",
+    last_active: int | None = None,
+    activity: tuple[int, int, int, int] | None = None,
+    show_rank: bool = False,
 ) -> str:
-    who = f"@{username}" if username else "—"
-    registered = datetime.fromtimestamp(registered_at, UTC).strftime("%d.%m.%Y") if registered_at else "неизвестно"
-    role = "владелец бота (основного)" if owner else "пользователь"
+    nick = mention(user_id, name or (f"@{username}" if username else f"ID {user_id}"))
+    registered = "неизвестно"
+    if registered_at:
+        registered = datetime.fromtimestamp(registered_at, UTC).strftime("%d.%m.%Y")
+        if now is not None and now >= registered_at:
+            registered += f" ({_age_label(now - registered_at)})"
+    last = "нет данных"
+    if last_active:
+        if now is None:
+            last = datetime.fromtimestamp(last_active, UTC).strftime("%d.%m.%Y")
+        else:
+            last = _age_label(max(0, now - last_active))
+    d, w, m, total = activity or (0, 0, 0, 0)
     return (
-        f"<h3>{ce.PERSON} Мой профиль</h3>"
+        f"<h3>{ce.PERSON} {nick}</h3>"
         "<table bordered compact>"
-        f"<tr><td>Имя</td><td>{esc(name)}</td></tr>"
-        f"<tr><td>ID</td><td><code>{user_id}</code></td></tr>"
-        f"<tr><td>Username</td><td>{esc(who)}</td></tr>"
-        f"<tr><td>Регистрация</td><td>{registered}</td></tr>"
-        f"<tr><td>Групп с доступом</td><td>{groups}</td></tr>"
-        f"<tr><td>Мультиботов</td><td>{bots}</td></tr>"
-        f"<tr><td>Баланс Luna</td><td><b>{balance}</b></td></tr>"
-        f"<tr><td>Роль</td><td>{role}</td></tr>"
+        f"<tr><td>{ce.BADGE} Баланс Luna</td><td><b>{balance}</b></td></tr>"
+        + (f"<tr><td>[{int(rank)}] Ранг</td><td>{esc(rank_title)}</td></tr>" if show_rank else "")
+        + f"<tr><td>{ce.LIST} Регистрация</td><td>{registered}</td></tr>"
+        f"<tr><td>{ce.GAUGE} Последний актив</td><td>{last}</td></tr>"
+        f"<tr><td>{ce.GAUGE} Актив (д•н•м•все)</td><td>{d} | {w} | {m} | {total}</td></tr>"
         "</table>"
-        "<footer>История платежей и транзакций доступна в разделе Luna.</footer>"
     )
 
 
@@ -983,33 +1033,45 @@ LUNA_LABEL = {"purchase": "Покупка", "admin_grant": "Начисление
 def luna_home(balance: int) -> str:
     return (
         f"<h3>{ce.BADGE} Luna</h3>"
-        "<p>Luna — внутренняя валюта Bina: её используют для создания и обслуживания "
-        "мультиботов. Вывести или обменять Luna на деньги нельзя.</p>"
         "<table bordered compact>"
         f"<tr><td>Баланс</td><td><b>{balance}</b></td></tr>"
         "</table>"
-        "<p>Пополнить баланс можно только за Telegram Stars. Выберите «Купить Luna» или откройте историю.</p>"
+        "<p>Пополнить баланс можно только за Telegram Stars.</p>"
         "<footer>Оплата проходит через счёт Telegram; Luna зачисляются сразу после подтверждения.</footer>"
     )
 
 
 def luna_buy(packs) -> str:
-    rows = "".join(f"<tr><td>{amount} Luna</td><td>{stars} Stars</td></tr>" for amount, stars in packs)
+    from .services.luna import discount_percent
+
+    rows = []
+    for amount, stars in packs:
+        pct = discount_percent(amount, stars)
+        mark = f" (−{pct}%)" if pct else ""
+        rows.append(f"<tr><td>{amount} Luna</td><td>{stars} Stars{mark}</td></tr>")
     return (
         f"<h4>{ce.PLUS} Купить Luna</h4>"
-        "<p>Luna — внутренняя валюта бота для создания и обслуживания мультиботов. "
-        "Курс фиксирован: выберите пакет, оплата проходит через Telegram Stars.</p>"
-        f"<table bordered compact><tr><th>Luna</th><th>Стоимость</th></tr>{rows}</table>"
-        "<footer>Нажмите пакет — Telegram откроет счёт. Luna зачисляются сразу после оплаты; "
-        "повторный платёж не удваивает баланс.</footer>"
+        f"<table bordered compact><tr><th>Luna</th><th>Стоимость</th></tr>{''.join(rows)}</table>"
     )
+
+
+def luna_custom_prompt() -> str:
+    return (
+        f"<h4>{ce.PLUS} Своя сумма Luna</h4>"
+        f"<p>Напишите, сколько Luna купить. Курс: <b>2 Luna = 1 Star</b>.</p>"
+        "<footer>Сумма должна быть чётной, от 2 до 100000 Luna.</footer>"
+    )
+
+
+LUNA_CUSTOM_FORMAT = "Введите целое чётное число Luna от 2 до 100000."
+LUNA_CUSTOM_PACK = "Этот пакет уже есть в списке — выберите его кнопкой."
 
 
 def luna_history(rows) -> str:
     if not rows:
         return (
             f"<h4>{ce.LIST} История Luna</h4>"
-            "<p>Пока пусто. Здесь появятся покупки за Telegram Stars и списания за мультиботов.</p>"
+            "<p>Пока пусто. Здесь появятся покупки за Telegram Stars.</p>"
         )
     lines = []
     for row in rows:
@@ -1208,10 +1270,6 @@ BOT_SHORT_DESCRIPTION = "Защита групп от спама, рекламы
 # ---------- владелец бота: сам себе ----------
 SELF_NO_GROUPS = "Бот пока не подключён ни к одной группе."
 SELF_ONLY_OWNER = "Это только для владельца бота."
-SELF_SETUP_HINT = (
-    f"{ce.INFO} В части групп у вас нет ранга для настроек (нужен заместитель). "
-    "Выдайте его себе: /me → группа → «Заместитель»."
-)
 
 
 def self_groups(groups=()) -> str:
@@ -1332,9 +1390,10 @@ def all_wait(minutes: int) -> str:
 
 ALL_OFF = "Призывы (/all) выключены в этой группе. Включить можно в панели: Призывы."
 ALL_TEMPLATE_MISSING = "Шаблон не найден. Список шаблонов — в панели: Призывы → Шаблоны."
-ALL_OPTOUT_ON = "Готово: массовые призывы больше не будут вас упоминать в этой группе."
-ALL_OPTOUT_OFF = "Готово: массовые призывы снова могут вас упоминать в этой группе."
+ALL_OPTOUT_ON = "Готово: призывы отключены для вас в этой группе на 6 часов."
+ALL_OPTOUT_OFF = "Готово: призывы снова включены для вас в этой группе."
 ALL_OPTOUT_NONE = "Сейчас вы и так не получаете массовые призывы в этой группе."
+ALL_OPTOUT_ALREADY = "Призывы уже отключены для вас. Отключение действует 6 часов."
 
 
 def all_coverage(known: int, total: int | None) -> str:
@@ -1361,9 +1420,6 @@ def mentions_view(
     *,
     known: int,
     total: int | None,
-    templates: int,
-    exclusions: int,
-    optouts: int,
     allowed: int,
     rank_title: str,
 ) -> str:
@@ -1376,97 +1432,58 @@ def mentions_view(
         f"<tr><td>База участников</td><td>{esc(coverage)}</td></tr>"
         f"<tr><td>Категория</td><td>{esc(cat)}</td></tr>"
         f"<tr><td>Медиа в призывах</td><td>{_on(group.mention_media_enabled)}</td></tr>"
-        f"<tr><td>Пауза между призывами</td><td>{_delay_label(group.mention_cooldown)}</td></tr>"
-        f"<tr><td>Интервал между сообщениями</td><td>{group.mention_interval} с</td></tr>"
-        f"<tr><td>Исключения</td><td>шаблоны: {templates} · чёрный список: {exclusions} · "
-        f"отказы: {optouts}</td></tr>"
         f"<tr><td>Доступ</td><td>ранг «{esc(rank_title)}» и выше"
         + (f" · лично разрешено: {allowed}" if allowed else "")
         + "</td></tr>"
         "</table>"
-        "<footer>В группе: <code>/all текст</code>, <code>/all шаблон имя</code>. "
-        "Участник может отказаться: <code>/all off</code> / <code>/all on</code>.</footer>"
+        "<footer>В группе: <code>/all текст</code>, <code>/all название</code> (шаблон). "
+        "Отказ от призывов на 6 часов: <code>/all off</code> (вернуть — <code>/all on</code>).</footer>"
     )
 
 
 def mentions_templates_view(group: Group, items: Sequence[MentionTemplate]) -> str:
     head = (
         f"<h4>{ce.LIST} Шаблоны призывов</h4>"
-        "<p>Шаблон хранит заголовок, текст, эмодзи, оформление, способ упоминаний и медиа.</p>"
+        "<p>Шаблон — это сохранённый пост. Вызовите его в группе командой "
+        "<code>/all название</code>.</p>"
     )
     if not items:
         return head + "<p>Пока нет шаблонов. Нажмите «Добавить шаблон».</p>"
-    rows = "".join(
-        f"<tr><td>{i}</td><td><b>{esc(t.name)}</b></td><td>{esc(t.title)}</td>"
-        f"<td>{'медиа: ' + esc(t.media_kind) if t.media_kind else 'без медиа'}</td>"
-        f"<td>{esc(t.layout)} · {esc(t.mention_mode)}</td></tr>"
-        for i, t in enumerate(items, 1)
-    )
+    rows = []
+    for i, t in enumerate(items, 1):
+        preview = " ".join((t.body or t.title or "").split())
+        if len(preview) > 80:
+            preview = preview[:79] + "…"
+        rows.append(
+            f"<tr><td>{i}</td><td><b>{esc(t.name)}</b></td><td>{esc(preview)}</td>"
+            f"<td>{'медиа: ' + esc(t.media_kind) if t.media_kind else 'текст'}</td></tr>"
+        )
     return head + (
-        "<table bordered striped compact><tr><th>#</th><th>Имя</th><th>Заголовок</th>"
-        f"<th>Медиа</th><th>Показ</th></tr>{rows}</table>"
-        "<footer>Вызов в группе: <code>/all шаблон имя</code> (можно дописать текст после имени).</footer>"
+        "<table bordered striped compact><tr><th>#</th><th>Название</th><th>Пост</th>"
+        f"<th>Медиа</th></tr>{''.join(rows)}</table>"
+        "<footer>В группе: <code>/all название</code> — можно дописать текст после названия.</footer>"
     )
 
 
 MENTION_TEMPLATE_PROMPT = (
-    f"{ce.LIST} Пришлите шаблон одним из способов:\n"
-    "<b>1)</b> одной строкой:\n"
-    "<code>Название | Заголовок | Текст | auto | inline | banner</code>\n"
-    "<b>2)</b> строками:\n"
-    "<code>название: игра\nзаголовок: Начинаем игру!\nтекст: Все в голосовой чат\n"
-    "эмодзи: (необязательно)\nрежим: auto\nпоказ: inline\nстиль: banner</code>\n"
-    "<b>3)</b> медиа с такой подписью — файл сохранится в шаблоне.\n"
-    "режим: auto (username, иначе ссылка) или links (всегда ссылка); "
-    "показ: inline (вместе) или separate (отдельно); стиль: banner, plain, compact.\n"
-    "Примеры заголовков: «Все сюда!», «Срочный сбор участников!»."
+    f"{ce.LIST} Пришлите пост для шаблона: текст или медиа с подписью.\n"
+    "После этого пришлите название — и шаблон сохранится."
 )
-
-
-def mentions_exclusions_view(group: Group, exclusions: Sequence, optouts: int) -> str:
-    rows = "".join(f"<tr><td><code>{e.user_id}</code></td><td>{esc(e.name or '—')}</td></tr>" for e in exclusions[:30])
-    table = (
-        "<table bordered striped compact><tr><th>ID</th><th>Имя</th></tr>" + rows + "</table>"
-        if exclusions
-        else "<p>Ручной чёрный список пуст.</p>"
-    )
-    return (
-        f"<h4>{ce.STOP} Исключения из призывов</h4>"
-        "<table bordered compact>"
-        f"<tr><td>Администраторы</td><td>{'исключаются' if group.mention_exclude_admins else 'призываются'}</td></tr>"
-        f"<tr><td>Боты</td><td>{'исключаются' if group.mention_exclude_bots else 'призываются'}</td></tr>"
-        f"<tr><td>Чёрный список (ручной и баны)</td><td>{'исключается' if group.mention_exclude_blacklist else 'не исключается'}</td></tr>"
-        f"<tr><td>Отказавшиеся (<code>/all off</code>)</td><td>"
-        f"{'не призываются' if group.mention_respect_optout else 'не учитываются'} · {optouts} чел.</td></tr>"
-        "</table>" + table
-    )
+MENTION_TEMPLATE_NAME_PROMPT = (
+    f"{ce.LIST} Пришлите название шаблона одним словом.\n"
+    "Например: <code>сбор</code>. Вызывать: <code>/all сбор</code>."
+)
 
 
 def mentions_allowed_view(group: Group, ids: Sequence[int], rank_title: str) -> str:
     rows = "".join(f"<tr><td><code>{uid}</code></td></tr>" for uid in ids)
-    table = (
-        "<table bordered striped compact><tr><th>ID администратора</th></tr>" + rows + "</table>"
-        if ids
-        else "<p>Личного списка нет — работают ранги.</p>"
-    )
+    table = "<table bordered striped compact><tr><th>ID участника</th></tr>" + rows + "</table>" if ids else ""
     return (
         f"<h4>{ce.LOCK} Кто может звать всех</h4>"
         f"<p>По умолчанию — ранг «{esc(rank_title)}» и выше. Меняется командой "
-        f"<code>доступ все 1–5</code> или кнопкой ниже для отдельных администраторов.</p>"
+        f"<code>доступ все 1–5</code> или кнопкой ниже для отдельных участников.</p>"
         + table
-        + "<footer>Лично разрешённые администраторы могут вызывать /all, даже если их ранг ниже.</footer>"
-    )
-
-
-def mentions_delays_view(group: Group) -> str:
-    return (
-        f"<h4>{ce.TIMER} Задержки призывов</h4>"
-        "<table bordered compact>"
-        f"<tr><td>Пауза между призывами</td><td>{_delay_label(group.mention_cooldown)}</td></tr>"
-        f"<tr><td>Интервал между сообщениями</td><td>{group.mention_interval} с</td></tr>"
-        "</table>"
-        "<footer>Пауза защищает группу от спама призывами. Интервал снижает риск FloodWait "
-        "при отправке нескольких сообщений в большой группе.</footer>"
+        + "<footer>Лично разрешённые участники могут вызывать /all, даже если их ранг ниже.</footer>"
     )
 
 
@@ -1490,12 +1507,12 @@ AL_EXCLUSION_ALREADY = "Уже был в чёрном списке."
 AL_EXCLUSION_REMOVED = "Убрано из чёрного списка."
 AL_EXCLUSION_ALREADY_GONE = "Уже нет в списке."
 AL_ALLOW_PROMPT = (
-    f"{ce.LOCK} Пришлите ID администратора или его @username — разрешим ему "
+    f"{ce.LOCK} Пришлите ID участника или его @username — разрешим ему "
     "вызывать /all, даже если его ранг ниже нужного."
 )
-AL_ALLOW_BAD_USER = "Не понял администратора. Пришлите числовой ID, известный @username или перешлите сообщение."
-AL_ALLOW_ONLY_ADMIN = "Можно разрешить только администратору этой группы."
-AL_ALLOW_ADDED = "Администратору разрешено вызывать /all."
+AL_ALLOW_BAD_USER = "Не понял участника. Пришлите числовой ID, известный @username или перешлите сообщение."
+AL_ALLOW_ONLY_ADMIN = "Можно разрешить только участнику этой группы."
+AL_ALLOW_ADDED = "Участнику разрешено вызывать /all."
 AL_ALLOW_REMOVED = "Личное разрешение снято."
 AL_BAD_DELAY = "Неверная задержка."
 AL_BAD_INTERVAL = "Неверный интервал."
@@ -1505,40 +1522,13 @@ AL_INTERVAL_SAVED = "Интервал сохранён."
 
 
 def al_template_saved(name: str) -> str:
-    return f"{ce.BADGE} Шаблон «{esc(name)}» сохранён."
+    return f"{ce.BADGE} Шаблон «{esc(name)}» сохранён. Вызов: <code>/all {esc(name)}</code>."
 
 
 def al_exclude_answer(label: str, excluded: bool) -> str:
     return f"{label}: {'исключаются' if excluded else 'не исключаются'}"
 
 
-def mentions_history_view(group: Group, logs: Sequence[MentionLog]) -> str:
-    head = f"<h4>{ce.LIST} История призывов</h4>"
-    if not logs:
-        return head + "<p>Призывов ещё не было.</p>"
-    rows = []
-    for item in logs:
-        stamp = datetime.fromtimestamp(item.created_at).strftime("%d.%m %H:%M") if item.created_at else "—"
-        who = esc(item.actor_name or str(item.actor_id))
-        coverage = (
-            f"{item.coverage_known}/{item.coverage_total}"
-            if item.coverage_total is not None
-            else str(item.coverage_known)
-        )
-        tpl = f" · шаблон {esc(item.template_name)}" if item.template_name else ""
-        media = f" · медиа {esc(item.media_kind)}" if item.media_kind else ""
-        rows.append(
-            f"<tr><td>{stamp}</td><td>{who}</td><td>{item.found_count}</td>"
-            f"<td>{item.sent_count}</td><td>{item.message_count}</td>"
-            f"<td>{item.error_count}</td><td>{esc(coverage)}{tpl}{media}</td></tr>"
-        )
-    return head + (
-        "<table bordered striped compact><tr><th>Когда</th><th>Кто</th><th>Найдено</th>"
-        "<th>Упомянуто</th><th>Сообщений</th><th>Ошибок</th><th>Охват</th></tr>" + "".join(rows) + "</table>"
-    )
-
-
-# ---------- админ-меню владельца бота ----------
 def admin_menu(stats: dict[str, int], uptime: float, memory_mb: float | None, db_mb: float | None) -> str:
     def n(key: str) -> int:
         return stats.get(key, 0)
@@ -1753,12 +1743,6 @@ ADS_LEADS_TO = "ведёт на {} {}: «{}»"
 ADS_UNPROMPTED_TG = "сам, без запроса, ведёт на {}"
 ADS_LEADS_AND_WORD = "ведёт на {} и «{}»"
 ADS_UNPROMPTED_SITE = "сам, без запроса: сайт {} и «{}»"
-AL_TOGGLES = {
-    "al_admins": ("mention_exclude_admins", "Администраторы"),
-    "al_bots": ("mention_exclude_bots", "Боты"),
-    "al_black": ("mention_exclude_blacklist", "Чёрный список"),
-    "al_opt": ("mention_respect_optout", "Отказы участников"),
-}
 AL_LOG_TEMPLATE = "Шаблон: "
 AL_LOG_MEDIA = "Медиа: "
 AL_LOG_FOUND = "Позвано: "
@@ -1972,14 +1956,14 @@ GUARD_REASON_FLOOD = "антифлуд"
 GUARD_REASON_VIDEO = "видео"
 GUARD_REASON_IMAGE = "картинка"
 GUARD_REASON_STICKER = "стикеры"
-MENTIONS_TEMPLATE_EMPTY = "Пришлите описание шаблона."
+MENTIONS_TEMPLATE_EMPTY = "Пришлите пост для шаблона: текст или медиа с подписью."
 MENTIONS_TEMPLATE_BAD_LINE = "Не понял строку шаблона. Формат: «название: …», «заголовок: …», «текст: …»."
 MENTIONS_TEMPLATE_FORMAT = (
     "Формат: Название | Заголовок | Текст | эмодзи | режим (auto/links) | "
     "показ (inline/separate) | стиль (banner/plain/compact)"
 )
-MENTIONS_TEMPLATE_NO_NAME = "Нужно название шаблона (по нему вызывать: /all шаблон имя)."
-MENTIONS_TEMPLATE_BAD_NAME = "В названии шаблона не должно быть «|» и «:»."
+MENTIONS_TEMPLATE_NO_NAME = "Нужно название шаблона (по нему вызывать: /all название)."
+MENTIONS_TEMPLATE_BAD_NAME = "Название шаблона — одним словом, до 64 символов, без пробелов, «:» и «|»."
 MENTIONS_TEMPLATE_NO_TITLE = "Нужен заголовок шаблона."
 MENTIONS_TEMPLATE_LONG_TITLE = "Заголовок шаблона — до 200 символов."
 MENTIONS_TEMPLATE_LONG_BODY = "Текст шаблона — до 4000 символов."

@@ -1,15 +1,23 @@
 """Luna: паки для покупки за Telegram Stars и разбор платёжного payload.
 
 Цены — в Stars, количество — в Luna. Значения по умолчанию можно переопределить
-переменной окружения LUNA_PACKS: "100:50,500:200,1000:350".
+переменной окружения LUNA_PACKS: "100:50,210:100,500:225,1000:400,2000:700".
+Своя сумма покупается без скидки по курсу 2 Luna = 1 Star.
 """
 
 from __future__ import annotations
 
 import os
 
-DEFAULT_PACKS: tuple[tuple[int, int], ...] = ((100, 50), (500, 200), (1000, 350))
+DEFAULT_PACKS: tuple[tuple[int, int], ...] = (
+    (100, 50),
+    (210, 100),
+    (500, 225),
+    (1000, 400),
+    (2000, 700),
+)
 MAX_PACK = 100_000
+CUSTOM_RATE = 2  # Luna за 1 Star
 BOT_PRICE = 310
 
 
@@ -40,6 +48,30 @@ def find_pack(amount: int) -> tuple[int, int] | None:
         if pack_amount == amount:
             return pack_amount, stars
     return None
+
+
+def discount_percent(amount: int, stars: int) -> int:
+    """Скидка относительно курса без скидки (2 Luna = 1 Star)."""
+    base = amount / CUSTOM_RATE
+    if stars >= base:
+        return 0
+    return round((base - stars) * 100 / base)
+
+
+def custom_stars(amount: int) -> int | None:
+    """Цена своей суммы без скидки: 2 Luna = 1 Star. None — сумма не подходит."""
+    if amount < CUSTOM_RATE or amount > MAX_PACK or amount % CUSTOM_RATE:
+        return None
+    return amount // CUSTOM_RATE
+
+
+def price_for(amount: int) -> tuple[int, int] | None:
+    """(amount, stars) для пакета или своей суммы (без скидки)."""
+    pack = find_pack(amount)
+    if pack is not None:
+        return pack
+    stars = custom_stars(amount)
+    return (amount, stars) if stars is not None else None
 
 
 def make_payload(user_id: int, amount: int) -> str:

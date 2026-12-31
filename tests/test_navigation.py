@@ -20,10 +20,10 @@ async def test_me_is_personal_cabinet_for_everyone(world):
     await feed(message(USER, USER, "/me"))
     card = session.of(SendRichMessage)[-1]
     html = card.rich_message.html
-    assert "Групп с доступом" in html
+    assert "Баланс Luna" in html and f"tg://user?id={USER}" in html
     datas = _datas(card.reply_markup)
     # Профиль — только данные пользователя; разделы открываются из главного меню.
-    assert datas == ["me:profile", "pg", "mb:home", "luna:buy", "luna:history", "home:show"]
+    assert datas == ["home:show"]
     assert "me:help" not in datas
     assert "ad:menu" not in datas  # чужие не видят владельческие кнопки
 
@@ -178,3 +178,41 @@ def test_command_registry_has_no_duplicate_names_or_aliases():
         seen |= names
     private = {c.name for c in COMMANDS if c.owner_only is False and c.scope in ("private", "all")}
     assert "a" not in private and "admin" not in private and "backup" not in private
+
+
+async def test_profile_rich_shows_activity_and_clickable_nick(world):
+    session, _app, feed, message = world
+    await feed(message(GROUP, USER, "привет"))
+    await feed(message(USER, USER, "/me"))
+    card = session.of(SendRichMessage)[-1]
+    html = card.rich_message.html
+    assert f'tg://user?id={USER}' in html
+    assert "Баланс Luna" in html
+    assert "Ранг" not in html
+    assert "Регистрация" in html
+    assert "Последний актив" in html
+    assert "Актив (д•н•м•все)" in html
+    assert "1 | 1 | 1 | 1" in html
+
+
+async def test_overview_has_only_back_and_next_uses_forward_arrow(world):
+    session, _app, feed, _message = world
+    from aiogram.methods import EditMessageText
+
+    from types import SimpleNamespace
+
+    from bot import emoji as ce
+    from bot import keyboards as kb
+
+    await feed(_cb(ADMIN, f"pa:{GROUP}:stats"))
+    host = session.of(EditMessageText)[-1]
+    buttons = [b for row in host.reply_markup.inline_keyboard for b in row]
+    assert [b.text for b in buttons] == ["Назад"]
+    assert ce.NEXT.char == "➡️"
+    for markup in (
+        kb.help_section_kb(None, "start"),
+        kb.help_results_kb(0, 2),
+        kb.owner_groups_kb([SimpleNamespace(title=f"g{i}", chat_id=i) for i in range(9)], 0),
+    ):
+        nxt = [b for row in markup.inline_keyboard for b in row if b.text.startswith("Далее")]
+        assert nxt and all(b.icon_custom_emoji_id == ce.NEXT.id for b in nxt)

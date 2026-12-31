@@ -628,7 +628,7 @@ def _users_markup(rows, page: int, total: int):
     if page:
         nav.append(kb._btn(texts.OWNER_BTN_PREV, kb.ce.BACK, callback_data=f"ow:users:{page - 1}"))
     if (page + 1) * 10 < total:
-        nav.append(kb._btn(texts.OWNER_BTN_NEXT, kb.ce.BACK, callback_data=f"ow:users:{page + 1}"))
+        nav.append(kb._btn(texts.OWNER_BTN_NEXT, kb.ce.NEXT, callback_data=f"ow:users:{page + 1}"))
     if nav:
         buttons.append(nav)
     buttons.append([kb._btn(texts.OWNER_BTN_SEARCH, ce_icon("other"), callback_data="ow:users:search")])

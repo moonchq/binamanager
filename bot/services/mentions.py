@@ -35,6 +35,7 @@ CAPTION_LIMIT = 1024
 MAX_ENTITIES = 90
 MAX_RETRIES = 3
 MAX_WAIT = 60
+SEND_INTERVAL = 1  # фиксированный интервал между сообщениями призыва
 NO_CAPTION_KINDS = frozenset({"sticker", "video_note"})
 
 # Настоящий Telegram username: латиница/цифры/подчёркивание, 4–32 символа.
@@ -511,19 +512,14 @@ class MentionService:
                 if a.user_id not in known_ids:
                     rows.append((a.user_id, a.name, (a.username or "").lower() or None, a.is_bot, 0))
 
-        exclude: set[int] = set()
-        if group.mention_exclude_admins:
-            exclude |= admin_ids
-        if group.mention_exclude_bots:
-            exclude |= bot_ids
-        if group.mention_exclude_blacklist:
-            exclude |= await self.repo.mention_exclusion_ids(chat_id)
-            try:
-                exclude |= {b.user_id for b in await self.repo.active_bans(chat_id)}
-            except Exception:  # noqa: BLE001
-                log.info("active_bans %s не получен", chat_id)
-        if group.mention_respect_optout:
-            exclude |= await self.repo.mention_optout_ids(chat_id)
+        # Исключения больше не настраиваются: администраторы, боты, забаненные
+        # и отказавшиеся (/all off на 6 часов) не призываются всегда.
+        exclude: set[int] = set(admin_ids) | set(bot_ids)
+        try:
+            exclude |= {b.user_id for b in await self.repo.active_bans(chat_id)}
+        except Exception:  # noqa: BLE001
+            log.info("active_bans %s не получен", chat_id)
+        exclude |= await self.repo.mention_optout_ids(chat_id)
 
         limit = max(0, int(group.mention_max_people or 0))
         out: list[MemberCandidate] = []
@@ -531,7 +527,7 @@ class MentionService:
         for uid, name, uname, is_bot, last_seen in rows:
             if uid == actor_id or uid in seen or uid in exclude:
                 continue
-            if group.mention_exclude_bots and (is_bot or uid in bot_ids):
+            if is_bot or uid in bot_ids:
                 continue
             seen.add(uid)
             out.append(MemberCandidate(uid, name or f"ID {uid}", uname, bool(is_bot), int(last_seen)))
@@ -656,7 +652,7 @@ class MentionService:
         plan = build_plan(header, tokens, media, layout, bool(group.mention_media_enabled))
         result.planned = len(plan)
 
-        interval = max(0, min(60, int(group.mention_interval or 0)))
+        interval = SEND_INTERVAL
         async with self._lock(group.chat_id):
             consecutive_errors = 0
             for idx, pm in enumerate(plan):

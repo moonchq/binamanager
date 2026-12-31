@@ -59,7 +59,7 @@ async def test_profile_has_no_economy_buttons_but_buy_opens_luna(world):
     await feed(message(USER, USER, "/me"))
     profile = session.of(SendRichMessage)[-1]
     assert "luna:home" not in _datas(profile.reply_markup)
-    assert "me:profile" in [b.callback_data for row in profile.reply_markup.inline_keyboard for b in row]
+    assert _datas(profile.reply_markup) == ["home:show"]
     await feed(message(USER, USER, "Купить Luna"))
     store = session.of(SendRichMessage)[-1]
     luna_datas = [b.callback_data for row in store.reply_markup.inline_keyboard for b in row]
@@ -147,3 +147,45 @@ async def test_payment_rejects_wrong_price_or_currency(world):
         )
         await feed(payment)
         assert await app.repo.luna_balance(USER) == 0
+
+
+async def test_custom_amount_invoice_and_payment(world):
+    session, app, feed, message = world
+    await feed(_cb(USER, "luna:buy"))
+    buy = session.of(EditMessageText)[-1]
+    assert "luna:custom" in _datas(buy.reply_markup)
+    assert "210 Luna" in _edited(buy) and "100 Stars (−5%)" in _edited(buy)
+    pay_rows = [
+        [b.text for b in row]
+        for row in buy.reply_markup.inline_keyboard
+        if all(b.callback_data and b.callback_data.startswith("luna:pay:") for b in row)
+    ]
+    assert pay_rows == [["50 Stars", "100 Stars"], ["225 Stars", "400 Stars"]]
+
+    await feed(_cb(USER, "luna:custom"))
+    assert "2 Luna = 1 Star" in _edited(session.of(EditMessageText)[-1])
+    await feed(message(USER, USER, "300"))
+    invoice = session.of(SendInvoice)[-1]
+    assert invoice.prices[0].label == "300 Luna"
+    assert invoice.prices[0].amount == 150
+    assert invoice.payload == luna.make_payload(USER, 300)
+
+    await feed(_checkout(USER, invoice.payload, amount=150))
+    assert session.of(AnswerPreCheckoutQuery)[-1].ok is True
+    await feed(_payment(USER, invoice.payload, "custom-charge", amount=150))
+    assert await app.repo.luna_balance(USER) == 300
+
+    # По цене пакета свою сумму оплатить нельзя.
+    await feed(_checkout(USER, invoice.payload, amount=50))
+    assert session.of(AnswerPreCheckoutQuery)[-1].ok is False
+
+
+async def test_custom_amount_requires_even_number_and_not_pack(world):
+    session, _app, feed, message = world
+    await feed(_cb(USER, "luna:custom"))
+    await feed(message(USER, USER, "301"))
+    assert session.of(SendInvoice) == []
+    await feed(message(USER, USER, "500"))
+    assert session.of(SendInvoice) == []
+    await feed(message(USER, USER, "400"))
+    assert session.of(SendInvoice)[-1].prices[0].amount == 200

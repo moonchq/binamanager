@@ -280,14 +280,14 @@ async def test_service_filters_and_coverage(env):
     group = await repo.get_group(GROUP)
     members, known, total = await app.mentions.collect(gw, group, ADMIN)
     ids = [m.user_id for m in members]
-    assert 201 in ids and 207 in ids and 203 not in ids and 204 not in ids
-    assert 205 not in ids and 202 not in ids and ADMIN not in ids
-    # модератор — не администратор Telegram, но админ бота с рангом 2 не исключается
-    assert 206 in ids
+    # Боты, администраторы, забаненные и отказавшиеся не призываются всегда;
+    # ручной чёрный список из старой версии больше не исключает.
+    assert 201 in ids and 207 in ids and 203 in ids and 206 in ids
+    assert 204 not in ids and 205 not in ids and 202 not in ids and ADMIN not in ids
     assert known == 7  # только note_member-записи
     assert total == 500  # честный охват: знаем/всего
 
-    # Настройки исключений независимы и переключаемы.
+    # Старые скрытые флаги исключений больше не влияют на выборку.
     await repo.update_group(
         GROUP,
         mention_exclude_blacklist=False,
@@ -298,17 +298,11 @@ async def test_service_filters_and_coverage(env):
     group = await repo.get_group(GROUP)
     members2, _, _ = await app.mentions.collect(gw, group, ADMIN)
     ids2 = {m.user_id for m in members2}
-    assert {202, 203, 204, 205, 206} <= ids2
-    assert ADMIN not in ids2  # сам позвавший не упоминается
+    assert {201, 203, 206, 207} <= ids2
+    assert {202, 204, 205, ADMIN}.isdisjoint(ids2)
 
     # Ограничение количества участников.
-    await repo.update_group(
-        GROUP,
-        mention_max_people=2,
-        mention_exclude_bots=True,
-        mention_exclude_blacklist=True,
-        mention_respect_optout=True,
-    )
+    await repo.update_group(GROUP, mention_max_people=2)
     group = await repo.get_group(GROUP)
     limited, _, _ = await app.mentions.collect(gw, group, ADMIN)
     assert len(limited) == 2
@@ -386,7 +380,7 @@ async def test_service_intervals_and_abort_on_mass_errors(env):
     app.mentions._sleep = lambda seconds: _record_sleep(sleeps, seconds)
     res = await app.mentions.summon(gw, group, ADMIN, "Админ")
     assert res.planned >= 4 and res.messages == res.planned and res.sent == 200
-    assert sleeps == [2.0] * (res.planned - 1)  # между сообщениями, но не после последнего
+    assert sleeps == [1] * (res.planned - 1)  # фиксированный интервал 1 с, без паузы после последнего
 
     # Массовые ошибки: после 3 подряд сообщений призыв останавливается, остаток — в ошибки.
     gw = MiniGateway()
@@ -498,6 +492,17 @@ async def test_repository_templates_optout_exclusions_logs_isolated(env):
     assert await repo.get_mention_template(new_id, "перенос") is None
     assert await repo.list_mention_logs(new_id) == []
     assert await repo.count_group_members(new_id) == 0
+
+
+async def test_optout_expires_after_six_hours(env):
+    repo, app, gw = env.app.repo, env.app, env.gw
+    await repo.note_member(GROUP, 950, "Отказник")
+    await repo.set_mention_optout(GROUP, 950, True)
+    assert await repo.is_mention_opted_out(GROUP, 950) is True
+    env.clock.advance(6 * 3600 + 1)
+    assert await repo.is_mention_opted_out(GROUP, 950) is False
+    members, _, _ = await app.mentions.collect(gw, await repo.get_group(GROUP), ADMIN)
+    assert 950 in [m.user_id for m in members]
 
 
 # =====================================================================
@@ -635,6 +640,7 @@ async def test_e2e_media_caption_photo_and_reply_sticker(world):
         text="/all",
         reply_to_message=sticker,
     )
+    mention_all._paused._data.clear()
     await feed({"message": cmd})
     sent_stickers = session.of(SendSticker)
     assert sent_stickers and sent_stickers[-1].sticker == "sticker-1"
@@ -654,6 +660,7 @@ async def test_e2e_media_caption_photo_and_reply_sticker(world):
         video_note=VideoNote(file_id="vn-1", file_unique_id="v", length=240, duration=3),
     )
     cmd2 = cmd.model_copy(update={"message_id": 951, "reply_to_message": vn})
+    mention_all._paused._data.clear()
     await feed({"message": cmd2})
     vns = session.of(SendVideoNote)
     assert vns and vns[-1].video_note == "vn-1"
@@ -664,13 +671,23 @@ async def test_e2e_media_caption_photo_and_reply_sticker(world):
 async def test_e2e_optout_and_template_panel_flow(world):
     session, app, feed, message = world
     mention_all._paused._data.clear()
-    await app.repo.update_group(GROUP, mention_cooldown=0, mention_interval=0)
     await app.repo.note_member(GROUP, 500, "Аня", username="anya")
     await app.repo.note_member(GROUP, 501, "Боб")
 
-    # Участник сам отказывается и возвращается.
+    # Участник сам отказывается на 6 часов и возвращается; работают алиасы.
     await feed(message(GROUP, 500, "/all off"))
     assert await app.repo.is_mention_opted_out(GROUP, 500) is True
+    await feed(message(GROUP, 500, "/all on"))
+    assert await app.repo.is_mention_opted_out(GROUP, 500) is False
+    await feed(message(GROUP, 500, "/off"))
+    assert await app.repo.is_mention_opted_out(GROUP, 500) is True
+    await feed(message(GROUP, 500, "анрег"))
+    assert await app.repo.is_mention_opted_out(GROUP, 500) is True
+    await feed(message(GROUP, 500, "/on"))
+    assert await app.repo.is_mention_opted_out(GROUP, 500) is False
+    await feed(message(GROUP, 500, "офф"))
+    assert await app.repo.is_mention_opted_out(GROUP, 500) is True
+
     mark = len(session.calls)
     await feed(message(GROUP, ADMIN, "/all"))
     call_slice = session.calls[mark:]
@@ -679,78 +696,63 @@ async def test_e2e_optout_and_template_panel_flow(world):
         [c.rich_message.html for c in call_slice if isinstance(c, SendRichMessage) and c.chat_id == GROUP]
     )
     assert "tg://user?id=501" in sent and "tg://user?id=500" not in sent
-    await feed(message(GROUP, 500, "/all on"))
-    assert await app.repo.is_mention_opted_out(GROUP, 500) is False
 
-    # Панель: открытие раздела «Система призывов».
+    # Панель: открытие раздела «Система призывов», лишних кнопок нет.
     session.member_counts[GROUP] = 50
     await feed({"callback_query": _cb(f"pa:{GROUP}:all")})
+    host = session.of(EditMessageText)[-1]
     html = _edited_html(session)[-1]
     assert "Система призывов" in html and "50" in html
+    labels = [b.text for row in host.reply_markup.inline_keyboard for b in row]
+    assert not any(word in label for label in labels for word in ("Исключения", "Задержки", "История", "Медиа"))
+    assert not any(cb == "al_hist" or cb.startswith("al_delays") for row in host.reply_markup.inline_keyboard for b in row for cb in [b.callback_data.split(":")[-1]])
 
-    # Переключатели и настройки.
+    # Переключатели.
     await feed({"callback_query": _cb(f"pa:{GROUP}:al_toggle")})
     assert (await app.repo.get_group(GROUP)).mention_enabled is False
     await feed({"callback_query": _cb(f"pa:{GROUP}:al_toggle")})
     assert (await app.repo.get_group(GROUP)).mention_enabled is True
-    await feed({"callback_query": _cb(f"pa:{GROUP}:al_media")})
-    assert (await app.repo.get_group(GROUP)).mention_media_enabled is False
-    await feed({"callback_query": _cb(f"pa:{GROUP}:al_media")})
     await feed({"callback_query": _cb(f"pa:{GROUP}:al_cat")})
     assert (await app.repo.get_group(GROUP)).mention_category == "all"
     await feed({"callback_query": _cb(f"pa:{GROUP}:al_cat")})
     assert (await app.repo.get_group(GROUP)).mention_category == "active"
-    await feed({"callback_query": _cb(f"pa:{GROUP}:al_cd:60")})
-    assert (await app.repo.get_group(GROUP)).mention_cooldown == 60
-    await feed({"callback_query": _cb(f"pa:{GROUP}:al_int:2")})
-    assert (await app.repo.get_group(GROUP)).mention_interval == 2
 
-    # Исключения и личный доступ.
-    await feed({"callback_query": _cb(f"pa:{GROUP}:al_excadd")})
-    await _private(world, ADMIN, "555")
-    await feed(message(GROUP, ADMIN, "/all"))  # пауза 60 с не мешает: шаблон ещё не создан
-    assert {e.user_id for e in await app.repo.list_mention_exclusions(GROUP)} == {555}
-    # /all выше заблокирован паузой 60 с; сбросим для следующих проверок
-    mention_all._paused._data.clear()
-    await app.repo.update_group(GROUP, mention_cooldown=0, mention_interval=0)
-
-    session.statuses[(GROUP, TGADMIN)] = "administrator"
+    # Личный доступ можно выдать обычному участнику, даже если его ранг ниже нужного.
+    session.statuses[(GROUP, TGADMIN)] = "member"
     await app.repo.set_rank(GROUP, TGADMIN, Rank.MODERATOR, ADMIN, "Модератор")
+    await feed({"callback_query": _cb(f"pa:{GROUP}:al_allow")})
+    allowed_html = _edited_html(session)[-1]
+    assert "Личного списка нет" not in allowed_html and "участник" in allowed_html.lower()
     await feed({"callback_query": _cb(f"pa:{GROUP}:al_allowadd")})
     await _private(world, ADMIN, str(TGADMIN))
     group = await app.repo.get_group(GROUP)
     assert TGADMIN in parse_allowed_ids(group.mention_allowed_ids)
 
-    # Создание шаблона через панель и вызов в группе.
+    # Создание шаблона через панель: просто присылаем пост и название.
     await feed({"callback_query": _cb(f"pa:{GROUP}:al_tpladd")})
     prompt = _edited_html(session)[-1]
-    assert "Пришлите шаблон" in prompt
-    await _private(
-        world,
-        ADMIN,
-        "название: срочно\nзаголовок: Срочный сбор участников!\nтекст: Все в голосовой чат\n"
-        "эмодзи: 🚨\nрежим: auto\nпоказ: inline\nстиль: banner",
-    )
+    assert "Пришлите пост" in prompt
+    await _private(world, ADMIN, "🚨 Срочный сбор участников!\nВсе в голосовой чат")
+    name_prompt = [c.text or "" for c in session.of(SendMessage) if c.chat_id == ADMIN]
+    assert any("Пришлите название шаблона" in t for t in name_prompt)
+    await _private(world, ADMIN, "Срочно")
     templates = await app.repo.list_mention_templates(GROUP)
     assert len(templates) == 1 and templates[0].name == "срочно"
-    assert templates[0].title == "Срочный сбор участников!" and templates[0].emoji == "🚨"
+    assert templates[0].title == "Срочно" and templates[0].body.startswith("🚨 Срочный сбор")
 
     mention_all._paused._data.clear()
-    await feed(message(GROUP, ADMIN, "/all шаблон срочно идём сейчас"))
-    sent_after = [c.text or "" for c in session.of(SendMessage) if c.chat_id == GROUP]
-    sent_after += [c.rich_message.html for c in session.of(SendRichMessage) if c.chat_id == GROUP]
+    mark = len(session.calls)
+    await feed(message(GROUP, ADMIN, "/all срочно идём сейчас"))
+    call_slice = session.calls[mark:]
+    sent_after = [c.text or "" for c in call_slice if isinstance(c, SendMessage) and c.chat_id == GROUP]
+    sent_after += [c.rich_message.html for c in call_slice if isinstance(c, SendRichMessage) and c.chat_id == GROUP]
     joined = "\n".join(sent_after)
     assert "🚨" in joined and "Срочный сбор участников!" in joined and "Все в голосовой чат" in joined
     assert "идём сейчас" in joined
-    assert "tg://user?id=501" in joined  # 500 в базе, но зайдёт позже; 555 исключён
-    assert "tg://user?id=555" not in joined
-
-    # История призывов доступна в панели.
-    await feed({"callback_query": _cb(f"pa:{GROUP}:al_hist")})
-    hist = _edited_html(session)[-1]
-    assert "История призывов" in hist and "срочно" in hist
-    logs = await app.repo.list_mention_logs(GROUP, 10)
-    assert logs and logs[0].template_name == "срочно" and logs[0].found_count >= 1
+    assert "tg://user?id=501" in joined
+    assert "tg://user?id=500" not in joined  # всё ещё отказ на 6 часов
+    # История призывов больше не ведётся.
+    assert await app.repo.list_mention_logs(GROUP, 10) == []
 
 
 async def test_e2e_media_disabled_and_panel_permissions(world):

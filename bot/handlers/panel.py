@@ -264,6 +264,10 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
         await _edit(cb, app, await protection_view(app, group), kb.panel_spam(group))
         await cb.answer()
         return
+    if action == "ads":
+        await _edit(cb, app, texts.ads_view(group), kb.panel_ads(group))
+        await cb.answer()
+        return
     if action == "people":
         await _edit(cb, app, texts.people_view(group), kb.panel_people(group))
         await cb.answer()
@@ -277,15 +281,7 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
             cb,
             app,
             await render_status(app, group),
-            kb._kb(
-                [
-                    [
-                        kb._btn("Обновить", callback_data=f"pa:{gid}:stats"),
-                        kb._btn("Как исправить?", callback_data="hs:start"),
-                    ],
-                    [kb._back_home(gid), kb._btn("Меню", callback_data="home:show")],
-                ]
-            ),
+            kb._kb([[kb._back_home(gid)]]),
         )
         await cb.answer()
         return
@@ -316,7 +312,7 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
                 app,
                 "Отправьте полный список ID ботов через пробел (до 100) "
                 "или 0 для очистки. Сейчас: " + (group.ads_allow or "пусто"),
-                kb.back(gid),
+                kb.panel_back(gid, "ads"),
             )
             await cb.answer()
             return
@@ -326,7 +322,7 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
             "adwatch": {"ads_observe": not group.ads_observe},
         }
         fresh = require_group(await app.repo.update_group(gid, **changes[action]))
-        await _edit(cb, app, await protection_view(app, fresh), kb.panel_spam(fresh))
+        await _edit(cb, app, texts.ads_view(fresh), kb.panel_ads(fresh))
         await cb.answer()
         return
     if action in ("tmat", "tnsfw", "tvoice"):

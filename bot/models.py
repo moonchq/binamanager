@@ -238,7 +238,20 @@ class GroupMember(Base):
     name: Mapped[str] = mapped_column(String(128), default="")
     username: Mapped[str | None] = mapped_column(String(64), nullable=True)
     is_bot: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    first_seen: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     last_seen: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class UserActivity(Base):
+    """Сообщения пользователя по дням — для статистики в профиле."""
+
+    __tablename__ = "user_activity"
+    __table_args__ = (Index("ix_user_activity_user_day", "user_id", "day"),)
+
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    day: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)  # unixtime // 86400
+    messages: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class MentionTemplate(Base):

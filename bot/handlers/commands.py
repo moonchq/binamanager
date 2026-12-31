@@ -94,6 +94,12 @@ async def normalize(handler, event: TelegramObject, data):
             and (name not in BARE or word in commands.EXPLICIT_ONLY or (name == "settings" and tail))
         ):
             return await group_message(event, app)
+    if name == "all" and word in commands.ALL_OPTOUT_ALIASES:
+        if private:
+            return await handler(event, data)
+        if prefix or word in commands.ALL_OPTOUT_BARE:
+            return await handler(event, data)
+        return await group_message(event, app)
     if private and name == "cancel" and not hint and not tail:
         from .private import cancel
 

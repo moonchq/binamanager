@@ -132,21 +132,15 @@ async def start(message: Message, command: CommandObject, app: AppContext, state
         return
 
     # Приветствие всегда приходит с главным меню под полем ввода.
-    group_ids = [gid] if (gid := _group_id_from(payload, "sub_")) is not None else []
-    if not group_ids:
-        await _welcome(app, user_id)
-        # Правила групп, где пользователя уже не пустило.
-        group_ids = await app.repo.blocked_groups_for_user(user_id, limit=3)
-    shown = False
-    for gid in group_ids:
+    # Правила группы показываем только по ссылке «sub_<id>», а не на обычный /start.
+    gid = _group_id_from(payload, "sub_") if payload.startswith("sub_") else None
+    if gid is not None:
         group = await app.repo.get_group(gid)
-        if group is None or not owns_group(app, group):
-            continue
-        resources = await app.repo.list_resources(gid)
-        await app.gw.send_message(user_id, texts.welcome_group(group, resources))
-        shown = True
-    if payload.startswith("sub_") and not shown:
-        await _welcome(app, user_id)
+        if group is not None and owns_group(app, group):
+            resources = await app.repo.list_resources(gid)
+            await app.gw.send_message(user_id, texts.welcome_group(group, resources))
+            return
+    await _welcome(app, user_id)
 
 
 async def _welcome(app: AppContext, user_id: int) -> None:
@@ -399,9 +393,6 @@ async def my_groups(message: Message, app: AppContext, state: FSMContext) -> Non
             await app.gw.send_message(message.chat.id, "Среди доступных групп совпадений нет.", kb.to_groups())
             return
         await state.update_data(group_query=query)
-    if is_developer(app, message.from_user.id) and len(groups) < len(await app.repo.list_groups()):
-        # Владелец бота — обычный участник: в части групп у него нет ранга для настроек.
-        await app.gw.send_message(message.chat.id, texts.SELF_SETUP_HINT)
     if not groups:
         await app.tidy.anchor(message.chat.id, texts.NO_GROUPS, kb.connect_group())
         return
@@ -576,7 +567,10 @@ async def input_adallow(message: Message, app: AppContext, state: FSMContext) ->
         return
     ids = "" if values == ["0"] else " ".join(dict.fromkeys(str(int(v)) for v in values))
     await app.repo.update_group(gid, ads_allow=ids)
-    await _back_to_panel(message, app, state, gid, "Белый список антирекламы сохранён.")
+    await state.clear()
+    await app.tidy.transient(message.chat.id, "Белый список антирекламы сохранён.")
+    group = require_group(await app.repo.get_group(gid))
+    await app.gw.send_message(message.chat.id, texts.ads_view(group), kb.panel_ads(group))
 
 
 @router.message(PanelInput.trusted)
