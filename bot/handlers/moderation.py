@@ -18,6 +18,7 @@ from .. import keyboards as kb
 from ..context import AppContext
 from ..rich import esc, mention
 from ..services import ads
+from ..services.adconfig import SUSPICIOUS
 from ..services.content import media_info, message_text
 from ..services.guard import Incoming
 from ..services.moderation import (
@@ -49,60 +50,42 @@ DEFAULT_WARN_MUTE = 1440  # минут
 
 
 # ---------- антиреклама (сообщения ботов) ----------
-async def remove_bot_ad(app: AppContext, message: Message) -> bool:
-    """True — сообщение бота оказалось рекламой и удалено."""
-    if not ads.is_bot_message(message, app.gw.bot_id):
-        return False
-    group = await app.repo.get_group(message.chat.id)
-    if group is None or not group.ads_enabled:
-        return False
-    sender = message.from_user
-    author = sender if sender is not None and sender.is_bot else message.via_bot
-    # Администраторы-люди доверенные автоматически, боты — только если их явно
-    # добавили в доверенные (права администратора у бота не освобождают от проверки).
-    if await app.repo.is_trusted(group.chat_id, author.id):
-        return False
-    if sender is not None and not sender.is_bot and (
-            await app.repo.is_trusted(group.chat_id, sender.id) or await app.perms.is_admin(group.chat_id, sender.id)):
-        return False  # человек-админ или доверенный сам выбрал inline-результат
-    # Ссылки на самого бота, inline-бота, эту группу и на нас — не чужие.
-    own = {n.lower() for n in (author.username, sender.username if sender else None,
-                               message.chat.username, app.bot_username) if n}
-    verdict = await app.ads.check(message, own)
-    if verdict is None:
-        return False
-    if await app.gw.delete_message(message.chat.id, message.message_id):
-        bot_name = f"@{author.username}" if author.username else author.full_name
-        setting = await app.repo.get_punishment_setting(group.chat_id, "ad")
-        if setting is not None and setting.enabled:
-            # Владелец настроил наказания за рекламу — применяем их (сообщение уже удалено).
-            await app.punishments.apply(
-                group, author.id, bot_name, message.message_id, "ad", verdict.reason,
-                protect=False, delete=False, already_deleted=True,
-            )
-        elif setting is None:
-            # Прежнее поведение: только запись о нарушении, без наказания.
-            await app.repo.add_punishment(group.chat_id, author.id, "ad", verdict.reason[:255])
-            await app.journal.write(group.chat_id, texts.log_entry("ad", group.title, [
-                f"{texts.JOURNAL_BOT}{mention(author.id, bot_name)}", f"{texts.JOURNAL_SIGN}{esc(verdict.reason)}",
-            ]), kb.not_ad(group.chat_id, author.id))
-        else:
-            # Настройка есть, но выключена: сообщение удалено, наказание не выдаём.
-            await app.journal.write(group.chat_id, texts.log_entry("ad", group.title, [
-                f"{texts.JOURNAL_BOT}{mention(author.id, bot_name)}", f"{texts.JOURNAL_SIGN}{esc(verdict.reason)}",
-                texts.ADS_PUNISH_OFF,
-            ]), kb.not_ad(group.chat_id, author.id))
-        await app.repo.add_ad_marks(group.chat_id, author.id, verdict.targets)
-        log.info("Реклама бота @%s удалена в %s: %s", author.username, group.chat_id, verdict.reason)
-    return True
+async def bot_ads(handler, event: Message, data):
+    """До команд. Не передаём ботов в обработчики наказаний даже при ошибке."""
+    app = data.get("app")
+    if (app is None or not ads.is_bot_message(event, app.gw.bot_id)
+            or not (event.text or event.caption or event.reply_markup)):
+        return await handler(event, data)
+    gid = event.chat.id
+    try:
+        uid = data["event_update"].update_id
+        if app.ads.seen.get(uid):
+            return
+        app.ads.seen.set(uid, True, 3600)
+        group = await app.repo.get_group(gid)
+        if not group or not owns_group(app, group) or not group.ads_enabled:
+            return
+        sender = event.from_user.id
+        if str(sender) in group.ads_allow.split() or await app.repo.is_trusted(gid, sender):
+            return
+        result = await app.ads.check(event, group)
+        if result.action == "delete":
+            success = await app.gw.delete_message(gid, event.message_id)
+            if success:
+                await app.repo.record_ad_deletion(gid)
+            else:
+                log.warning("Антиреклама: не удалось удалить %s/%s", gid, event.message_id)
+        if group.ads_observe or result.score >= SUSPICIOUS:
+            log.info("Антиреклама %s/%s %s score=%s %s", gid, event.message_id,
+                     result.action, result.score, result.reasons)
+    except Exception as exc:
+        log.warning("Антиреклама %s/%s: %s", gid, event.message_id, type(exc).__name__)
 
 
 @router.edited_message()
 async def edited_message(message: Message, app: AppContext) -> None:
     """Бот может дописать рекламу в уже отправленное сообщение, человек — мат или 18+."""
     if not owns_group(app, await app.repo.get_group(message.chat.id)):
-        return
-    if await remove_bot_ad(app, message):
         return
     user = message.from_user
     if message.sender_chat is not None or user is None or user.is_bot:

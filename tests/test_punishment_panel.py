@@ -50,7 +50,8 @@ async def test_group_panel_opens_real_punishment_editor(world):
     overview = session.of(EditMessageText)[-1]
     html = _html(overview)
     assert "Наказания" in html
-    assert all(label in html for label in ("Мат", "18+", "Спам и флуд", "Реклама", "Другие"))
+    assert all(label in html for label in ("Мат", "18+", "Спам и флуд", "Другие"))
+    assert f"pr:{GROUP}:k:ad" not in _callbacks(overview)
     assert f"pr:{GROUP}:k:mat" in _callbacks(overview)
 
 

@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from .models import (
+    AdDeletion,
     AdMark,
     Ban,
     BotError,
@@ -57,7 +58,7 @@ GROUP_FIELDS = {
     "captcha_threshold",
     "mute_threshold",
     "mute_minutes",
-    "ads_enabled",
+    "ads_enabled", "ads_level", "ads_observe", "ads_allow",
     "mat_enabled",
     "nsfw_enabled",
     "voice_text_enabled",
@@ -163,6 +164,7 @@ class Repository:
             (MemberState, MemberState.group_id),
             (Captcha, Captcha.group_id),
             (Punishment, Punishment.group_id),
+            (AdDeletion, AdDeletion.group_id),
             (StaffRank, StaffRank.group_id),
             (Warn, Warn.group_id),
             (Ban, Ban.group_id),
@@ -585,6 +587,17 @@ class Repository:
                 )
             )
 
+    async def record_ad_deletion(self, group_id: int) -> None:
+        async with self._sm() as s, s.begin():
+            s.add(AdDeletion(group_id=group_id, created_at=self.now()))
+
+    async def count_ad_deletions(self, group_id: int, since: int) -> int:
+        legacy = await self.count_punishments(group_id, "ad", since)
+        async with self._sm() as s:
+            return legacy + int(await s.scalar(select(func.count()).select_from(AdDeletion).where(
+                AdDeletion.group_id == group_id, AdDeletion.created_at >= since
+            )) or 0)
+
     async def count_punishments(self, group_id: int, kind: str | None = None, since: int = 0) -> int:
         q = select(func.count()).select_from(Punishment).where(
             Punishment.group_id == group_id, Punishment.created_at >= since
@@ -664,6 +677,10 @@ class Repository:
                 )
             for kind, n in rows.all():
                 out[kind] = int(n)
+            ads = select(func.count()).select_from(AdDeletion).where(AdDeletion.created_at >= since)
+            if bot_id is not None:
+                ads = ads.where(AdDeletion.group_id.in_(groups))
+            out["ad"] = out.get("ad", 0) + int(await s.scalar(ads) or 0)
         return out
 
     # ---------- база участников (для /all) ----------

@@ -51,12 +51,17 @@ FIELDS = {
     "ads": ("ads_enabled", texts.MODULE_ANTIADS),
     "flood": ("flood_enabled", texts.MODULE_ANTIFLOOD),
 }
-KINDS_ORDER = ("mat", "nsfw", "flood", "ad", "other")
+KINDS_ORDER = ("mat", "nsfw", "flood", "other")
 
 
 async def _authorized(cb: CallbackQuery, app: AppContext) -> bool:
     if cb.message is None or cb.message.chat.type != "private":
         await cb.answer(texts.DEV_PANEL_PRIVATE_ONLY, show_alert=True)
+        return False
+    # Устаревшие кнопки лестницы наказаний за рекламу.
+    parts = (cb.data or "").split(":")
+    if len(parts) >= 4 and parts[1] in {"k", "e", "la", "lm", "lb", "lw", "rs"} and parts[3] == "ad":
+        await cb.answer(texts.OWNER_UNKNOWN_KIND, show_alert=True)
         return False
     if not is_developer(app, cb.from_user.id):
         await cb.answer(texts.DEV_PANEL_ONLY_OWNER, show_alert=True)
@@ -182,7 +187,7 @@ def _reset_text(seconds: int) -> str:
 
 
 async def _render_kind(cb: CallbackQuery, app: AppContext, gid: int, kind: str) -> bool:
-    if kind not in VIOLATIONS:
+    if kind not in KINDS_ORDER:
         await cb.answer(texts.OWNER_UNKNOWN_KIND, show_alert=True)
         return False
     if not await can_configure(app, gid, cb.from_user.id):
@@ -308,6 +313,9 @@ async def ow_toggle(cb: CallbackQuery, app: AppContext) -> None:
     group = await app.repo.get_group(gid)
     if group is None:
         await cb.answer(texts.GROUP_NOT_CONNECTED, show_alert=True)
+        return
+    if field == "ads" and not await app.perms.is_admin(gid, cb.from_user.id, fresh=True):
+        await cb.answer(texts.NOT_SETTINGS_SHORT, show_alert=True)
         return
     name, label = FIELDS[field]
     on = not getattr(group, name)

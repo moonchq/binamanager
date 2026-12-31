@@ -190,6 +190,11 @@ class MultiBotManager:
                                          notify_user=row.owner_id)
                 return False
 
+            try:
+                await bot.set_my_settings(can_communicate_with_bots=True)
+            except Exception as exc:
+                log.warning("Bot-to-Bot %s: %s, проверьте @BotFather", me.id, type(exc).__name__)
+
             gw = AiogramGateway(bot, me.id, me.username or "")
             try:
                 app = self._context_factory(gw)

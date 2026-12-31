@@ -27,6 +27,9 @@ class Group(Base):
     mute_threshold: Mapped[int] = mapped_column(Integer, default=14)
     mute_minutes: Mapped[int] = mapped_column(Integer, default=30)
     # Удалять рекламу из сообщений других ботов.
+    ads_level: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    ads_observe: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    ads_allow: Mapped[str] = mapped_column(Text, default="", server_default="''")
     ads_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     # Антимат и анти-18+ (текст, подписи, пересылки, наборы стикеров). По умолчанию выключены.
     mat_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
@@ -202,9 +205,17 @@ class Warn(Base):
     until: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # когда перестаёт действовать
 
 
+class AdDeletion(Base):
+    """Только счётчик удалений, без связи с нарушениями и пользователями."""
+
+    __tablename__ = "ad_deletions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    group_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    created_at: Mapped[int] = mapped_column(BigInteger, index=True)
+
+
 class AdMark(Base):
-    """Чужая Telegram-ссылка («name» или «+invite»), удалённая как реклама в группе.
-    Встретилась в двух разных группах — дальше удаляется сразу (обучение)."""
+    """Метки старой версии. При классификации больше не используются."""
 
     __tablename__ = "ad_marks"
 

@@ -12,6 +12,7 @@ from aiogram.types import CallbackQuery
 from .. import keyboards as kb
 from .. import texts
 from ..context import AppContext
+from ..services.adconfig import THRESHOLDS
 from ..services.permissions import missing_group_rights
 from ..services.ranks import TITLES
 from .common import admin_groups, can_configure, connect_group, is_group_owner, menu, render_status
@@ -174,11 +175,25 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
         await _edit(cb, app, texts.flood_view(group), kb.flood_menu(group))
         await cb.answer()
         return
-    if action == "tads":
-        await app.repo.update_group(gid, ads_enabled=not group.ads_enabled)
-        fresh = await app.repo.get_group(gid)
+    if action in {"tads", "adlevel", "adwatch", "adallow"}:
+        if not await app.perms.is_admin(gid, cb.from_user.id, fresh=True):
+            await cb.answer(texts.NOT_SETTINGS_SHORT, show_alert=True)
+            return
+        if action == "adallow":
+            await state.set_state(PanelInput.adallow)
+            await state.update_data(group_id=gid)
+            await _edit(cb, app, "Отправьте полный список ID ботов через пробел (до 100) "
+                        "или 0 для очистки. Сейчас: " + (group.ads_allow or "пусто"), kb.back(gid))
+            await cb.answer()
+            return
+        changes = {
+            "tads": {"ads_enabled": not group.ads_enabled},
+            "adlevel": {"ads_level": (group.ads_level + 1) % len(THRESHOLDS)},
+            "adwatch": {"ads_observe": not group.ads_observe},
+        }
+        fresh = await app.repo.update_group(gid, **changes[action])
         await _edit(cb, app, texts.spam_view(fresh), kb.panel_spam(fresh))
-        await cb.answer(texts.toggle_note(texts.MODULE_ANTIADS, not group.ads_enabled))
+        await cb.answer()
         return
     if action in ("tmat", "tnsfw", "tvoice"):
         field, name = {"tmat": ("mat_enabled", texts.MODULE_MAT),

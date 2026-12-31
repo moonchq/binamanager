@@ -24,7 +24,7 @@ async def render_status(app: AppContext, group: Group) -> str:
         await app.repo.count_trusted(group.chat_id),
         await app.repo.count_punishments(group.chat_id, "mute", since),
         await app.repo.count_punishments(group.chat_id, "captcha", since),
-        await app.repo.count_punishments(group.chat_id, "ad", since),
+        await app.repo.count_ad_deletions(group.chat_id, since),
     )
 
 

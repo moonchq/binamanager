@@ -30,7 +30,6 @@ from .repository import Repository
 from .services.multibots import MultiBotManager
 from .services.speech import SpeechToText
 from .services.telegraph import publish_help
-from .services.tglinks import LinkInspector
 from .services.vision import VisionModerator
 from .telegram_gateway import AiogramGateway, RateLimitMiddleware
 
@@ -107,19 +106,10 @@ def build_dispatcher(clone_routers: bool = False) -> Dispatcher:
     dp = Dispatcher(storage=MemoryStorage())
     # service («пинг») и moderation раньше group: команды до общей проверки сообщений.
     dp.include_routers(*(_clone_routers() if clone_routers else _module_routers()))
-    dp.message.outer_middleware(_note_requests)
+    dp.message.outer_middleware(moderation.bot_ads)
+    dp.edited_message.outer_middleware(moderation.bot_ads)
     dp.errors.register(on_error)
     return dp
-
-
-async def _note_requests(handler, event, data):
-    """Человек позвал бота (команда, @…bot, ответ боту) — для чистки рекламы:
-    минуту ответы ботов считаются ответом на просьбу, а не самодеятельностью."""
-    app = data.get("app")
-    user = event.from_user
-    if app is not None and event.chat.type in ("group", "supergroup") and user is not None and not user.is_bot:
-        app.ads.note_human(event)
-    return await handler(event, data)
 
 
 # В Python 3.14.0–3.14.4 сборщик мусора инкрементный (в 3.14.5 его откатили). С ним
@@ -153,7 +143,7 @@ async def main() -> None:
     bot.session.middleware(RateLimitMiddleware(cfg.api_rps))
     me = await bot.get_me()
     gw = AiogramGateway(bot, me.id, me.username or "")
-    app = build_context(repo, gw, cfg.sub_cache_ttl, cfg.sub_negative_ttl, cfg.owner_ids, LinkInspector(),
+    app = build_context(repo, gw, cfg.sub_cache_ttl, cfg.sub_negative_ttl, cfg.owner_ids,
                         dev_id=cfg.dev_id)
     if cfg.openai_api_key:
         app.vision = VisionModerator(cfg.openai_api_key, cfg.vision_model, cfg.nsfw_threshold)
@@ -182,7 +172,7 @@ async def main() -> None:
     def _context_for(gw):
         return build_context(
             repo, gw, cfg.sub_cache_ttl, cfg.sub_negative_ttl,
-            cfg.owner_ids, app.ads.inspector, app.vision, dev_id=None,
+            cfg.owner_ids, vision=app.vision, dev_id=None,
         )
 
     app.main_bot_id = me.id
@@ -216,8 +206,6 @@ async def main() -> None:
             await app.speech.close()
         if app.vision is not None:
             await app.vision.close()
-        if app.ads.inspector is not None:
-            await app.ads.inspector.close()
         await bot.session.close()
         await optimize(engine)
         await engine.dispose()

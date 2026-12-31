@@ -1,5 +1,4 @@
-"""Антиреклама (бета): куда ведёт ссылка, просили ли бота, пометки,
-два рекламных слова, проверка ссылки на t.me, обучение и «Это не реклама»."""
+"""Антиреклама: границы проверки, ссылки, совместимость старых кнопок."""
 
 from __future__ import annotations
 
@@ -10,7 +9,7 @@ from aiogram.types import Chat, InlineKeyboardButton, InlineKeyboardMarkup, Mess
 
 from bot import texts
 from bot.services import ads
-from bot.services.tglinks import TgTarget, parse_page
+from bot.services.tglinks import LinkInspector, parse_page
 
 from . import test_e2e
 from .test_e2e import ADMIN, CHANNEL, GROUP, USER
@@ -40,15 +39,6 @@ def _human(text: str, uid: int = USER, chat: int = GROUP, mid: int = 300) -> Mes
 
 def _deleted(session, chat: int = GROUP) -> set[int]:
     return {d.message_id for d in session.of(DeleteMessage) if d.chat_id == chat}
-
-
-class FakeInspector:
-    def __init__(self, pages: dict[str, TgTarget]) -> None:
-        self.pages, self.asked = pages, []
-
-    async def inspect(self, key: str):
-        self.asked.append(key)
-        return self.pages.get(key)
 
 
 # ---------- разбор ----------
@@ -93,7 +83,7 @@ async def test_two_ad_words_delete_at_once(world):
     session, app, feed, message = world
     await feed({"message": _msg("Лучшее казино — подпишись и забирай", mid=401)})
     assert 401 in _deleted(session)
-    assert await app.repo.count_punishments(GROUP, "ad") == 1
+    assert await app.repo.count_punishments(GROUP, "ad") == 0
 
 
 async def test_marker_deletes(world):
@@ -111,10 +101,10 @@ async def test_ordinary_bots_stay(world):
     assert not {403, 404, 405} & _deleted(session)
 
 
-async def test_unprompted_link_to_foreign_channel_is_ad(world):
+async def test_unprompted_link_to_foreign_channel_stays(world):
     session, app, feed, message = world
     await feed({"message": _msg("Новинки тут", markup=_kb("Открыть", "https://t.me/other_channel"), mid=406)})
-    assert 406 in _deleted(session)
+    assert 406 not in _deleted(session)
 
 
 async def test_reply_to_request_with_foreign_link_stays(world):
@@ -126,26 +116,28 @@ async def test_reply_to_request_with_foreign_link_stays(world):
     assert not {407, 408} & _deleted(session)
 
 
-async def test_link_page_with_ad_words_is_ad_even_on_request(world):
+async def test_link_page_never_requested(world, monkeypatch):
+    from unittest.mock import AsyncMock
     session, app, feed, message = world
-    app.ads.inspector = FakeInspector({"lucky_win": TgTarget("lucky_win", "channel", "Lucky", "Казино и ставки")})
+    inspect = AsyncMock()
+    monkeypatch.setattr(LinkInspector, "inspect", inspect)
     await feed({"message": _msg("Держи", mid=409, reply_to=_human("скинь что-нибудь"),
                                 markup=_kb("Открыть", "https://t.me/lucky_win"))})
-    assert 409 in _deleted(session)
-    assert app.ads.inspector.asked == ["lucky_win"]
+    assert 409 not in _deleted(session)
+    inspect.assert_not_called()
 
 
-async def test_learns_links_across_groups(world):
+async def test_does_not_learn_links_across_groups(world):
     session, app, feed, message = world
     for g in (GROUP2, GROUP3):
         await app.repo.register_group(g, f"g{g}")
-    # В двух группах бот сам прислал ссылку — удалено, ссылка запомнилась.
+    # Повтор ссылки не влияет на решение.
     await feed({"message": _msg("Заходите: t.me/spam_hub", mid=410)})
     await feed({"message": _msg("Заходите: t.me/spam_hub", mid=411, chat=GROUP2)})
-    assert 410 in _deleted(session) and 411 in _deleted(session, GROUP2)
-    # В третьей — даже как ответ человеку и без рекламных слов: удаляется сразу.
+    assert 410 not in _deleted(session) and 411 not in _deleted(session, GROUP2)
+
     await feed({"message": _msg("Вот: @spam_hub", mid=412, chat=GROUP3, reply_to=_human("?", chat=GROUP3))})
-    assert 412 in _deleted(session, GROUP3)
+    assert 412 not in _deleted(session, GROUP3)
 
 
 async def test_not_an_ad_button(world):
@@ -154,8 +146,10 @@ async def test_not_an_ad_button(world):
 
     await app.repo.update_group(GROUP, log_chat_id=LOG)
     await feed({"message": _msg("Заходите: t.me/my_friends_chat", mid=413)})
-    entry = [m for m in session.of(SendMessage) if m.chat_id == LOG][-1]
-    button = entry.reply_markup.inline_keyboard[0][0]
+    assert not session.of(SendMessage)
+    # Старые записи журнала сохраняют рабочую кнопку.
+    from bot import keyboards
+    button = keyboards.not_ad(GROUP, AD_BOT.id).inline_keyboard[0][0]
     assert button.callback_data == f"na:{GROUP}:{AD_BOT.id}"
 
     await feed(_cb(USER, button.callback_data, chat_id=LOG, chat_type="channel"))
@@ -191,9 +185,9 @@ async def test_message_via_inline_bot(world):
     session.statuses[(CHANNEL, USER)] = "member"  # подписан: обычная проверка пропускает
     # Человек сам выбрал inline-результат со ссылкой — не реклама.
     await feed({"message": _msg("Песня: t.me/music_channel/7", sender=human, via=AD_BOT, mid=417)})
-    # А два рекламных слова — реклама и через inline.
-    await feed({"message": _msg("Казино! Бонус каждому", sender=human, via=AD_BOT, mid=418)})
-    assert 417 not in _deleted(session) and 418 in _deleted(session)
+    # Даже явная реклама через inline остаётся.
+    await feed({"message": _msg("Казино! Забирай бонус за регистрацию", sender=human, via=AD_BOT, mid=418)})
+    assert 417 not in _deleted(session) and 418 not in _deleted(session)
 
 
 async def test_switch_off_in_panel(world):
@@ -211,7 +205,7 @@ async def test_trusted_bots_exempt_admin_bots_not(world):
     # Бот-администратор не доверенный автоматически — проверяется.
     admin_bot = User(id=5550002, is_bot=True, first_name="Helper")
     session.statuses[(GROUP, admin_bot.id)] = "administrator"
-    await feed({"message": _msg("Скидка и бонус! https://example.com", sender=admin_bot, mid=421)})
+    await feed({"message": _msg("Купи со скидкой по промокоду! https://example.com", sender=admin_bot, mid=421)})
     assert 421 in _deleted(session)
     # Человек-админ через inline-бота — доверенный.
     human_admin = User(id=ADMIN, is_bot=False, first_name="Админ")
@@ -257,12 +251,12 @@ async def test_ad_words_in_link_names(world):
     ask = _human("/top@game_bot")
     await feed({"message": ask})  # даже в ответ на просьбу
     await feed({"message": _msg("Держи @casino_bonus", mid=431)})
-    assert 431 in _deleted(session)
+    assert 431 not in _deleted(session)
     await feed({"message": _msg("Вот: @free_music", mid=433, reply_to=_human("музыку бы"))})
     assert 433 not in _deleted(session)  # одно слово в имени ссылки — не реклама
 
 
-async def test_forward_from_foreign_channel_is_ad(world):
+async def test_forward_from_foreign_channel_stays(world):
     session, app, feed, message = world
     from aiogram.types import MessageOriginChannel
     origin = MessageOriginChannel(date=dt.datetime.now(), chat=Chat(id=-100999, type="channel",
@@ -270,4 +264,4 @@ async def test_forward_from_foreign_channel_is_ad(world):
                                   message_id=5)
     msg = _msg("Смотрите, что нашли", mid=432).model_copy(update={"forward_origin": origin})
     await feed({"message": msg})
-    assert 432 in _deleted(session)
+    assert 432 not in _deleted(session)

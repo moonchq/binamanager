@@ -61,7 +61,7 @@ class AppContext:
         if self.reports is None:
             self.reports = Reports()
         if self.ads is None:
-            self.ads = AdFilter(self.repo)
+            self.ads = AdFilter()
         if self.punishments is None:
             self.punishments = PunishmentEngine(self.repo, self.gw, self.perms)
         if self.mentions is None:
@@ -86,7 +86,6 @@ def build_context(
     sub_ttl: int = 30,
     sub_negative_ttl: int = 3,
     owner_ids: frozenset[int] = frozenset(),
-    inspector=None,
     vision=None,
     dev_id: int | None = None,
 ) -> AppContext:
@@ -96,4 +95,4 @@ def build_context(
     captcha = CaptchaService(repo, gw)
     guard = GroupGuard(repo, gw, subs, perms, flood, captcha, vision=vision)
     return AppContext(repo=repo, gw=gw, perms=perms, subs=subs, flood=flood, captcha=captcha, guard=guard,
-                      ads=AdFilter(repo, inspector), vision=vision, dev_id=dev_id)
+                      ads=AdFilter(), vision=vision, dev_id=dev_id)

@@ -23,6 +23,7 @@ from aiogram.types import InlineKeyboardButton as Btn
 from aiogram.types import InlineKeyboardMarkup, ReplyKeyboardMarkup
 
 from . import emoji as ce
+from .services.adconfig import THRESHOLDS
 from . import navigation as nav
 from .models import Group, Resource
 from .services.moderation import format_duration
@@ -280,6 +281,12 @@ def panel_spam(group: Group) -> InlineKeyboardMarkup:
     return _kb([
         [_btn("Флуд", flood[0], callback_data=f"pa:{g}:flood", style=flood[1]),
          _btn("Реклама", ads[0], callback_data=f"pa:{g}:tads", style=ads[1])],
+        [_btn("Порог рекламы: " + str(THRESHOLDS[group.ads_level]), ce.GEAR,
+              callback_data=f"pa:{g}:adlevel"),
+         _btn("Наблюдение" if group.ads_observe else "Удаление", ce.SHIELD,
+              callback_data=f"pa:{g}:adwatch")],
+        [_btn(f"Белый список ботов ({len(group.ads_allow.split())})", ce.BADGE,
+              callback_data=f"pa:{g}:adallow")],
         [_btn("Антимат", mat[0], callback_data=f"pa:{g}:tmat", style=mat[1]),
          _btn("Анти-18+", nsfw[0], callback_data=f"pa:{g}:tnsfw", style=nsfw[1])],
         [_btn("Голосовые → текст", voice[0], callback_data=f"pa:{g}:tvoice", style=voice[1])],

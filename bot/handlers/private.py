@@ -34,6 +34,7 @@ router.message.filter(F.chat.type == "private")
 class PanelInput(StatesGroup):
     resource = State()
     trusted = State()
+    adallow = State()
     captcha = State()
     mute = State()
     journal = State()
@@ -470,6 +471,25 @@ async def input_resource(message: Message, app: AppContext, state: FSMContext, b
         await app.tidy.transient(message.chat.id, texts.error(str(e)), delay=8)
         return
     await _add_resource(message, app, state, bot, ident)
+
+
+@router.message(PanelInput.adallow)
+async def input_adallow(message: Message, app: AppContext, state: FSMContext) -> None:
+    gid = await _target_group(message, app, state)
+    if gid is None:
+        return
+    if not await app.perms.is_admin(gid, message.from_user.id, fresh=True):
+        await state.clear()
+        return
+    values = (message.text or "").split()
+    if values != ["0"] and (not 1 <= len(values) <= 100 or any(
+            not v.isascii() or not v.isdecimal() or len(v) > 16 or not 0 < int(v) < 2**52
+            for v in values)):
+        await app.tidy.transient(message.chat.id, "Нужны числовые ID ботов через пробел или 0.")
+        return
+    ids = "" if values == ["0"] else " ".join(dict.fromkeys(str(int(v)) for v in values))
+    await app.repo.update_group(gid, ads_allow=ids)
+    await _back_to_panel(message, app, state, gid, "Белый список антирекламы сохранён.")
 
 
 @router.message(PanelInput.trusted)

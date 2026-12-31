@@ -17,7 +17,6 @@ from ..services.content import mask_mat, media_info, media_thumbnail, message_te
 from ..services.guard import Incoming, Verdict
 from ..services.permissions import missing_group_rights
 from .common import ask_owner_to_connect, can_configure, connect_group, is_group_owner, owns_group, render_status
-from .moderation import remove_bot_ad
 
 log = logging.getLogger(__name__)
 router = Router(name="group")
@@ -110,9 +109,6 @@ async def group_message(message: Message, app: AppContext) -> None:
         return
     group = await app.repo.get_group(message.chat.id)
     if not owns_group(app, group):
-        return
-    # Реклама в сообщениях ботов (от бота или «via @бот»).
-    if await remove_bot_ad(app, message):
         return
     # Анонимные админы, посты привязанного канала и сообщения от имени
     # каналов приходят с sender_chat — пользователя для проверки там нет.

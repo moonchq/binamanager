@@ -1,89 +1,180 @@
-"""Решение «реклама или нет» для сообщения другого бота (бета). Правила — в ads.py.
-
-Здесь же:
-  * «просили ли ботов»: человек написал команду, упомянул бота или ответил
-    боту — минуту ответы ботов считаются ответом на просьбу;
-  * обучение: удалённые чужие ссылки запоминаются; ссылка, удалённая как
-    реклама в двух разных группах, дальше удаляется сразу и везде."""
-
+"""Локальная оценка. Ни страницы ссылок, ни история отправителя не используются."""
 from __future__ import annotations
 
+import asyncio
 import re
-import time
+import unicodedata
+from dataclasses import dataclass
+from urllib.parse import unquote
 
 from aiogram.types import Message
-from .. import texts
 
-from ..repository import Repository
-from . import ads
+from .adconfig import MIXED_MIN, THRESHOLDS, WEIGHTS
+from .ads import _buttons
 from .cache import TTLCache
-from .tglinks import LinkInspector
 
-ASKED_WINDOW = 60  # секунд после просьбы к ботам их сообщения — ответ, а не самодеятельность
-MAX_INSPECT = 3  # сколько чужих ссылок одного сообщения проверять на t.me
-_BOT_MENTION = re.compile(r"@[a-z][a-z0-9_]{2,30}bot\b", re.I)
+
+@dataclass(frozen=True)
+class Decision:
+    is_ad: bool
+    score: int
+    reasons: list[str]
+    matched_features: list[str]
+    action: str
+
+
+def _pattern(words: str) -> re.Pattern:
+    return re.compile(r"(?<!\w)(?:" + words + r")")
+
+
+SIGNALS = {
+    "subscribe": _pattern(r"подпиш(?:ись|итесь)|подписывай|вступай|підпиш|підписуй|приєднуй|join\b|subscribe\b|follow\b"),
+    "visit": _pattern(r"переходьте|переходи(?:те)?\b|перейди|заходи|запускай|запусти|жми|кликай|тисни|переходь|перейд[іи]|visit\b|click\b|launch\b|try\b"),
+    "claim": _pattern(r"забрать|получить|отримати|забери\b|забирай|получи(?:те)?\b|получай|отримай|отримуй|забер[іи]|claim\b|get\b|collect\b|grab\b"),
+    "signup": _pattern(r"регистрируй|зарегистрируй|реєструй|зареєструй|sign up|register\b"),
+    "project": _pattern(r"канал|спільнот|групп|груп[ауі]|бот[а-яі]*\b|сервис|про[еє]кт|channel|group\b|bot\b|service\b"),
+    "casino": _pattern(r"казино|рулетк|джекпот|jackpot|1xbet|bet365|казіно|слот[ыи]|букмекер|ставки на спорт|фриспин|casino|slots\b|betting|sportsbook|free spins|kazino"),
+    "praise": _pattern(r"лучш|топов|кращ|best\b|рекоменду|рекомендую|recommend"),
+    "income": _pattern(r"зарабатывай|заработок|заработай|заробля|заробіт|earn(?:ing)?\b|make money"),
+    "recommend": _pattern(r"рекомендую|рекомендуем|рекомендуємо|we recommend|i recommend"),
+    "easy": _pattern(r"без вложений|без вкладень|в день|на день|щодня|daily|per day|no investment|without investment|пассивн"),
+    "free": _pattern(r"бесплатн|безкоштовн|free\b"),
+    "reward": _pattern(r"бонус|вознагражден|винагород|подар[оу]|скидк|знижк|premium|премиум|фриспин|депозит|bonus|discount|reward|gift|deposit|free spins|крипт|биткоин|bitcoin|гроші|деньги"),
+    "partner": _pattern(r"по моей ссылке|по нашему коду|спонсор|партн[её]р|реферал|рефераль|промокод|sponsor|affiliate|referral|promo code|partner\b"),
+    "sale": _pattern(r"покупайте|купи(?:те)?\b|покупай|закаж[иі]|замовляй|замовте|buy\b|order now|purchase\b"),
+    "product": _pattern(r"продвижен|раскрут|підписник|подписчик|реклам[уы]|просмотр|followers|promotion|кур[с]|трафик"),
+    "exchange": _pattern(r"за подписку|за підписку|за регистрацию|за реєстрацію|при регистрац|за переход|for joining|for subscribing|on sign.?up|перв[а-я]{2,3} депозит|first deposit"),
+    "giveaway": _pattern(r"разыгрыва|розігру|розыгрыш|розіграш|выиграй|виграй|разда[её]|розда[єе]|giveaway|win\b"),
+    "urgent": _pattern(r"срочно|успей|только сегодня|прямо сейчас|встигни|лише сьогодні|hurry|today only|right now"),
+    "disclosure": _pattern(r"#(?:реклама|ad|sponsored)\b|на правах рекламы|реклама[.:]|sponsored by|рекламная интеграция"),
+    "erid": _pattern(r"erid[:= ]{1,4}[a-z0-9]{5,}"),
+    "service": _pattern(r"начислен|активирован|зачислен|истекает|закончилась|для доступа|правила|подтверд|капч|captcha|баланс|подписка заканч|subscription expires|уведомлен|сповіщен|notifications|успешно|модерац|welcome|добро пожаловать"),
+    "game": _pattern(r"игр[аыеоу]|игров|гра\b|гри\b|монет|ежедневн|раунд|побед|daily bonus|coins|game\b|щоденний"),
+    "info": _pattern(r"результат[ыи] поиск|результати пошуку|search results|погод|статистик|прогноз|музык|music\b|трек|weather|новости"),
+    "support": _pattern(r"поддержк|документац|настройк|меню|support|settings|documentation|підтримк|налаштуван"),
+    "reported": _pattern(r"найдено по запросу|результат[ыи] поиск|результати пошуку|search results|цитата|пример рекламы|example of an ad"),
+    "warning": _pattern(r"никогда не|ни в коем случае|не регистрируй|не подписывай|не покупай|не забирай|не играй|мошенн|осторож|опасн|обман|развод|не (?:переход|жми|вер|подпиш|нажим)|шахра|обереж|scam|beware|warning|fraud|do not|don.t click"),
+}
+MONEY = re.compile(r"\d[\d ,.]{0,12}(?:%|₽|руб|грн|₴|\$|usd|btc|ton\b|usdt|доллар)|[$€]\d")
+LINK = re.compile(r"(?:https?://|tg://|t\.me/|www\.|(?<!\w)@[\w]{3}|\b[\w-]{1,63}\.[a-z]{2,12}\b)\S{0,2048}", re.I)
+SPACED = re.compile(r"(?<!\w)(?:\w[ ._*·|/-]{1,3}){3,63}\w(?!\w)")
+RUN = re.compile(r"([^\W\d_])\1{2,}")
+WORD = re.compile(r"[\w@]+")
+LOOK = str.maketrans("aceopxykmtbhі03@","асеорхукмтвніоза")
+LATIN = str.maketrans("асеорхукі015","aceopxykiols")
+CYR = re.compile("[а-яіїє]")
+
+
+def _clean(raw: str) -> str:
+    text = unicodedata.normalize("NFKC", raw).casefold()
+    return "".join(c for c in text if unicodedata.category(c) not in {"Cf", "Mn", "Cc"} or c in "\n\t")
+
+
+def _fold(text: str) -> str:
+    def fix(m):
+        token = m[0]
+        table = LOOK if len(CYR.findall(token)) >= len(token) / 2 else LATIN
+        return token.translate(table)
+
+    text = SPACED.sub(lambda m: "".join(c for c in m[0] if c.isalnum()), text)
+    return WORD.sub(fix, RUN.sub(r"\1", text))
+
+
+def _signals(text: str) -> set[str]:
+    result = {k for k, pattern in SIGNALS.items() if pattern.search(text)}
+    if MONEY.search(text):
+        result.add("money")
+    return result
+
+
+def _evaluate(raw, button, urls, context, level, observe):
+    # Адреса дают сведения об объекте, но слова из пути URL не являются призывами.
+    combined = raw + "\n" + button
+    links = LINK.findall(combined) + urls
+    visible = LINK.sub(" ", combined)
+    clean = _clean(visible)
+    folded = _fold(clean)
+    direct = _signals(clean)
+    s = direct | _signals(folded)
+    targets = _clean(" ".join(unquote(u[:512]) for u in links)).replace("_", " ")
+    target = _signals(targets)
+    telegram = any(u.lower().startswith(("@", "tg://", "t.me/", "https://t.me/", "http://t.me/")) for u in links)
+    project = "project" in s or telegram
+    casino = "casino" in s or ("casino" in target and bool(s & {"signup", "claim", "visit"}))
+    reward = bool(s & {"reward", "money"})
+    action = bool(s & {"subscribe", "visit", "signup", "claim", "sale"})
+    offer = reward and bool(s & {"exchange", "claim", "signup", "giveaway", "sale", "subscribe", "visit"})
+    income = "income" in s and "easy" in s and ("money" in s or action)
+    promo = "partner" in s and (project or offer or "signup" in s)
+    sales = "sale" in s and ("product" in s or "partner" in s or "money" in s)
+    pitch = project and (
+        ("subscribe" in s and (offer or "praise" in s or "urgent" in s))
+        or ("recommend" in s and "visit" in s and telegram)
+    )
+    gambling = casino and (action or ("praise" in s and reward))
+    giveaway = "giveaway" in s and reward and (project or "exchange" in s or action)
+    disclosure = "disclosure" in s and ("erid" in s or action and (reward or project))
+    intent = (gambling or income or sales or pitch or giveaway or disclosure
+              or (promo and action) or ("exchange" in s and reward and (action or project)))
+    features = {
+        "cta": action, "project": project and (action or giveaway or "exchange" in s),
+        "gaming_offer": gambling, "income": income, "commerce": sales,
+        "reward": reward, "partner": promo, "giveaway": giveaway or ("free" in s and reward and "exchange" in s),
+        "incentive": "exchange" in s or (casino and "praise" in s) or "easy" in s
+                     or (pitch and "praise" in s) or ("product" in s and sales),
+        "registration": "signup" in s and (casino or promo or reward),
+        "disclosure": disclosure, "erid": disclosure and "erid" in s, "link": bool(links), "urgent": "urgent" in s,
+        "masked": bool(s - direct) and intent,
+        "button": bool(button and _signals(_fold(_clean(LINK.sub(" ", button)))) &
+                       {"subscribe", "visit", "signup", "sale", "claim", "giveaway"}),
+    }
+    matched = [k for k, present in features.items() if present]
+    negative = context | (s & {"warning", "game", "service", "info", "support"})
+    if negative:
+        matched.append(min(sorted(negative), key=WEIGHTS.get))
+    score = max(0, min(100, sum(WEIGHTS[k] for k in matched)))
+    threshold = max(THRESHOLDS[level], MIXED_MIN if negative else 0)
+    # Цитирование даже целого объявления в выдаче поиска не является интеграцией.
+    quoted = "reported" in s and not disclosure and not (promo and "urgent" in s)
+    mixed_ok = not negative or disclosure or (promo and offer) or (gambling and offer and "signup" in s)
+    delete = intent and score >= threshold and "warning" not in negative and not quoted and mixed_ok
+    reasons = [f"{k} {WEIGHTS[k]:+}" for k in matched]
+    if quoted:
+        reasons.append("цитата или выдача поиска")
+    if not mixed_ok:
+        reasons.append("смешанное сообщение без явной интеграции")
+    if not intent:
+        reasons.append("нет рекламного намерения")
+    return Decision(delete, score, reasons, matched, ("observe" if observe else "delete") if delete else "keep")
+
+
+def classify(message: Message, level: int = 0, observe: bool = False) -> Decision:
+    if not message.from_user or not message.from_user.is_bot or message.sender_chat:
+        return Decision(False, 0, [], [], "keep")
+    raw = "\n".join(filter(None, (message.text, message.caption)))
+    context = _signals(_clean(raw)) & {"warning", "game", "service", "info", "support"}
+    if message.reply_to_message and (message.reply_to_message.text or "").startswith("/"):
+        context.add("command")
+    urls = []
+    for body, entities in ((message.text, message.entities), (message.caption, message.caption_entities)):
+        for entity in entities or ():
+            if entity.type == "text_link" and entity.url:
+                urls.append(entity.url)
+            elif entity.type == "url" and body:
+                urls.append(entity.extract_from(body))
+    # Не объединяем призыв одной кнопки с адресом другой. Ограничиваем расстояние
+    # между признаками в длинных постах, сохраняя перекрытие на границах.
+    results = [_evaluate(raw[i:i+480], "", urls, context, level, observe)
+               for i in range(0, max(1, len(raw)), 320)]
+    for b in _buttons(message.reply_markup):
+        url = b.url or (b.login_url and b.login_url.url) or (b.web_app and b.web_app.url)
+        results.append(_evaluate(raw[-480:], b.text, urls + ([url] if url else []), context, level, observe))
+    return max(results, key=lambda r: (r.is_ad, r.score))
 
 
 class AdFilter:
-    def __init__(self, repo: Repository, inspector: LinkInspector | None = None, clock=time.monotonic) -> None:
-        self.repo = repo
-        self.inspector = inspector
-        self._asked: TTLCache[bool] = TTLCache(max_size=100_000, clock=clock)
+    def __init__(self):
+        self.seen = TTLCache[bool](max_size=20000)
 
-    # ---------- просьбы к ботам ----------
-    def note_human(self, message: Message) -> None:
-        """Человек позвал бота: команда, @…bot или ответ на сообщение бота."""
-        text = message.text or message.caption or ""
-        reply = message.reply_to_message
-        if (text.startswith("/") or _BOT_MENTION.search(text)
-                or (reply is not None and reply.from_user is not None and reply.from_user.is_bot)):
-            self._asked.set(message.chat.id, True, ASKED_WINDOW)
-
-    def unprompted(self, message: Message) -> bool:
-        """Бот написал сам: не ответ человеку, не inline и никто не звал ботов."""
-        if message.via_bot is not None:
-            return False  # inline-результат выбрал человек
-        reply = message.reply_to_message
-        if reply is not None and reply.from_user is not None and not reply.from_user.is_bot:
-            return False
-        return not self._asked.get(message.chat.id)
-
-    # ---------- решение ----------
-    async def check(self, message: Message, own: set[str]) -> ads.AdVerdict | None:
-        text = ads.full_text(message)
-        links = ads.extract_links(message, own)
-        tg = tuple(links.telegram)
-
-        learned = await self.repo.learned_ad_targets()
-        for key in tg:
-            if key.lower() in learned:
-                return ads.AdVerdict(texts.ADS_LINK_SEEN.format(_show(key)), tg)
-        if ads.has_marker(text):
-            return ads.AdVerdict(texts.ADS_MARK, tg)
-        words = ads.ad_words(text)
-        # Слова в самих ссылках: @casino_bonus, 1xbet.com — тоже признак.
-        names = " ".join([k.replace("_", " ") for k in tg if not k.startswith("+")]
-                         + [d.replace("-", " ").replace(".", " ") for d in links.sites])
-        both = words + [w for w in ads.ad_words(names) if w not in words]
-        if len(both) >= 2:  # одного слова в имени ссылки мало: @free_music — не реклама
-            return ads.AdVerdict(texts.ADS_WORDS.format(both[0], both[1]), tg)
-
-        if tg:
-            if self.inspector is not None:
-                for key in tg[:MAX_INSPECT]:
-                    target = await self.inspector.inspect(key)
-                    found = ads.ad_words(target.text) if target else []
-                    if found:
-                        name = f"«{target.title}»" if target.title else _show(key)
-                        return ads.AdVerdict(texts.ADS_LEADS_TO.format(target.label, name, found[0]), tg)
-            if self.unprompted(message):
-                return ads.AdVerdict(texts.ADS_UNPROMPTED_TG.format(_show(tg[0])), tg)
-            if words:
-                return ads.AdVerdict(texts.ADS_LEADS_AND_WORD.format(_show(tg[0]), words[0]), tg)
-        if links.sites and words and self.unprompted(message):
-            return ads.AdVerdict(texts.ADS_UNPROMPTED_SITE.format(links.sites[0], words[0]), tg)
-        return None
-
-
-def _show(key: str) -> str:
-    return f"t.me/{key}" if key.startswith("+") else f"@{key}"
+    async def check(self, message, group):
+        return await asyncio.to_thread(classify, message, group.ads_level, group.ads_observe)

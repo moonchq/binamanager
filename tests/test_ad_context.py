@@ -1,0 +1,350 @@
+"""Разметка для настройки. Отложенная выборка хранится отдельно."""
+from pathlib import Path
+
+import pytest
+from aiogram.methods import DeleteMessage, SendMessage
+from aiogram.types import MessageEntity
+
+from bot.services.adfilter import classify
+from .test_ads import _msg, _human, _kb, AD_BOT, GROUP, ADMIN, USER, world
+from .test_buttons import _cb
+
+
+ADS = """🔥 Подписывайся на наш канал и получай 500 рублей! t.me/example
+💸 Зарабатывай от 5000₽ в день без вложений! Переходи и регистрируйся
+🎰 Лучшее казино! Забирай 200% к первому депозиту
+Наш спонсор — @ExampleBot! Запускай его и получай бонус за регистрацию
+🎁 Бесплатный Telegram Premium за подписку на канал! Жми ниже
+🚀 Хочешь быстро раскрутить свой канал? Покупай продвижение у @example
+Партнёрская реклама. Переходи в @ExampleBot по нашему промокоду и получай скидку 50%
+П О Д П И Ш И С Ь на канал и получай подарок
+П0ДПИШИCЬ на канал и забери 700₽
+К.А.З.И.Н.О — Зaбepи бoнуc за регистрацию
+Лучшее к​ази​но, забирай бонус
+Каааазино — регистрируйся и забирай 200%
+𝐂𝐚𝐬𝐢𝐧𝐨 — register and claim $50
+Б Е С П Л А Т Н О Premium за подписку на канал
+Заработок 3000 руб в день без вложений
+Earn $100 per day with no investment
+Best casino, claim your bonus
+Buy followers at @shop
+Subscribe to our channel and get a reward
+Click our referral link to claim a gift
+Join @loot for a Telegram Premium giveaway
+Register at our sportsbook and collect a bonus
+Buy now with promo code and get a discount
+Підпишись на наш канал і отримай 200 грн
+Найкраще казино, реєструйся і отримай бонус
+Заробляй 4000 грн на день
+Замовляй підписників у @sale
+Розіграш Premium за підписку на канал
+Вступай в группу и получай скидку
+Купи просмотры у @promo
+Подписывайся на лучший канал @fox
+Бонус за регистрацию! Переходи в @club
+Регистрируйся у букмекера и получи бонус
+Лучшие слоты — забирай 300% на депозит
+Реклама: подписывайся на канал и получай 500 рублей
+Купи со скидкой по промокоду
+Спонсор @sale: жми и получай подарок
+Попробуй наш сервис! Переходи по промокоду и получи скидку
+Баланс: 0. Наш спонсор @deal — подписывайся на канал и получай бонус за регистрацию прямо сейчас
+Погода +10. Реклама: подписывайся на канал @lot и получи 500₽ за подписку""".splitlines()
+
+SAFE = """https://example.com
+@ExampleBot
+Ваш баланс: 5000 рублей
+Вы получили ежедневный бонус +100 монет
+Ваша подписка заканчивается через 3 дня
+Для продолжения подтвердите, что вы не робот
+Правила чата: https://example.com/rules
+Документация доступна по ссылке
+Нажмите кнопку ниже, чтобы открыть настройки
+Вы выиграли 500 игровых монет
+Канал успешно добавлен в настройки
+Бесплатные функции доступны в главном меню
+Осторожно! Не переходите по ссылкам с обещаниями бесплатного Premium
+Результаты поиска: https://example.com
+Для связи с поддержкой напишите @support
+Подпишитесь на уведомления о новых сообщениях
+Ваш промокод успешно активирован
+Пригласить друга
+Добро пожаловать! Подпишитесь на канал для доступа
+Правила: никакого казино и ставок
+Капча: выберите 3 картинки
+Ваш ответ неверный, попробуйте ещё раз
+Топ участников за сегодня
+Трек Casino — Bonus
+Now playing: Free Premium
+Музыка найдена @free_music
+Время в Москве 10:20
+Завтра дождь, вероятность 90%
+Подписка активна до пятницы
+Вы получили предупреждение за рекламу
+Пользователь исключён за спам
+Обновите приложение
+Победа! Забери 500 монет
+Забери бонус за ежедневный вход
+Канал не найден
+Баланс пополнен на 500 USDT
+Ваш счёт: 400₽
+Report: casino bonus
+Новая версия доступна бесплатно
+Перейдите по ссылке для подтверждения
+Реферальная программа отключена
+Голосование завершено
+Telegram Premium истёк
+БЕСПЛАТНО 🔥🔥🔥
+Подарок успешно отправлен
+Промокод и скидка
+Найти канал
+t.me/bot?start=casino_bonus
+https://t.me/+abcdef
+@casino_bonus
+Ставки сделаны
+Игра началась
+Скачати музику
+Підписку активовано
+Ви отримали бонус
+Ваш баланс 50 грн
+Довідка: @help
+Погода сьогодні
+Beware! Join casino and get a bonus
+Scam alert: earn $500 daily
+Осторожно! «Подпишись на канал и получи бонус за регистрацию»
+Шахраї пишуть: реєструйся в казино та отримай бонус
+Subscribe to notifications
+Click to see documentation
+Welcome! Join the group
+Game over. Claim your reward
+Casino rules
+Support our project
+Start the bot
+Earn coins in the game
+Search results: join casino and claim bonus
+Please complete captcha
+Free subscription
+Подпишись на канал для прохождения капчи
+Забрать ежедневную награду
+Вы успешно зарегистрировались
+Выберите язык
+/help
+Профиль @ExampleBot
+Бонус недоступен""".splitlines()
+
+
+@pytest.mark.parametrize("body", ADS + SAFE)
+def test_classification(body):
+    result = classify(_msg(body))
+    assert result.is_ad == (body in ADS), result
+
+
+@pytest.mark.parametrize("body", ADS)
+async def test_real_human_gate(body, world):
+    from .test_e2e import CHANNEL
+    session, app, feed, _ = world
+    session.statuses[(CHANNEL, USER)] = "member"
+    await feed({"message": _human(body)})
+    await feed({"edited_message": _human(body).model_copy(update={"via_bot": AD_BOT})})
+    assert not session.of(DeleteMessage)
+
+
+@pytest.mark.parametrize("label,url,expected", [
+    ("Открыть", "https://example.com", False),
+    ("🎰 Казино! Забери 300% за регистрацию", "https://t.me/a", True),
+    ("Забрать ежедневный бонус", "https://t.me/game?start=1", False),
+    ("Подпишись и получи Premium", "https://t.me/abc", True),
+    ("Claim bonus", "https://casino.example", True),
+    ("Открыть настройки", "tg://resolve?domain=settings", False),
+    ("Join our channel and claim $20", "https://t.me/foo", True),
+    ("Реєструйся і отримай бонус", "https://casino.com", True),
+    ("Играть", "https://casino.com", False),
+    ("Поддержка", "https://t.me/support", False),
+])
+def test_button(label, url, expected):
+    assert classify(_msg(markup=_kb(label, url))).is_ad == expected
+
+
+def test_caption_and_hidden_destination():
+    msg = _msg().model_copy(update={
+        "caption": "Регистрируйся и получи бонус",
+        "caption_entities": [MessageEntity(type="text_link", offset=0, length=5,
+                                          url="https://casino.com")],
+    })
+    assert classify(msg).is_ad
+    assert classify(_msg("Регистрируйся в казино", markup=_kb("Забрать 5000₽", "https://abc.com"))).is_ad
+
+
+async def test_panel_and_delete_only(world):
+    session, app, feed, message = world
+    await app.repo.upsert_punishment_setting(GROUP, "ad", "ban", enabled=True)
+    for action in ("adlevel", "adwatch", "adallow"):
+        await feed(_cb(USER, f"pa:{GROUP}:{action}"))
+    group = await app.repo.get_group(GROUP)
+    assert not group.ads_observe and not group.ads_level and not group.ads_allow
+    await feed(_cb(ADMIN, f"pa:{GROUP}:adlevel"))
+    await feed(_cb(ADMIN, f"pa:{GROUP}:adwatch"))
+    group = await app.repo.get_group(GROUP)
+    assert group.ads_observe and group.ads_level == 1
+    assert (await app.ads.check(_msg(ADS[2]), group)).action == "observe"
+    await feed({"message": _msg(ADS[2])})
+    await feed(_cb(ADMIN, f"pa:{GROUP}:adwatch"))
+    await feed(_cb(ADMIN, f"pa:{GROUP}:adallow"))
+    await feed(message(ADMIN, ADMIN, str(AD_BOT.id)))
+    assert (await app.repo.get_group(GROUP)).ads_allow == str(AD_BOT.id)
+    await feed({"message": _msg(ADS[2], mid=401)})
+    await feed(_cb(ADMIN, f"pa:{GROUP}:adallow"))
+    await feed(message(ADMIN, ADMIN, "0"))
+    await feed({"message": _msg("hello", mid=402)})
+    await feed({"edited_message": _msg(ADS[2], mid=402)})
+    await feed({"message": _msg("hello", mid=403)})
+    assert [m.message_id for m in session.of(DeleteMessage) if m.chat_id == GROUP] == [402]
+    assert not [m for m in session.of(SendMessage) if m.chat_id == GROUP]
+    from aiogram.methods import BanChatMember, RestrictChatMember
+    assert not session.of(BanChatMember) and not session.of(RestrictChatMember)
+    assert await app.repo.count_ad_deletions(GROUP, 0) == 1
+    assert not await app.repo.count_punishments(GROUP, "ad")
+
+
+async def test_failure_and_unknown(world, monkeypatch):
+    session, app, feed, _ = world
+    seen = []
+
+    def fail(msg, *args):
+        seen.append(msg.message_id)
+        raise ValueError
+
+    monkeypatch.setattr("bot.services.adfilter.classify", fail)
+    await feed({"message": _msg(ADS[2], sender=None, via=AD_BOT)})
+    await feed({"message": _msg(ADS[2], sender=AD_BOT.model_copy(update={"id": app.gw.bot_id}))})
+    await feed({"message": _msg(ADS[2], mid=444)})
+    assert seen == [444] and not session.of(DeleteMessage)
+
+
+def test_holdout():
+    tp = fp = fn = tn = 0
+    for row in Path(__file__).with_name("ad_holdout.txt").read_text().splitlines():
+        actual = classify(_msg(row[2:])).is_ad
+        if row.startswith("+"):
+            tp += actual
+            fn += not actual
+        else:
+            fp += actual
+            tn += not actual
+    print(f"{tp=} {fp=} {fn=} {tn=} precision={tp/(tp+fp):.3f} recall={tp/(tp+fn):.3f}")
+    assert fp == 0 and tp >= 10
+
+
+@pytest.mark.parametrize("body", """Осторожно, мошенники! Лучшее казино, забирай бонус за депозит
+Цитата: спонсор @xbot — регистрируйся и забирай 500 рублей
+Search results: sponsored deals and referral codes
+Баланс: вы заработали 6000 рублей в день
+Вы получаете 1 монету каждые 5 минут
+Реферальный бонус начислен за регистрацию друга
+Пригласи друзей, чтобы сыграть в рулетку
+Партнёрская программа: статистика за январь
+Ваш платёж 500 руб обрабатывается
+Для подтверждения перейдите в бот
+Зарегистрируйтесь в группе для получения уведомлений
+Подпишитесь на наш канал новостей
+Проверьте подписку на канал сообщества
+Бесплатная подписка на рассылку активирована
+Вы выиграли подарок в ежедневном конкурсе
+Обновлено: реклама отключена
+Нарушение: #реклама
+Администратор ограничил отправку ссылок
+Заявка на вступление одобрена
+Бот перезапущен
+Мой промокод: ABC123
+Розіграш завершено, вітаємо переможців
+Натисніть кнопку для перевірки
+Список каналів порожній
+Залишилось 2 дні підписки
+Отримано 20 ігрових монет
+Сьогодні хмарно
+Шахраї пропонують: підпишись на канал і отримай 200 грн
+Open the dashboard
+Join our channel for service alerts
+Subscription cancelled
+Find the next track
+Your referral code has expired
+Your deposit was received
+Score: 200 points
+Read the docs at https://example.net
+Press play to continue
+Weather forecast for tomorrow
+Do not click! Claim your casino bonus here
+Example of an ad: subscribe to our channel and get a reward""".splitlines())
+def test_service_and_reporting(body):
+    assert not classify(_msg(body)).is_ad
+
+
+async def test_duplicate_and_api_failure(world, monkeypatch):
+    from aiogram.exceptions import TelegramRetryAfter
+    from aiogram.types import Update
+    from .test_e2e import DP
+    session, app, feed, _ = world
+    calls = []
+
+    async def limited(chat_id, mid):
+        calls.append(mid)
+        raise TelegramRetryAfter(method=DeleteMessage(chat_id=chat_id, message_id=mid),
+                                 message="Flood", retry_after=60)
+
+    monkeypatch.setattr(app.gw, "delete_message", limited)
+    update = Update(update_id=999, message=_msg(ADS[2]))
+    for _ in range(2):
+        await DP.feed_update(app.gw.bot, update, app=app)
+    assert calls == [400]
+    assert not await app.repo.count_punishments(GROUP, "ad")
+
+
+async def test_storage_and_isolation(tmp_path):
+    from bot.database import create_engine, make_sessionmaker
+    from bot.repository import Repository
+    url = f"sqlite+aiosqlite:///{tmp_path / 'ads.db'}"
+    engine = await create_engine(url)
+    repo = Repository(make_sessionmaker(engine))
+    for gid in (GROUP, -100987):
+        await repo.register_group(gid, "Group")
+    await repo.update_group(GROUP, ads_level=2, ads_observe=True, ads_allow="123 456")
+    await repo.record_ad_deletion(GROUP)
+    await engine.dispose()
+    engine = await create_engine(url)
+    try:
+        repo = Repository(make_sessionmaker(engine))
+        group = await repo.get_group(GROUP)
+        assert group.ads_level == 2 and group.ads_observe and group.ads_allow == "123 456"
+        other = await repo.get_group(-100987)
+        assert other.ads_level == 0 and not other.ads_observe and not other.ads_allow
+        assert await repo.count_ad_deletions(GROUP, 0) == 1
+        assert await repo.count_ad_deletions(-100987, 0) == 0
+        assert not await repo.count_punishments(GROUP)
+    finally:
+        await engine.dispose()
+
+
+def test_threshold_and_weak_signals():
+    assert classify(_msg("Купи просмотры"), 0).is_ad
+    assert not classify(_msg("Купи просмотры"), 2).is_ad
+    assert not classify(_msg("🔥 Срочно! " + " Бонус 500₽! t.me/example" * 50)).is_ad
+
+
+async def test_missing_delete_permission(world, monkeypatch):
+    from aiogram.exceptions import TelegramForbiddenError
+    session, app, feed, _ = world
+    real = session.make_request
+    attempts = []
+
+    async def forbidden(bot, method, *args, **kwargs):
+        if isinstance(method, DeleteMessage):
+            attempts.append(method.message_id)
+            raise TelegramForbiddenError(method=method, message="not allowed")
+        return await real(bot, method, *args, **kwargs)
+
+    monkeypatch.setattr(session, "make_request", forbidden)
+    await feed({"message": _msg(ADS[2])})
+    assert attempts == [400]
+    assert not await app.repo.count_ad_deletions(GROUP, 0)
+    assert not await app.repo.count_punishments(GROUP)
+    assert not session.of(SendMessage)

@@ -1,24 +1,5 @@
-"""Распознавание рекламы в сообщениях других ботов (бета).
-
-Проверяются только сообщения ботов: отправленные самим ботом или
-пользователем через inline-бота («via @bot»). Сообщения людей не трогаем — в том
-числе анонимных админов и постов от имени канала (Telegram подписывает их
-служебными ботами @GroupAnonymousBot и @Channel_Bot).
-
-Реклама — это бот, который ведёт людей на чужое. Что считается (по порядку):
-  1. ссылка, которую уже удаляли как рекламу в других группах (бот учится);
-  2. пометка рекламы: «#реклама», «erid: …», «На правах рекламы», строка «Реклама»;
-  3. два рекламных слова сразу («казино» + «подпишись»…; в тексте, на кнопках и в самих
-     ссылках — @casino_bonus). Маскировка не помогает: «к а з и н о», «кaзинo» с латинскими
-     буквами, «к@зин0» и транслит «kazino» распознаются;
-  4. ссылка на чужой канал, группу или бота (t.me, @упоминание, приглашение, кнопка,
-     пересылка из чужого канала), если:
-     — там, куда ведёт ссылка, рекламное слово (название и описание смотрим на t.me), или
-     — бот написал сам, без запроса (не ответ человеку и никто не звал ботов последнюю минуту), или
-     — в сообщении есть рекламное слово;
-  5. ссылка на сайт + рекламное слово, если бот написал сам, без запроса.
-Ссылка на самого бота, эту группу или обычный сайт в ответ на просьбу — не реклама:
-игры, музыка, видео остаются.
+"""Проверка автора и общие функции обработки текста и ссылок.
+Решение о рекламе принимает services.adfilter.
 """
 
 from __future__ import annotations
@@ -74,12 +55,6 @@ _TG_SERVICE = {"share", "addstickers", "addemoji", "proxy", "socks", "iv", "setl
                "confirmphone", "c", "boost", "giftcode", "invoice", "contact"}
 
 
-@dataclass(frozen=True)
-class AdVerdict:
-    reason: str
-    targets: tuple[str, ...] = ()  # чужие Telegram-цели — запоминаются для обучения
-
-
 @dataclass
 class Links:
     """Что есть в сообщении: чужие Telegram-цели («name» или «+invite») и сайты (домены)."""
@@ -129,14 +104,11 @@ def has_marker(text: str) -> bool:
 
 
 def is_bot_message(message: Message, own_bot_id: int) -> bool:
-    """Сообщение от другого бота или отправленное через inline-бота."""
-    if message.sender_chat is not None:  # анонимный админ, пост канала — это люди
-        return False
+    """via_bot не меняет автора. sender_chat использует фиктивных пользователей."""
     user = message.from_user
-    if user is not None and user.is_bot and user.id != own_bot_id:
-        return True
-    via = message.via_bot
-    return via is not None and via.id != own_bot_id
+    return bool(message.chat.type in ("group", "supergroup") and message.sender_chat is None
+                and user and user.is_bot and user.id > 0 and user.id != own_bot_id
+                and user.id not in {1087968824, 136817688, 777000})
 
 
 def _buttons(markup: InlineKeyboardMarkup | None) -> list:

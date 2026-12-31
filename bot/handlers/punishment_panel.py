@@ -28,7 +28,7 @@ from ..services.punishments import (
 from .common import can_configure
 
 router = Router(name="punishment_panel")
-KINDS = ("mat", "nsfw", "flood", "ad", "other")
+KINDS = ("mat", "nsfw", "flood", "other")
 LEVEL_ACTIONS = {
     "delete_only": "d", "warn": "w", "mute": "m", "ban": "b",
     "delete_warn": "dw", "delete_mute": "dm", "delete_ban": "db",
@@ -166,15 +166,15 @@ async def punishment_callback(cb: CallbackQuery, app: AppContext) -> None:
     action = parts[2] if len(parts) > 2 else ""
     if action == "":
         text, markup = await overview(app, gid)
-    elif action == "k" and len(parts) == 4 and parts[3] in VIOLATIONS:
+    elif action == "k" and len(parts) == 4 and parts[3] in KINDS:
         text, markup = await _kind_view(app, gid, parts[3])
     elif action == "l" and len(parts) == 5:
         kind, number = parts[3], int(parts[4])
-        if kind not in VIOLATIONS or not 1 <= number <= 4:
+        if kind not in KINDS or not 1 <= number <= 4:
             await cb.answer(texts.PUNISH_BAD_LEVEL, show_alert=True)
             return
         text, markup = await _level_view(app, gid, kind, number)
-    elif action == "toggle" and len(parts) == 4 and parts[3] in VIOLATIONS:
+    elif action == "toggle" and len(parts) == 4 and parts[3] in KINDS:
         kind = parts[3]
         setting = await app.repo.get_punishment_setting(gid, kind)
         rules = rules_from_setting(setting, kind)
@@ -188,14 +188,14 @@ async def punishment_callback(cb: CallbackQuery, app: AppContext) -> None:
         text, markup = await _kind_view(app, gid, kind)
     elif action == "a" and len(parts) == 6:
         kind, number, code = parts[3], int(parts[4]), parts[5]
-        if kind not in VIOLATIONS or not 1 <= number <= 4 or code not in ACTION_BY_CODE:
+        if kind not in KINDS or not 1 <= number <= 4 or code not in ACTION_BY_CODE:
             await cb.answer(texts.PUNISH_BAD_ACTION, show_alert=True)
             return
         await _save_level(app, gid, kind, number, action=ACTION_BY_CODE[code])
         text, markup = await _level_view(app, gid, kind, number)
     elif action in {"mute", "ban", "warn"} and len(parts) == 6:
         kind, number, value = parts[3], int(parts[4]), int(parts[5])
-        if kind not in VIOLATIONS or not 1 <= number <= 4:
+        if kind not in KINDS or not 1 <= number <= 4:
             await cb.answer(texts.PUNISH_BAD_SETTINGS, show_alert=True)
             return
         if action in {"mute", "ban"} and not 0 <= value <= 366 * 86400:
@@ -209,7 +209,7 @@ async def punishment_callback(cb: CallbackQuery, app: AppContext) -> None:
         text, markup = await _level_view(app, gid, kind, number)
     elif action == "reset" and len(parts) == 5:
         kind, seconds = parts[3], int(parts[4])
-        if kind not in VIOLATIONS or not 0 <= seconds <= 366 * 86400:
+        if kind not in KINDS or not 0 <= seconds <= 366 * 86400:
             await cb.answer(texts.PUNISH_BAD_RESET, show_alert=True)
             return
         setting = await app.repo.get_punishment_setting(gid, kind)
