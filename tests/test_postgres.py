@@ -101,5 +101,24 @@ async def test_transfer(tmp_path, monkeypatch):
         await repo.hold_refund(await repo.star_order(order.id))
         await repo.finish_refund(order.id, True)
         assert await repo.luna_balance(42) == 11
+        from types import SimpleNamespace
+
+        from bot import duel_store
+
+        monkeypatch.setattr(duel_store, "_RANDOM", SimpleNamespace(randrange=lambda _: 0, sample=lambda *_: (0, 1)))
+        await repo.luna_credit(43, 10, "test")
+        duels = repo.duels
+        challenge = await duels.create(gid, 999, (42, "Первый"), (43, "Второй"), 5)
+        await duels.bind(challenge.id, 100)
+        assert await duels.move(challenge.id, gid, 999, action="accept", user_id=43, revision=0, message_id=100) is None
+        shots = await asyncio.gather(
+            *(
+                duels.move(challenge.id, gid, 999, action="shoot", user_id=42, revision=1, message_id=100)
+                for _ in range(5)
+            )
+        )
+        assert shots.count(None) == 1
+        assert [await repo.luna_balance(uid) for uid in (42, 43)] == [6, 15]
+        assert await duels.stats(43) == (1, 0)
     finally:
         await engine.dispose()

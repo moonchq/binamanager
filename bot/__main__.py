@@ -26,6 +26,7 @@ from .handlers import (
     captcha,
     chat_management,
     commands,
+    duels,
     group,
     inline,
     luna,
@@ -121,6 +122,7 @@ def _module_routers():
         multibots.router,
         commands.router,
         chat_management.router,
+        duels.router,
         marriages.router,
         group.router,
         private.router,
@@ -250,6 +252,7 @@ async def main() -> None:
             dev_id=None,
         )
         personal.stars = app.stars
+        personal.duels = app.duels
         return personal
 
     app.main_bot_id = me.id
@@ -273,6 +276,10 @@ async def main() -> None:
     log.info("Бот @%s запущен, updates: %s", me.username, ", ".join(allowed))
     _freeze_startup_objects()
     receipts = asyncio.create_task(app.stars.retry_receipts(), name="star-receipts")
+    lookup_personal = app.multibots.by_telegram_id
+    duel_timers = asyncio.create_task(
+        app.duels.run(lambda bid: bot if bid == bot.id else lookup_personal(bid)), name="duel-timers"
+    )
     detective = asyncio.create_task(marriages.recover_detective_payments(repo), name="detective-refunds")
     try:
         # Обновления обрабатываются параллельно, но не больше POLL_CONCURRENCY
@@ -281,7 +288,8 @@ async def main() -> None:
     finally:
         receipts.cancel()
         detective.cancel()
-        await asyncio.gather(receipts, detective, return_exceptions=True)
+        duel_timers.cancel()
+        await asyncio.gather(receipts, detective, duel_timers, return_exceptions=True)
         if app.multibots is not None:
             try:
                 await app.multibots.stop_all()

@@ -15,6 +15,7 @@ from ..services.ranks import TITLES
 from ..telegram_gateway import ChatUnavailable
 from .chat_management import CHAT_COMMANDS, manage_chat
 from .common import can_configure, owns_group
+from .duels import start_duel
 from .marriages import MARRIAGE_COMMANDS, handle_marriage
 
 router = Router(name="commands")
@@ -96,6 +97,7 @@ async def normalize(handler, event: TelegramObject, data):
             and (
                 (
                     name not in BARE
+                    and name != "duel"
                     and name not in CHAT_COMMANDS
                     and name not in MARRIAGE_COMMANDS
                     and not (word == "подробнее" and tail)
@@ -119,6 +121,8 @@ async def normalize(handler, event: TelegramObject, data):
         from .perms import permission_detail
 
         return await permission_detail(event, app, tail.split()[1:])
+    if not private and not hint and event.text and name == "duel":
+        return await start_duel(event, app, data["bot"], tail)
     if not private and not hint and event.text and name in MARRIAGE_COMMANDS:
         return await handle_marriage(event, app, data["bot"], name, tail)
     if not private and not hint and event.text and name in CHAT_COMMANDS:

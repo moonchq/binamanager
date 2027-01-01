@@ -47,19 +47,36 @@ def rich(html_text: str) -> InputRichMessage:
     return InputRichMessage(html=html_text, skip_entity_detection=True)
 
 
-async def send_html(bot: Bot, chat_id: int, text: str, keyboard=None) -> Message:
+async def send_html(bot: Bot, chat_id: int, text: str, keyboard=None, *, thread_id: int | None = None) -> Message:
     if not is_rich(text):
         return await bot.send_message(
-            chat_id, text, reply_markup=keyboard, parse_mode="HTML", disable_web_page_preview=True
+            chat_id,
+            text,
+            reply_markup=keyboard,
+            parse_mode="HTML",
+            disable_web_page_preview=True,
+            message_thread_id=thread_id,
         )
     try:
-        return await bot.send_rich_message(chat_id=chat_id, rich_message=rich(text), reply_markup=keyboard)
+        return await bot.send_rich_message(
+            chat_id=chat_id,
+            rich_message=rich(text),
+            reply_markup=keyboard,
+            message_thread_id=thread_id,
+        )
     except TelegramBadRequest as e:
         if _is_chat_error(e):
             raise
         log.warning("sendRichMessage отклонён (%s), отправляю обычным HTML", e.message)
         plain, kb = to_legacy(text, keyboard)
-        return await bot.send_message(chat_id, plain, reply_markup=kb, parse_mode="HTML", disable_web_page_preview=True)
+        return await bot.send_message(
+            chat_id,
+            plain,
+            reply_markup=kb,
+            parse_mode="HTML",
+            disable_web_page_preview=True,
+            message_thread_id=thread_id,
+        )
 
 
 async def edit_html(bot: Bot, chat_id: int, message_id: int, text: str, keyboard=None) -> None:

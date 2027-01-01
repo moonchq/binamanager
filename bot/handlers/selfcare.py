@@ -164,6 +164,7 @@ async def _show_me(app: AppContext, chat_id: int, message_id: int | None, user, 
             is_developer(app, user.id),
             now=app.repo.now(),
             last_active=stats["last_active"],
+            duel_stats=await app.repo.duels.stats(user.id),
             activity=(stats["day"] or 0, stats["week"] or 0, stats["month"] or 0, stats["all"] or 0),
         )
     else:

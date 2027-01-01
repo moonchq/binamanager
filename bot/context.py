@@ -17,6 +17,7 @@ from .services.adfilter import AdFilter
 from .services.antiflood import FloodTracker
 from .services.cache import TTLCache
 from .services.captcha import CaptchaService
+from .services.duels import DuelService
 from .services.guard import GroupGuard
 from .services.journal import Journal
 from .services.mentions import MentionService
@@ -71,7 +72,10 @@ class AppContext:
     updates: TTLCache[bool] = field(default_factory=TTLCache)
     started: float = field(default_factory=time.monotonic)  # для «пинг»: сколько работаю
 
+    duels: DuelService = field(init=False, repr=False)
+
     def __post_init__(self) -> None:
+        self.duels = DuelService(self.repo.duels)
         if self.tidy is None:
             self.tidy = Tidy(self.gw)
         if self.ranks is None:

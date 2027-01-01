@@ -10,6 +10,7 @@ from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from .duel_store import DuelStore
 from .models import (
     AdDeletion,
     AdMark,
@@ -105,6 +106,7 @@ class Repository:
     def __init__(self, sessionmaker: async_sessionmaker, clock: Clock = time.time) -> None:
         self._sm = sessionmaker
         self._clock = clock
+        self.duels = DuelStore(sessionmaker, lambda: self.now())
         self._groups: dict[int, Group | None] = {}
         self._resources: dict[int, list[Resource]] = {}
         self._resource_index: dict[int, set[int]] | None = None  # resource chat -> groups
@@ -241,6 +243,7 @@ class Repository:
     async def migrate_group(self, old_id: int, new_id: int) -> None:
         """Группа превратилась в супергруппу — переносим все данные на новый ID."""
         async with self._sm() as s, s.begin():
+            await self.duels.remove_group(s, old_id)
             for model, col in self._group_columns():
                 await s.execute(update(model).where(col == old_id).values({col.key: new_id}))
         self._invalidate_all()
@@ -248,6 +251,7 @@ class Repository:
     async def delete_group(self, chat_id: int) -> None:
         """Удалить группу и все её данные: настройки, ресурсы, ранги, списки, историю."""
         async with self._sm() as s, s.begin():
+            await self.duels.remove_group(s, chat_id)
             for model, col in self._group_columns():
                 await s.execute(delete(model).where(col == chat_id))
         self._invalidate_all()

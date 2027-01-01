@@ -230,6 +230,46 @@ class AdMark(Base):
     created_at: Mapped[int] = mapped_column(BigInteger)
 
 
+class Duel(Base):
+    __tablename__ = "duels"
+    __table_args__ = (
+        Index("ix_duel_group_status", "group_id", "status"),
+        Index("ix_duel_deadline", "status", "deadline"),
+        Index("ix_duel_render", "render_after"),
+    )
+
+    id: Mapped[str] = mapped_column(String(24), primary_key=True)
+    group_id: Mapped[int] = mapped_column(BigInteger)
+    bot_id: Mapped[int] = mapped_column(BigInteger)
+    message_id: Mapped[int | None] = mapped_column(BigInteger)
+    first_id: Mapped[int] = mapped_column(BigInteger)
+    second_id: Mapped[int] = mapped_column(BigInteger)
+    first_name: Mapped[str] = mapped_column(String(128))
+    second_name: Mapped[str] = mapped_column(String(128))
+    stake: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(12))
+    deadline: Mapped[int] = mapped_column(BigInteger)
+    revision: Mapped[int] = mapped_column(Integer, default=0)
+    render_after: Mapped[int | None] = mapped_column(BigInteger)
+    turn: Mapped[int] = mapped_column(Integer, default=0)
+    chamber: Mapped[int] = mapped_column(Integer, default=0)
+    bullets: Mapped[int] = mapped_column(Integer, default=0)
+    spins: Mapped[int] = mapped_column(Integer, default=0)
+    event: Mapped[str] = mapped_column(String(16), default="")
+    automatic: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    def player(self, slot: int) -> int:
+        return self.first_id if slot == 0 else self.second_id
+
+
+class DuelStats(Base):
+    __tablename__ = "duel_stats"
+
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    wins: Mapped[int] = mapped_column(BigInteger, default=0)
+    losses: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
 class Marriage(Base):
     __tablename__ = "marriages"
     __table_args__ = (

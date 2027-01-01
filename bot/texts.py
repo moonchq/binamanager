@@ -990,6 +990,7 @@ def me_profile(
     last_active: int | None = None,
     activity: tuple[int, int, int, int] | None = None,
     show_rank: bool = False,
+    duel_stats: tuple[int, int] = (0, 0),
 ) -> str:
     nick = mention(user_id, name or (f"@{username}" if username else f"ID {user_id}"))
     registered = "неизвестно"
@@ -1004,6 +1005,8 @@ def me_profile(
         else:
             last = _age_label(max(0, now - last_active))
     d, w, m, total = activity or (0, 0, 0, 0)
+    wins, losses = duel_stats
+    winrate = round(wins * 100 / (wins + losses)) if wins + losses else 0
     return (
         f"<h3>{ce.PERSON} {nick}</h3>"
         "<table bordered compact>"
@@ -1012,6 +1015,7 @@ def me_profile(
         + f"<tr><td>{ce.LIST} Регистрация</td><td>{registered}</td></tr>"
         f"<tr><td>{ce.GAUGE} Последний актив</td><td>{last}</td></tr>"
         f"<tr><td>{ce.GAUGE} Актив (д•н•м•все)</td><td>{d} | {w} | {m} | {total}</td></tr>"
+        f"<tr><td>⚔️ Дуэль</td><td>🏆 {wins} | 💀 {losses} | 📈 {winrate}%</td></tr>"
         "</table>"
     )
 
@@ -1029,6 +1033,9 @@ def me_help(bot_username: str) -> str:
 
 # ---------- Luna ----------
 LUNA_LABEL = {
+    "duel_stake": "Ставка в дуэли",
+    "duel_win": "Приз в дуэли",
+    "duel_refund": "Возврат ставки",
     "marriage_extend": "Продление брака",
     "marriage_detective": "Детектив",
     "detective_hold": "Резерв на проверку",

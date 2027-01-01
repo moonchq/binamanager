@@ -328,6 +328,9 @@ COMMANDS: tuple[CommandSpec, ...] = (
     CommandSpec(
         "detective", ("детектив", "сыщик"), "Проверить браки партнёра в общих группах", "group", category="members"
     ),
+    CommandSpec(
+        "duel", ("дуэль", "рулетка", "русская рулетка", "рр"), "Дуэль-рулетка с участником", "group", category="members"
+    ),
     CommandSpec("marry", ("брак", "жениться", "свадьба"), "Предложить брак", "group", category="members"),
     CommandSpec(
         "wed_accept", ("брак да", "принять брак", "свадьба да"), "Принять предложение", "group", category="members"
@@ -538,6 +541,7 @@ def example(spec: CommandSpec) -> str:
         "help": " мут",
         "rights": " бан",
         "all": " Встреча в 19:00",
+        "duel": " 10",
         "marry": " @username",
         "user_marriage": " @username",
         "marriage_extend": " 12ч",
