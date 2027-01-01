@@ -365,7 +365,7 @@ async def test_manager_start_stop_double_start_and_restore(env, secret_app, monk
             self.closed = True
 
     class FakeBot:
-        def __init__(self, token, default=None):
+        def __init__(self, token, default=None, session=None):
             self.token = token
             self.session = FakeSession()
             instances.append(self)
@@ -675,3 +675,70 @@ async def test_migration_adds_runtime_columns_and_errors_table(tmp_path):
         assert fresh.runtime_status == "running" and fresh.last_started_at > 0
     finally:
         await engine.dispose()
+
+
+async def test_poll_network_reconnect_preserves_offset_and_outgoing_session(monkeypatch):
+    from aiogram import Bot
+    from aiogram.client.telegram import TelegramAPIServer
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+
+    import bot.services.multibots as mb
+
+    class FakeDispatcher:
+        async def feed_update(self, bot, update, app):
+            assert update.update_id == 42
+
+    offsets = []
+    connectors = []
+    recovered = asyncio.Event()
+
+    async def updates(request):
+        offsets.append((await request.post()).get("offset"))
+        connectors.append((await session.polling.create_session()).connector)
+        if len(offsets) == 1:
+            return web.json_response({"ok": True, "result": [{"update_id": 42}]})
+        if len(offsets) <= 3:
+            request.transport.close()
+        else:
+            recovered.set()
+        return web.json_response({"ok": True, "result": []})
+
+    server_app = web.Application()
+    server_app.router.add_post("/{token}/getUpdates", updates)
+    monkeypatch.setattr(mb, "INITIAL_RESTART_BACKOFF", 0.01)
+    async with TestServer(server_app) as server:
+        session = mb.PersonalBotSession(api=TelegramAPIServer.from_base(str(server.make_url("/")).rstrip("/")))
+        async with Bot(TOKEN, session=session) as bot:
+            outgoing = await session.create_session()
+            manager = MultiBotManager(None, None, None, None)
+            task = asyncio.create_task(manager._poll_loop(bot, FakeDispatcher(), None, ["message"]))
+            try:
+                await asyncio.wait_for(recovered.wait(), 3)
+                assert offsets[:4] == [None, "43", "43", "43"]
+                assert connectors[0] is connectors[1]
+                assert connectors[1].closed and connectors[2].closed
+                assert connectors[3] is not connectors[2]
+                assert not outgoing.closed
+            finally:
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+        assert connectors[-1].closed and outgoing.closed
+
+
+def test_network_error_diagnostics_and_extended_outage():
+    import socket
+
+    from aiogram.exceptions import TelegramNetworkError, TelegramRetryAfter
+
+    import bot.services.multibots as mb
+
+    error = TelegramNetworkError(method=None, message=TOKEN)
+    error.original = socket.gaierror(TOKEN)
+    assert "DNS" in mb.safe_error(error)
+    assert TOKEN not in mb.safe_error(error)
+    error.original = TimeoutError(TOKEN)
+    assert "вовремя" in mb.safe_error(error)
+    assert mb._retry_delay(10000, error) == mb.MAX_RESTART_BACKOFF
+    assert mb._retry_delay(1, TelegramRetryAfter(method=None, message="wait", retry_after=120)) >= 120

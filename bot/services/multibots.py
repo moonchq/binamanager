@@ -26,11 +26,14 @@ import asyncio
 import contextlib
 import logging
 import re
+import socket
+import ssl
 import time
 from dataclasses import dataclass
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
+from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.exceptions import (
     TelegramAPIError,
     TelegramConflictError,
@@ -40,6 +43,7 @@ from aiogram.exceptions import (
     TelegramServerError,
     TelegramUnauthorizedError,
 )
+from aiogram.methods import GetUpdates
 
 from .. import texts
 from ..telegram_gateway import AiogramGateway, RateLimitMiddleware
@@ -51,6 +55,7 @@ MAX_RUNNING_DEFAULT = 50
 MAX_RESTART_BACKOFF = 60.0
 INITIAL_RESTART_BACKOFF = 1.0
 POLLING_TIMEOUT = 10
+POLLING_REQUEST_TIMEOUT = POLLING_TIMEOUT + 20
 MAX_CONCURRENT_UPDATES = 100
 # Короткий сбой Telegram (обычно 5xx длиной в несколько секунд) не должен
 # выглядеть как «бот перезапускается»: владелец получает уведомление только
@@ -58,8 +63,49 @@ MAX_CONCURRENT_UPDATES = 100
 TRANSIENT_ALERT_AFTER = 30.0
 
 
+class PersonalBotSession(AiohttpSession):
+    """Отдельное соединение для опроса. Сброс DNS и пула не прерывает отправку сообщений."""
+
+    def __init__(self, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self.polling = AiohttpSession(limit=1, **kwargs)
+
+    async def make_request(self, bot, method, timeout=None):
+        if not isinstance(method, GetUpdates):
+            return await super().make_request(bot, method, timeout=timeout)
+        try:
+            return await self.polling.make_request(bot, method, timeout=timeout)
+        except (TelegramNetworkError, OSError):
+            # aiogram создаст новый коннектор до повтора в RateLimitMiddleware.
+            await self.polling.close()
+            raise
+
+    async def close(self) -> None:
+        try:
+            await self.polling.close()
+        finally:
+            await super().close()
+
+
+def _retry_delay(attempt: int, error: Exception) -> float:
+    if isinstance(error, TelegramRetryAfter):
+        return max(1.0, float(error.retry_after) + 1.0)
+    # Ограничиваем степень до вычисления, даже если сеть недоступна сутками.
+    return min(MAX_RESTART_BACKOFF, INITIAL_RESTART_BACKOFF * 2 ** min(attempt - 1, 30))
+
+
 def safe_error(exc: object) -> str:
     """Человекочитаемая ошибка без токенов и секретов (для логов/БД/чата)."""
+    if isinstance(exc, (TelegramNetworkError, OSError)):
+        cause = getattr(exc, "original", None) or exc
+        reason = getattr(cause, "os_error", cause)
+        if isinstance(reason, TimeoutError) or "Request timeout error" in str(exc):
+            return "Telegram не ответил вовремя"
+        if isinstance(reason, socket.gaierror):
+            return "не удалось определить адрес Telegram (DNS)"
+        if isinstance(reason, ssl.SSLError):
+            return "не удалось установить защищённое соединение с Telegram"
+        return "ошибка соединения с Telegram"
     text = type(exc).__name__
     if isinstance(exc, str):
         text = exc
@@ -172,7 +218,7 @@ class MultiBotManager:
                 )
                 return False
 
-            bot = Bot(token, default=DefaultBotProperties(parse_mode="HTML"))
+            bot = Bot(token, session=PersonalBotSession(), default=DefaultBotProperties(parse_mode="HTML"))
             bot.session.middleware(RateLimitMiddleware(self.api_rps))
             try:
                 me = await bot.get_me()
@@ -331,14 +377,12 @@ class MultiBotManager:
                     OSError,
                 ) as e:
                     attempt += 1
+                    delay = _retry_delay(attempt, e)
                     if isinstance(e, TelegramRetryAfter):
-                        delay = min(MAX_RESTART_BACKOFF, max(1.0, float(e.retry_after) + 1.0))
                         err = f"{texts.MB_RT_WAIT_PREFIX}{e.retry_after}{texts.MB_RT_WAIT_SUFFIX}"
                     elif isinstance(e, TelegramConflictError):
-                        delay = min(MAX_RESTART_BACKOFF, INITIAL_RESTART_BACKOFF * (2 ** (attempt - 1)))
                         err = texts.MB_RT_CONFLICT
                     else:
-                        delay = min(MAX_RESTART_BACKOFF, INITIAL_RESTART_BACKOFF * (2 ** (attempt - 1)))
                         err = safe_error(e)
                     log.warning(
                         "Персональный бот %s (@%s): временный сбой (%s), перезапуск через %.0f с (попытка %s)",
@@ -412,22 +456,18 @@ class MultiBotManager:
                         offset=offset,
                         timeout=POLLING_TIMEOUT,
                         allowed_updates=allowed,
-                        request_timeout=POLLING_TIMEOUT + 5,
+                        request_timeout=POLLING_REQUEST_TIMEOUT,
                     )
                 except (TimeoutError, TelegramRetryAfter, TelegramNetworkError, TelegramServerError, OSError) as e:
                     now = time.monotonic()
                     if outage_started is None:
                         outage_started = now
                     if isinstance(e, TelegramRetryAfter):
-                        delay = min(MAX_RESTART_BACKOFF, max(1.0, float(e.retry_after) + 1.0))
                         err = f"{texts.MB_RT_WAIT_PREFIX}{e.retry_after}{texts.MB_RT_WAIT_SUFFIX}"
                     else:
                         transient_failures += 1
-                        delay = min(
-                            MAX_RESTART_BACKOFF,
-                            INITIAL_RESTART_BACKOFF * (2 ** (transient_failures - 1)),
-                        )
                         err = safe_error(e)
+                    delay = _retry_delay(transient_failures, e)
                     log.warning(
                         "Персональный бот %s (@%s): временный сбой опроса (%s), повтор через %.0f с",
                         bot_id,
