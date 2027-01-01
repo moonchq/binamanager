@@ -24,6 +24,7 @@ from .database import create_engine, make_sessionmaker, optimize
 from .handlers import (
     admin_menu,
     captcha,
+    chat_management,
     commands,
     group,
     inline,
@@ -118,6 +119,7 @@ def _module_routers():
         owner_panel.router,
         multibots.router,
         commands.router,
+        chat_management.router,
         group.router,
         private.router,
         punishment_panel.router,

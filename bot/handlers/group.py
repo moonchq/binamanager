@@ -153,6 +153,7 @@ async def group_message(message: Message, app: AppContext) -> None:
         _user_name(message),
         username=message.from_user.username,
         is_bot=message.from_user.is_bot,
+        wrote=True,
     )
     await app.repo.note_activity(message.chat.id, message.from_user.id)
     if message.content_type not in CHECKED:

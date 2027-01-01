@@ -70,7 +70,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
     CommandSpec("start", ("старт", "начать", "begin"), "Главное меню", "private", category="account"),
     CommandSpec(
         "help",
-        ("справка", "помощь", "хелп", "команды", "h", "commands"),
+        ("справка", "помощь", "хелп", "команды", "h", "commands", "подробнее"),
         "Справка и поиск по командам",
         "all",
         category="account",
@@ -325,7 +325,22 @@ COMMANDS: tuple[CommandSpec, ...] = (
         "group",
         category="automation",
     ),
-    CommandSpec("rules", ("правила", "устав"), "Показать условия участия в группе", "group", category="automation"),
+    CommandSpec(
+        "rules", ("правила", "устав", "+правила"), "Показать или задать правила", "group", category="automation"
+    ),
+    CommandSpec("clear_rules", ("-правила",), "Удалить правила", "group", category="automation"),
+    CommandSpec("pin", ("закрепить", "закреп", "пин"), "Закрепить сообщение", "group", category="moderation"),
+    CommandSpec("unpin", ("открепить", "анпин"), "Открепить сообщение", "group", category="moderation"),
+    CommandSpec("kick_inactive", ("кик неактив",), "Исключить давно не писавших", "group", category="moderation"),
+    CommandSpec("kick_active", ("кик актив",), "Исключить недавно писавших", "group", category="moderation"),
+    CommandSpec("kick_new", ("кик новичков",), "Исключить недавно вступивших", "group", category="moderation"),
+    CommandSpec(
+        "kick_deleted",
+        ("кик удалённых", "кик удаленных"),
+        "Проверить доступность чистки удалённых аккаунтов",
+        "group",
+        category="moderation",
+    ),
     CommandSpec("menu", ("меню", "главное", "home"), "Главное меню", "private", category="account"),
     CommandSpec("balance", ("баланс", "люна", "bal"), "Баланс Luna", "private", category="account"),
     CommandSpec("id", ("ид", "айди", "userid"), "Показать ID", "all", category="account"),
@@ -445,6 +460,11 @@ def example(spec: CommandSpec) -> str:
         "help": " мут",
         "rights": " бан",
         "all": " Встреча в 19:00",
+        "rules": " Уважайте других участников.",
+        "pin": " 123",
+        "kick_inactive": " 2д",
+        "kick_active": " 1м",
+        "kick_new": " 1ч",
     }
     return "/" + spec.name + sample.get(spec.name, "")
 

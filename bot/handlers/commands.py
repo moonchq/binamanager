@@ -13,6 +13,7 @@ from ..rich import esc
 from ..services.moderation import MOD_ACTIONS
 from ..services.ranks import TITLES
 from ..telegram_gateway import ChatUnavailable
+from .chat_management import CHAT_COMMANDS, manage_chat
 from .common import can_configure, owns_group
 
 router = Router(name="commands")
@@ -91,7 +92,11 @@ async def normalize(handler, event: TelegramObject, data):
         if (
             not prefix
             and not hint
-            and (name not in BARE or word in commands.EXPLICIT_ONLY or (name == "settings" and tail))
+            and (
+                (name not in BARE and name not in CHAT_COMMANDS and not (word == "подробнее" and tail))
+                or word in commands.EXPLICIT_ONLY
+                or (name == "settings" and tail)
+            )
         ):
             return await group_message(event, app)
     if name == "all" and word in commands.ALL_OPTOUT_ALIASES:
@@ -104,7 +109,13 @@ async def normalize(handler, event: TelegramObject, data):
         from .private import cancel
 
         return await cancel(event, app, data["state"])
-    if not prefix and not hint:
+    if not private and not hint and word == "подробнее" and tail.casefold().startswith("пк "):
+        from .perms import permission_detail
+
+        return await permission_detail(event, app, tail.split()[1:])
+    if not private and not hint and event.text and name in CHAT_COMMANDS:
+        return await manage_chat(event, app, data["bot"], name, tail)
+    if not prefix and not hint and not (name == "help" and word == "подробнее" and tail):
         if (
             not private
             and name in MOD_ACTIONS
@@ -141,7 +152,7 @@ async def show_id(message: Message, app: AppContext):
         )
 
 
-@router.message(F.chat.type.in_({"group", "supergroup"}), Command("info", "trustlist", "stopall", "rules", *PANELS))
+@router.message(F.chat.type.in_({"group", "supergroup"}), Command("info", "trustlist", "stopall", *PANELS))
 async def shortcut(message: Message, app: AppContext, command):
     gid = message.chat.id
     actor = message.from_user
@@ -153,14 +164,6 @@ async def shortcut(message: Message, app: AppContext, command):
         if await app.ranks.allowed(gid, actor.id, "all") or app.mentions.initiator(gid) == actor.id:
             stopped = app.mentions.stop(gid)
             await app.gw.send_ephemeral(gid, actor.id, "Останавливаю призыв." if stopped else "Нет активного призыва.")
-        return
-    if name == "rules":
-        await app.gw.send_ephemeral(
-            gid,
-            actor.id,
-            "Условия участия доступны в личке.",
-            kb.start_link(app.bot_username, f"sub_{gid}", "Правила группы"),
-        )
         return
     if name in PANELS:
         if await can_configure(app, gid, actor.id):

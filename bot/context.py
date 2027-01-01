@@ -59,6 +59,9 @@ class AppContext:
     speech: SpeechToText | None = None  # расшифровка голосовых; None — нет ключа STT_API_KEY
     vision: VisionModerator | None = None  # проверка картинок и видео на 18+; None — нет ключа OPENAI_API_KEY
     confirmations: TTLCache[str] = field(default_factory=lambda: TTLCache(max_size=5000))
+    cleanup_plans: TTLCache[tuple[int, int, str, int, tuple[int, ...]]] = field(
+        default_factory=lambda: TTLCache(max_size=1000)
+    )
     member_actions: TTLCache[tuple] = field(default_factory=lambda: TTLCache(max_size=5000))
     updates: TTLCache[bool] = field(default_factory=TTLCache)
     started: float = field(default_factory=time.monotonic)  # для «пинг»: сколько работаю

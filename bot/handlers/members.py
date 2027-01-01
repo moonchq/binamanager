@@ -107,7 +107,8 @@ async def _track_ban(app: AppContext, event: ChatMemberUpdated) -> None:
     попадают в списки, снятие (в том числе вручную) — убирает."""
     new, old = event.new_chat_member, event.old_chat_member
     user = new.user
-    if new.status in ("member", "administrator", "creator", "restricted"):
+    new_info, old_info = member_info_from(new), member_info_from(old)
+    if new_info.is_member:
         # Пополняем базу для /all: chat_member приходит и для тех, кто ещё
         # ничего не писал (бот должен быть администратором группы).
         await app.repo.remember_username(user.username, user.id)
@@ -117,8 +118,9 @@ async def _track_ban(app: AppContext, event: ChatMemberUpdated) -> None:
             user.full_name or (f"@{user.username}" if user.username else str(user.id)),
             username=user.username,
             is_bot=user.is_bot,
+            joined_at=int(event.date.timestamp()) if not old_info.is_member else None,
         )
-    if new.status in ("left", "kicked"):
+    if not new_info.is_member:
         await app.repo.forget_member(event.chat.id, user.id)  # для /all
     if new.status == "kicked":
         until = getattr(new, "until_date", None)

@@ -21,17 +21,28 @@
 - [`captcha_answer`](../bot/handlers/captcha.py#L19) `router.callback_query(F.data.startswith('cap:'))`
   → `app.captcha.answer`, `app.captcha.issue`, `app.guard.captcha_solved`, `app.gw.edit_message`, `app.repo.get_flood_state`, `app.repo.get_group`
 
+## [bot/handlers/chat_management.py](../bot/handlers/chat_management.py)
+
+- [`manage_chat`](../bot/handlers/chat_management.py#L29)
+  → `_pin`, `_preview`, `app.gw.send_ephemeral`, `app.gw.send_message`, `app.ranks.allowed`, `app.repo.get_group`, `app.repo.update_group`, `kb.start_link`, `owns_group`
+- [`_pin`](../bot/handlers/chat_management.py#L68)
+  → `app.gw.send_message`
+- [`_preview`](../bot/handlers/chat_management.py#L95)
+  → `_bot_allowed`, `app.cleanup_plans.set`, `app.gw.list_admins`, `app.gw.send_ephemeral`, `app.repo.cleanup_candidates`, `app.repo.list_ranks`, `app.repo.now`, `app.repo.trusted_ids`, `kb._btn`, `kb._kb`
+- [`confirm_cleanup`](../bot/handlers/chat_management.py#L156) `router.callback_query(F.data.regexp('^cleanup:[A-Za-z0-9_-]{12}:(yes|no)$'))`
+  → `_bot_allowed`, `_journal`, `app.cleanup_plans.get`, `app.cleanup_plans.pop`, `app.confirmations.get`, `app.confirmations.pop`, `app.confirmations.set`, `app.gw.edit_message`, `app.ranks.allowed`, `app.repo.cleanup_candidates`, `app.repo.forget_member`, `app.repo.get_group`, `app.repo.get_rank`, `app.repo.now`, `app.repo.trusted_ids`, `callback.answer`, `callback.data.split`, `callback.message.model_copy`, `owns_group`
+
 ## [bot/handlers/commands.py](../bot/handlers/commands.py)
 
-- [`normalize`](../bot/handlers/commands.py#L30)
+- [`normalize`](../bot/handlers/commands.py#L31)
   → `_welcome`, `app.gw.send_message`, `app.repo.get_group`, `owns_group`
-- [`show_id`](../bot/handlers/commands.py#L137) `router.message(Command('id'))`
+- [`show_id`](../bot/handlers/commands.py#L144) `router.message(Command('id'))`
   → `app.gw.send_message`
-- [`shortcut`](../bot/handlers/commands.py#L145) `router.message(F.chat.type.in_({'group', 'supergroup'}), Command('info', 'trustlist', 'stopall', 'rules', *PANELS))`
-  → `app.gw.send_ephemeral`, `app.member_actions.set`, `app.mentions.initiator`, `app.mentions.stop`, `app.ranks.allowed`, `app.ranks.of`, `app.ranks.required`, `app.repo.active_warns`, `app.repo.get_group`, `app.repo.now`, `app.repo.trusted_ids`, `can_act_on`, `can_configure`, `kb._btn`, `kb._kb`, `kb.start_link`, `owns_group`
-- [`check_subscription`](../bot/handlers/commands.py#L205) `router.callback_query(F.data == 'sub:check')`
+- [`shortcut`](../bot/handlers/commands.py#L152) `router.message(F.chat.type.in_({'group', 'supergroup'}), Command('info', 'trustlist', 'stopall', *PANELS))`
+  → `app.gw.send_ephemeral`, `app.member_actions.set`, `app.mentions.initiator`, `app.mentions.stop`, `app.ranks.allowed`, `app.ranks.of`, `app.ranks.required`, `app.repo.active_warns`, `app.repo.get_group`, `app.repo.now`, `app.repo.trusted_ids`, `can_act_on`, `can_configure`, `kb._btn`, `kb._kb`, `owns_group`
+- [`check_subscription`](../bot/handlers/commands.py#L204) `router.callback_query(F.data == 'sub:check')`
   → `app.gw.get_member`, `app.repo.get_group`, `app.repo.list_resources`, `app.subs.invalidate`, `owns_group`
-- [`member_action`](../bot/handlers/commands.py#L236) `router.callback_query(F.data.startswith('member:'))`
+- [`member_action`](../bot/handlers/commands.py#L235) `router.callback_query(F.data.startswith('member:'))`
   → `app.gw.edit_message`, `app.gw.send_ephemeral`, `app.member_actions.get`, `app.member_actions.pop`, `app.member_actions.set`, `app.ranks.of`, `app.ranks.required`, `app.repo.get_group`, `can_act_on`, `kb._btn`, `kb._kb`, `owns_group`
 
 ## [bot/handlers/common.py](../bot/handlers/common.py)
@@ -65,7 +76,7 @@
   → `app.gw.send_message`, `texts.help_group`
 - [`group_message`](../bot/handlers/group.py#L135) `router.message()`
   → `_transcribe`, `_user_name`, `_voice_tasks.add`, `app.guard.handle`, `app.repo.get_group`, `app.repo.migrate_group`, `app.repo.note_activity`, `app.repo.note_member`, `app.repo.remember_username`, `owns_group`
-- [`_transcribe`](../bot/handlers/group.py#L189)
+- [`_transcribe`](../bot/handlers/group.py#L190)
   → `app.speech.busy`, `app.speech.fits`, `app.speech.transcribe`, `message.bot.download`, `message.bot.send_message`, `texts.voice_text`
 
 ## [bot/handlers/inline.py](../bot/handlers/inline.py)

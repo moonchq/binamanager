@@ -70,6 +70,21 @@ def _key_of(words: list[str]) -> str | None:
     return PERM_OF_ACTION.get(action) if action else None
 
 
+async def permission_detail(message: Message, app: AppContext, words: list[str]) -> None:
+    actor = message.from_user
+    if not actor:
+        return
+    key = _key_of([word.casefold().replace("ё", "е") for word in words])
+    if key is None:
+        await app.gw.send_ephemeral(message.chat.id, actor.id, texts.PERMS_UNKNOWN)
+        return
+    overrides = await app.ranks.overrides(message.chat.id)
+    title = PERMS[key][1]
+    await app.gw.send_ephemeral(
+        message.chat.id, actor.id, texts.perms_line(title, overrides.get(key, default_of(key)), key in overrides)
+    )
+
+
 @router.message(PermsFilter())
 async def perms_command(message: Message, app: AppContext, args: list[str]) -> None:
     if message.from_user is None:
@@ -186,10 +201,10 @@ async def reset_permissions(cb, app: AppContext):
 
 
 PERMISSION_SECTIONS = {
-    "mod": ("Модерация", ("mute", "ban", "kick", "del", "warn", "amnesty")),
+    "mod": ("Модерация", ("mute", "ban", "kick", "del", "warn", "amnesty", "kick_inactive", "kick_active", "kick_new")),
     "team": ("Участники и ранги", ("trust", "promote", "add")),
     "lists": ("Списки", ("mutelist", "banlist", "warnlist")),
-    "group": ("Управление и призывы", ("all", "status", "settings", "perms")),
+    "group": ("Управление и призывы", ("all", "status", "settings", "perms", "pin", "rules")),
 }
 
 

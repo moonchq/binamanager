@@ -52,6 +52,7 @@ LEARN_CACHE = 300
 SEEN_EVERY = 3600  # «писал в группе» записывается в БД не чаще раза в час на человека
 MENTION_OPTOUT_TTL = 6 * 3600  # отказ от /all действует 6 часов
 GROUP_FIELDS = {
+    "rules_text",
     "title",
     "invite_link",
     "perms",
@@ -955,17 +956,28 @@ class Repository:
 
     # ---------- база участников (для /all) ----------
     async def note_member(
-        self, group_id: int, user_id: int, name: str, username: str | None = None, is_bot: bool = False
+        self,
+        group_id: int,
+        user_id: int,
+        name: str,
+        username: str | None = None,
+        is_bot: bool = False,
+        *,
+        wrote: bool = False,
+        joined_at: int | None = None,
     ) -> None:
         """Запомнить участника (писал, вступил, повышён). В БД — не чаще раза
         в SEEN_EVERY на человека; username храним без @ в нижнем регистре."""
         now = self.now()
         key = (group_id, user_id)
-        if now - self._seen.get(key, -SEEN_EVERY) < SEEN_EVERY:
+        if wrote:
+            self._last_seen_mem[key] = now
+        if wrote and now - self._seen.get(key, -SEEN_EVERY) < SEEN_EVERY:
             return
         if len(self._seen) > 200_000:
             self._seen.clear()
-        self._seen[key] = now
+        if wrote:
+            self._seen[key] = now
         uname = (username or "").lstrip("@").lower()[:64] or None
         async with self._sm() as s, s.begin():
             row = await s.get(GroupMember, key)
@@ -979,11 +991,17 @@ class Repository:
                         is_bot=bool(is_bot),
                         first_seen=now,
                         last_seen=now,
+                        joined_at=joined_at,
+                        last_message_at=now if wrote else None,
                     )
                 )
             else:
                 row.name, row.last_seen = name[:128], now
                 row.username, row.is_bot = uname, bool(is_bot)
+                if wrote:
+                    row.last_message_at = now
+                if joined_at is not None:
+                    row.joined_at = joined_at
                 if not row.first_seen:
                     row.first_seen = now
 
@@ -1067,8 +1085,38 @@ class Repository:
 
     async def forget_member(self, group_id: int, user_id: int) -> None:
         self._seen.pop((group_id, user_id), None)
+        self._last_seen_mem.pop((group_id, user_id), None)
         async with self._sm() as s, s.begin():
             await s.execute(delete(GroupMember).where(GroupMember.group_id == group_id, GroupMember.user_id == user_id))
+
+    async def cleanup_candidates(
+        self, group_id: int, mode: str, cutoff: int, limit: int, targets: tuple[int, ...] = ()
+    ) -> list[tuple[int, str]]:
+        member = GroupMember
+        query = select(member).where(member.group_id == group_id, member.is_bot.is_(False))
+        if targets:
+            query = query.where(member.user_id.in_(targets))
+        if mode == "new":
+            query = query.where(member.joined_at >= cutoff).order_by(member.joined_at.desc())
+        elif mode == "active":
+            query = query.where(member.last_message_at >= cutoff - SEEN_EVERY).order_by(member.last_message_at.desc())
+        else:
+            query = query.where(
+                member.last_message_at <= cutoff, or_(member.joined_at.is_(None), member.joined_at <= cutoff)
+            ).order_by(member.last_message_at)
+        async with self._sm() as s:
+            rows = await s.scalars(query.order_by(member.user_id).limit(limit * 4))
+            found = []
+            for row in rows:
+                memory_seen = self._last_seen_mem.get((group_id, row.user_id))
+                seen = max(row.last_message_at or 0, memory_seen or 0)
+                if mode == "inactive" and memory_seen is None:
+                    # После перезапуска точное время последнего сообщения может быть на час позже записи.
+                    seen += SEEN_EVERY
+                if (mode == "active" and seen < cutoff) or (mode == "inactive" and seen > cutoff):
+                    continue
+                found.append((row.user_id, row.name))
+            return found[:limit]
 
     async def recent_members(self, group_id: int, since: int, limit: int) -> list[tuple[int, str]]:
         """(id, имя) писавших с момента since, недавние первыми (совместимость)."""

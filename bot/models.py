@@ -44,6 +44,7 @@ class Group(Base):
     # Журнал действий: чат или канал, куда бот пишет о модерации.
     log_chat_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     # Постоянная ссылка-приглашение, которую бот создал для команды «ссылка».
+    rules_text: Mapped[str | None] = mapped_column(Text)
     invite_link: Mapped[str | None] = mapped_column(String(128), nullable=True)
     # Свои права группы («доступ бан 5»): JSON {ключ: ранг}. Пусто — по умолчанию (REQUIRED).
     perms: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -240,6 +241,8 @@ class GroupMember(Base):
     is_bot: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     first_seen: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     last_seen: Mapped[int] = mapped_column(BigInteger, default=0)
+    joined_at: Mapped[int | None] = mapped_column(BigInteger)
+    last_message_at: Mapped[int | None] = mapped_column(BigInteger)
 
 
 class UserActivity(Base):
