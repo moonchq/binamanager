@@ -28,9 +28,19 @@ def _pattern(words: str) -> re.Pattern:
     return re.compile(r"(?<!\w)(?:" + words + r")")
 
 
+ACCESS = _pattern(
+    r"чтобы (?:писать|войти|продолжить|отправлять|получить доступ)|обязательн|проверк[аиу] подписки|"
+    r"для (?:входа|продолжения|отправки)|проверить подписку|я подписал|я підписа|i.ve joined|обов.язков|щоб (?:писати|увійти|продовжити)|"
+    r"для доступу|перевірити підписку|to (?:continue|access|unlock|chat|post)|required|verify|alerts"
+)
+
 SIGNALS = {
     "subscribe": _pattern(
         r"подпиш(?:ись|итесь)|подписывай|вступай|підпиш|підписуй|приєднуй|join\b|subscribe\b|follow\b"
+    ),
+    "channel_pitch": _pattern(
+        r"(?:подпишись|подпишитесь|подписывай(?:ся|тесь)|підпишись|підпишіться|підписуй(?:ся|тесь))"
+        r"\s+на\s+(?:наш|мой|мій)\s+канал\b|(?:join|follow|subscribe to)\s+(?:my|our)\s+channel\b"
     ),
     "visit": _pattern(
         r"переходьте|переходи(?:те)?\b|перейди|заходи|запускай|запусти|жми|кликай|тисни|переходь|перейд[іи]|visit\b|click\b|launch\b|try\b"
@@ -138,11 +148,16 @@ def _evaluate(raw, button, urls, context, level, observe):
     income = "income" in s and "easy" in s and ("money" in s or action)
     promo = "partner" in s and (project or offer or "signup" in s)
     sales = "sale" in s and ("product" in s or "partner" in s or "money" in s)
-    pitch = project and (
-        ("subscribe" in s and (offer or "praise" in s or "urgent" in s))
-        or ("recommend" in s and "visit" in s and telegram)
+    # Одной ссылки или просьбы подписаться недостаточно. Учитываем и кнопки проверки доступа.
+    pitch = (
+        (telegram and "channel_pitch" in s)
+        or project
+        and (
+            ("subscribe" in s and (offer or "praise" in s or "urgent" in s))
+            or ("recommend" in s and "visit" in s and telegram)
+        )
     )
-    gambling = casino and (action or ("praise" in s and reward))
+    gambling = casino and (action or (reward and bool(s & {"praise", "exchange"})))
     giveaway = "giveaway" in s and reward and (project or "exchange" in s or action)
     disclosure = "disclosure" in s and ("erid" in s or action and (reward or project))
     intent = (
@@ -196,6 +211,8 @@ def _evaluate(raw, button, urls, context, level, observe):
         reasons.append("цитата или выдача поиска")
     if not mixed_ok:
         reasons.append("смешанное сообщение без явной интеграции")
+    if intent and score < threshold:
+        reasons.append(f"ниже порога {threshold}")
     if not intent:
         reasons.append("нет рекламного намерения")
     return Decision(delete, score, reasons, matched, ("observe" if observe else "delete") if delete else "keep")
@@ -205,9 +222,13 @@ def classify(message: Message, level: int = 0, observe: bool = False) -> Decisio
     if not message.from_user or not message.from_user.is_bot or message.sender_chat:
         return Decision(False, 0, [], [], "keep")
     raw = "\n".join(filter(None, (message.text, message.caption)))
-    context = _signals(_clean(raw)) & {"warning", "game", "service", "info", "support"}
+    cleaned = _clean(raw)
+    context = _signals(cleaned) & {"warning", "game", "service", "info", "support"}
     if message.reply_to_message and (message.reply_to_message.text or "").startswith("/"):
         context.add("command")
+    buttons = _buttons(message.reply_markup)
+    if ACCESS.search(cleaned) or any(ACCESS.search(_clean(b.text)) for b in buttons):
+        context.add("service")
     urls = []
     for body, entities in ((message.text, message.entities), (message.caption, message.caption_entities)):
         for entity in entities or ():
@@ -218,7 +239,7 @@ def classify(message: Message, level: int = 0, observe: bool = False) -> Decisio
     # Не объединяем призыв одной кнопки с адресом другой. Ограничиваем расстояние
     # между признаками в длинных постах, сохраняя перекрытие на границах.
     results = [_evaluate(raw[i : i + 480], "", urls, context, level, observe) for i in range(0, max(1, len(raw)), 320)]
-    for b in _buttons(message.reply_markup):
+    for b in buttons:
         url = b.url or (b.login_url and b.login_url.url) or (b.web_app and b.web_app.url)
         results.append(_evaluate(raw[-480:], b.text, urls + ([url] if url else []), context, level, observe))
     return max(results, key=lambda r: (r.is_ad, r.score))

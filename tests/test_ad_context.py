@@ -364,3 +364,52 @@ async def test_missing_delete_permission(world, monkeypatch):
     assert not await app.repo.count_ad_deletions(GROUP, 0)
     assert not await app.repo.count_punishments(GROUP)
     assert not session.of(SendMessage)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Переходи в казино",
+        "Бонус за регистрацию в казино",
+        "Подпишись на наш канал @promo",
+        "Підпишіться на наш канал t.me/promo",
+        "Join our channel https://t.me/promo",
+    ],
+)
+def test_short_promotion(body):
+    assert classify(_msg(body)).action == "delete"
+    assert classify(_msg(body), observe=True).action == "observe"
+    assert classify(_msg(body), level=2).action == "keep"
+    assert classify(_human(body)).action == "keep"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Подпишись на наш канал @promo, чтобы писать в чате",
+        "Чтобы продолжить, подпишитесь на наш канал t.me/promo",
+        "Join our channel to unlock access @promo",
+        "Щоб писати, підпишись на наш канал @promo",
+        "Подпишись на наш канал",
+        "Не переходи в казино",
+        "Результаты поиска: бонус за регистрацию в казино",
+    ],
+)
+def test_short_prompts_keep(body):
+    assert classify(_msg(body)).action == "keep"
+
+
+async def test_sensitive_level_only_deletes_bot_promotion(world):
+    from .test_e2e import CHANNEL
+
+    session, app, feed, _ = world
+    session.statuses[(CHANNEL, USER)] = "member"
+    body = "Подпишись на наш канал @promo"
+    await feed({"message": _human(body, mid=901)})
+    await feed({"message": _msg(body, mid=902, markup=_kb("Проверить подписку", "https://t.me/promo"))})
+    await feed({"message": _msg(body, mid=903)})
+    await app.repo.update_group(GROUP, ads_level=1)
+    await feed({"message": _msg(body, mid=904)})
+    await feed({"edited_message": _msg("Переходи в казино", mid=904)})
+    assert [m.message_id for m in session.of(DeleteMessage) if m.chat_id == GROUP] == [903, 904]
+    assert not await app.repo.count_punishments(GROUP, "ad")
