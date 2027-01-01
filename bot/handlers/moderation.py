@@ -96,10 +96,20 @@ async def bot_ads(handler, event: TelegramObject, data):
             if not success:
                 log.warning("Антиреклама: не удалось удалить %s/%s", gid, event.message_id)
         app.ads.record(event, f"{result.score}/100 · {outcome}")
-        if group.ads_observe or result.score >= SUSPICIOUS:
+        if group.ads_observe or result.suspicious or result.score >= SUSPICIOUS:
             log.info("Антиреклама %s/%s %s score=%s %s", gid, event.message_id, outcome, result.score, result.reasons)
         if success:
             await app.repo.record_ad_deletion(gid)
+            if result.targets:
+                await app.repo.add_ad_marks(gid, sender, result.targets)
+            if group.log_chat_id and group.log_chat_id != gid:
+                await app.journal.write(
+                    gid,
+                    f"Удалена реклама бота <code>{sender}</code> · сообщение №{event.message_id}",
+                    kb.not_ad(gid, sender),
+                )
+        elif result.suspicious and group.log_chat_id and group.log_chat_id != gid:
+            await app.journal.write(gid, f"Антиреклама · подозрительно. Сообщение №{event.message_id} оставлено.")
     except Exception as exc:  # noqa: BLE001 — отказ классификатора всегда оставляет сообщение
         log.warning("Антиреклама %s/%s: %s", gid, event.message_id, type(exc).__name__)
 

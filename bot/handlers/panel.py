@@ -17,7 +17,16 @@ from ..context import AppContext
 from ..services.adconfig import THRESHOLDS
 from ..services.permissions import missing_group_rights
 from ..services.ranks import TITLES
-from .common import admin_groups, can_configure, connect_group, is_group_owner, menu, render_status, require_group
+from .common import (
+    admin_groups,
+    can_configure,
+    connect_group,
+    is_group_owner,
+    menu,
+    owns_group,
+    render_status,
+    require_group,
+)
 from .private import PICKER_STATES, PanelInput, validate_captcha, validate_mute
 from .punishment_panel import overview as punishment_overview
 
@@ -131,6 +140,10 @@ async def not_an_ad(cb: CallbackQuery, app: AppContext) -> None:
         gid, bot_id = int(gid_s), int(bot_s)
     except ValueError:
         await cb.answer()
+        return
+    group = await app.repo.get_group(gid)
+    if not group or not owns_group(app, group) or group.log_chat_id != cb.message.chat.id or bot_id <= 0:
+        await cb.answer("Запись журнала устарела.", show_alert=True)
         return
     if not await app.ranks.allowed(gid, cb.from_user.id, "trust"):
         await cb.answer(texts.NOT_AD_DENIED, show_alert=True)

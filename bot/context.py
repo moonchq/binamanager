@@ -71,7 +71,7 @@ class AppContext:
         if self.reports is None:
             self.reports = Reports()
         if self.ads is None:
-            self.ads = AdFilter()
+            self.ads = AdFilter(self.repo)
         if self.punishments is None:
             self.punishments = PunishmentEngine(self.repo, self.gw, self.perms)
         if self.mentions is None:
@@ -112,7 +112,7 @@ def build_context(
         flood=flood,
         captcha=captcha,
         guard=guard,
-        ads=AdFilter(),
+        ads=AdFilter(repo),
         vision=vision,
         dev_id=dev_id,
     )

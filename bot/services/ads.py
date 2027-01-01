@@ -11,104 +11,52 @@ from urllib.parse import urlparse
 
 from aiogram.types import InlineKeyboardMarkup, Message
 
-# Частые слова рекламы (корни после нормализации: нижний регистр, ё → е).
-# Ищутся с начала слова: «акци» не находится в «реакция».
-KEYWORDS: tuple[str, ...] = (
-    # азарт
-    "казино",
-    "casino",
-    "ставк",
-    "букмекер",
-    "слот",
-    "джекпот",
-    "jackpot",
-    "фриспин",
-    "рулетк",
-    "betting",
-    # деньги и крипта
-    "заработ",
-    "доход",
-    "пассивн",
-    "инвест",
-    "трейд",
-    "крипт",
-    "crypto",
-    "usdt",
-    "airdrop",
-    "биткоин",
-    "bitcoin",
-    "без вложений",
-    "earn",
-    # транслит и бренды казино/букмекеров
-    "kazino",
-    "stavk",
-    "zarabot",
-    "kripto",
-    "promokod",
-    "podpish",
-    "skidk",
-    "bukmeker",
-    "dzhekpot",
-    "1xbet",
-    "1win",
-    "pinup",
-    "pin-up",
-    "melbet",
-    "mostbet",
-    "азино",
-    # промо
-    "реклам",
-    "спонсор",
-    "sponsor",
-    "партнер",
-    "промокод",
-    "promo",
-    "скидк",
-    "discount",
-    "акци",
-    "распродаж",
-    "sale",
-    "бесплатн",
-    "free",
-    "бонус",
-    "bonus",
-    "розыгрыш",
-    "giveaway",
-    # призыв
-    "подпишис",
-    "подписывайс",
-    "подписат",
-    "subscribe",
-    "переходи",
-    "перейди",
-    "заходи",
-    "вступай",
-    "присоединяйс",
-    "join now",
-    "успей",
-    "только сегодня",
-    "по ссылке",
-    "лучший канал",
-    "наш канал",
-    "в нашем канале",
-    "наш бот",
-    "новый канал",
-    # прочее
-    "знакомств",
-    "интим",
-    "эскорт",
-    "onlyfans",
-    "18+",
-    "накрутк",
-    "работа на дому",
-    "удаленная работа",
+# Категории не пересекаются. У корней перечислены окончания, произвольных
+# продолжений нет. Числовой суффикс — часть того же слова, например «бонус100».
+_CATEGORIES = {
+    "gambling": (
+        r"каз[иі]но|бездеп(?:озитный|озитний)?|став(?:ка|ки|ку|ок|ками)|букмекер(?:а|ы|ов|ів)?|слот(?:а|ы|и|ов|ах|ів)?|"
+        r"джекпот(?:а|ы)?|фр[иі]сп[иі]н(?:ы|и|ов|ів)?|рулетк[аиу]|фрибет(?:ы|ов)?|"
+        r"casino|kazino|jackpot|slots?|betting|sportsbook|free spins?|poker|bukmeker|dzhekpot|"
+        r"1xbet|1win|pin-?up|melbet|mostbet|азино|bet365|ставь на спорт|делай ставки"
+    ),
+    "money": (
+        r"заработ(?:ок|ка|ать|ай|айте)|зарабатывай(?:те)?|зароб(?:іток|ляй|ляйте|ити)|"
+        r"доход(?:а|ы|ов)?|прибыль|прибуток|инвестици[ияю]|трейдинг|крипт[ауы]|криптовалют[ауы]|"
+        r"депозит(?:а|у|ы|ов)?|биткоин(?:а|ы|ов)?|деньги|гроші|рублей|рубля|гривен|грн|"
+        r"подработка|підробіток|ежедневные выплаты|оплата щодня|daily payouts|без вложений|без вкладень|работа на дому|удаленная работа|crypto|usdt|btc|ton|bitcoin|"
+        r"earn|make money|cash|income|profit|payout|investment|deposit|kripto|кешбэк|кэшбэк|cashback"
+    ),
+    "promo": (
+        r"реклам[ауы]|спонсор(?:а|ы)?|партнер(?:а|ы|ская|ский)?|промокод(?:а|у|ом|ы)?|"
+        r"реферальн(?:ая|ой|ый|ому)|скид(?:к[аеиу]|кой|ок)|знижк[аиу]|акци[яиюй]|акці[яїю]|"
+        r"распродаж[аиу]|бесплатн(?:о|ый|ая|ые|ую|ого)|безкоштовн(?:о|ий|а|і)|"
+        r"бонус(?:а|ы|ом|ов|и|ів)?|розыгрыш(?:а|и)?|розіграш|подар(?:ок|ки|ков|унок)|"
+        r"приз(?:ы|ов|а)?|премиум|подписчик(?:ов|и)?|підписник(?:ів|и)?|просмотр(?:ы|ов)|"
+        r"без опыта|без досвіду|no experience|накрутк[ауи]|продвижение|раскрутка|раздаем|разыгрываем|роздаємо|"
+        r"sponsor|sponsored|affiliate|partner|referral|promo(?: code)?|discount|sale|free|bonus|giveaway|"
+        r"premium|prize|guaranteed|gift|reward|airdrop|coupon|voucher|followers|promokod|skidk|limited offer"
+    ),
+    "cta": (
+        r"подпиш(?:ись|итесь)|подписывай(?:ся|тесь)|подписаться|підпиш(?:ись|іться)|підписуй(?:ся|тесь)|"
+        r"підписатися|вступай(?:те)?|заходи(?:те)?|переходи(?:те)?|перей(?:ти|ди|дите)|переходь|переходьте|"
+        r"присоединяй(?:ся|тесь)|приєднуйся|успей(?:те)?|жми(?:те)?|тисни|кликай|"
+        r"заб(?:ери|ерите|ирай|ирайте|рать)|получ(?:и|ите|ай|айте|ить)|отрим(?:ай|ати|уй)|"
+        r"запуст(?:и|ите|ить)|запускай|(?:за)?регистрируй(?:ся|тесь)|зарегистрироваться|"
+        r"(?:за)?реєструй(?:ся|тесь)|зареєструватися|купи(?:те)?|покупай(?:те)?|закажи(?:те)?|"
+        r"замовляй|замовте|выиграй|виграй|subscribe|follow|join|visit|click|launch|try|"
+        r"claim|get|collect|grab|sign up|register|buy|order now|purchase|win|podpishis"
+    ),
+}
+_WORDS = re.compile(
+    r"(?<![\w#@/.])(?:" + "|".join(f"(?P<{k}>{v})" for k, v in _CATEGORIES.items()) + r")\d{0,12}(?!\w)"
 )
-# Не внутри @имени и ссылки: слова в именах ссылок считаются отдельно (adfilter).
-_KEYWORDS_RE = [re.compile(r"(?<![\w#@/.])" + re.escape(k) + r"\w*") for k in KEYWORDS]
+_REPEAT = re.compile(r"([^\W\d_])\1{2,}")
+_ADDRESS = re.compile(r"(?:https?://|tg://|www\.|t\.me/|(?<!\w)@[\w]+|\b[\w-]{1,63}\.[a-z]{2,12}\b)\S*", re.IGNORECASE)
 
 # Пометки рекламы: одной достаточно.
 _MARKER = re.compile(
-    r"(?<![\w])erid\s*[:=]?\s*[a-z0-9]{4,}|#(реклама|ad|ads|промо|promo|sponsored|партнерский)\b"
+    r"(?<![\w])erid(?:\s*[:=]\s*|\s+)[a-z0-9_-]{4,}|#(реклама|ad|ads|промо|promo|sponsored|партнерский)\b"
     r"|на правах рекламы|^\s*(реклама|advertisement)\s*[.:·•|-]?\s*$",
     re.IGNORECASE | re.MULTILINE,
 )
@@ -190,21 +138,26 @@ def deobfuscate(text: str) -> str:
 
     def fix(m: re.Match) -> str:
         token = m.group(0)
-        return token.translate(_LOOKALIKE) if _CYR.search(token) and _MIXED.search(token) else token
+        if not _CYR.search(token) or not _MIXED.search(token):
+            return token
+        stem = token.rstrip("0123456789")
+        # Конечный ноль в к@зин0 заменяем, числовые коды после слов сохраняем.
+        if len(token) - len(stem) >= 2 or _WORDS.fullmatch(token):
+            return stem.translate(_LOOKALIKE) + token[len(stem) :]
+        return token.translate(_LOOKALIKE)
 
     return _TOKEN.sub(fix, norm)
 
 
+def categorized_words(text: str) -> dict[str, str]:
+    """Один проход по восстановленному тексту. Адреса и их пути не являются словами."""
+    visible = _ADDRESS.sub(" ", normalize(text))
+    restored = deobfuscate(_REPEAT.sub(r"\1", visible))
+    return {match[0]: match.lastgroup for match in _WORDS.finditer(restored) if match.lastgroup}
+
+
 def ad_words(text: str) -> list[str]:
-    """Найденные рекламные слова целиком («подпишись», «казино»), без повторов.
-    Ищутся и в тексте как есть, и без маскировки."""
-    found: list[str] = []
-    for norm in dict.fromkeys((normalize(text), deobfuscate(text))):
-        for rx in _KEYWORDS_RE:
-            m = rx.search(norm)
-            if m and m.group(0) not in found:
-                found.append(m.group(0))
-    return found
+    return list(categorized_words(text))
 
 
 def has_marker(text: str) -> bool:
@@ -298,3 +251,36 @@ def extract_links(message: Message, own: set[str]) -> Links:
         if host and host not in _TG_HOSTS and host not in links.sites:
             links.sites.append(host)
     return links
+
+
+def target_key(address: str) -> str | None:
+    """Имя Telegram из адреса, без эвристик по окончанию bot."""
+    if m := _MENTION.fullmatch(address.rstrip(".,!?:;)")):
+        return m[1].lower()
+    if m := _TG_LINK.match(address):
+        return _tg_key(m)
+    return None
+
+
+def destination(address: str, kinds: dict[str, str]) -> tuple[bool, str | None]:
+    """Допустимая ссылка и подтверждённая цель для обучения — разные вещи."""
+    key = target_key(address)
+    if key:
+        kind = kinds.get(key)
+        if kind in {"user", "own"} or (key.startswith("+") and key[1:].isdigit()):
+            return False, None
+        if kind in {"bot", "channel", "group"}:
+            return True, key
+        # Неизвестный @ник не заменяет ссылку. Неизвестные URL не запоминаем.
+        return not address.startswith("@"), None
+    if address.startswith("@"):
+        return False, None
+    url = urlparse(address if "://" in address else "https://" + address)
+    host = (url.hostname or "").lower().removeprefix("www.")
+    if url.scheme not in {"http", "https"} or "." not in host:
+        return False, None
+    if host in _TG_HOSTS:
+        path = url.path.strip("/").split("/", 1)[0].lower()
+        # Неизвестный путь допустим как URL, исключая контакты и служебные действия.
+        return bool(path and path not in _TG_SERVICE and not path.startswith("+")), None
+    return True, None

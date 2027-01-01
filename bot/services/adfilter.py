@@ -11,7 +11,7 @@ from urllib.parse import unquote
 from aiogram.types import Message
 
 from .adconfig import MIXED_MIN, THRESHOLDS, WEIGHTS
-from .ads import _buttons
+from .ads import _buttons, categorized_words, destination, has_marker, target_key
 from .cache import TTLCache
 
 
@@ -23,6 +23,8 @@ class Decision:
     matched_features: list[str]
     action: str
     keep_reason: str = ""
+    targets: tuple[str, ...] = ()
+    suspicious: bool = False
 
 
 def _pattern(words: str) -> re.Pattern:
@@ -56,17 +58,23 @@ SIGNALS = {
         r"канал|спільнот|групп|груп[ауі]|бот[а-яі]*\b|сервис|про[еє]кт|channel|group\b|bot\b|service\b"
     ),
     "casino": _pattern(
-        r"ставь на спорт|делай ставки|казино|рулетк|джекпот|jackpot|1xbet|bet365|казіно|слот[ыи]|букмекер|ставки на спорт|фриспин|casino|slots\b|betting|sportsbook|free spins|kazino"
+        r"ставки\b|фрибет(?:ы|ов)?\b|ставь на спорт|делай ставки|казино|рулетк|джекпот|jackpot|1xbet|bet365|казіно|слот(?:а|ы|и|ов|ах|ів)?\b|букмекер|ставки на спорт|фриспин|casino|slots\b|betting|sportsbook|free spins|kazino"
     ),
     "praise": _pattern(r"лучш|топов|кращ|best\b|рекоменду|рекомендую|recommend"),
-    "income": _pattern(r"зарабатывай|заработок|заработай|заробля|заробіт|earn(?:ing)?\b|make money"),
+    "income": _pattern(r"зарабатывай|заработок|заработай|заробля|заробіт|earn\b|make money"),
     "recommend": _pattern(r"рекомендую|рекомендуем|рекомендуємо|we recommend|i recommend"),
+    "job": _pattern(r"подработка|підробіток|remote work"),
+    "payout": _pattern(r"ежедневные выплаты|оплата щодня|daily payouts"),
+    "inexperienced": _pattern(r"без опыта|без досвіду|no experience"),
     "easy": _pattern(
         r"без вложений|без вкладень|в день|на день|щодня|daily|per day|no investment|without investment|пассивн"
     ),
     "free": _pattern(r"бесплатн|безкоштовн|free\b"),
+    "prize_offer": _pattern(
+        r"guaranteed (?:cash|prize|payout)|cash prize|денежный приз|грошовий приз|гарантированный выигрыш"
+    ),
     "reward": _pattern(
-        r"фриспін|приз\b|бонус|вознагражден|винагород|подар[оу]|скидк|знижк|premium|премиум|фриспин|депозит|bonus|discount|reward|gift|deposit|free spins|крипт|биткоин|bitcoin|гроші|деньги"
+        r"cash\b|prize\b|voucher\b|coupon\b|фриспін|приз\b|бонус|вознагражден|винагород|подар[оу]|скидк|знижк|premium|премиум|фриспин|депозит|bonus|discount|reward|gift|deposit|free spins|крипт|биткоин|bitcoin|гроші|деньги"
     ),
     "partner": _pattern(
         r"по моей ссылке|по нашему коду|спонсор|партн[её]р|реферал|рефераль|промокод|sponsor\b|affiliate|referral|promo code|partner\b"
@@ -89,9 +97,11 @@ SIGNALS = {
     ),
     "erid": _pattern(r"erid[:= ]{1,4}[a-z0-9]{5,}"),
     "service": _pattern(
-        r"начислен|подписка обязательна|подпишитесь для|подпишись для|активирован|зачислен|истекает|закончилась|для доступа|правила|подтверд|капч|captcha|баланс|подписка заканч|subscription expires|уведомлен|сповіщен|notifications|успешно|модерац|welcome|добро пожаловать"
+        r"свободный слот|слот для записи|забронировать слот|слот занят|начислен|подписка обязательна|подпишитесь для|подпишись для|активирован|зачислен|истекает|закончилась|для доступа|правила|подтверд|капч|captcha|баланс|подписка заканч|subscription expires|уведомлен|сповіщен|notifications|успешно|модерац|welcome|добро пожаловать"
     ),
-    "game": _pattern(r"игр[аыеоу]|игров|гра\b|гри\b|монет|ежедневн|раунд|побед|daily bonus|coins|game\b|щоденний"),
+    "game": _pattern(
+        r"игр[аыеоу]|игров|гра\b|гри\b|монет|ежедневн[а-я]{1,4}\s+(?:бонус|наград|задани|вход|подар)|раунд|побед|daily bonus|coins|game\b|щоденний"
+    ),
     "info": _pattern(
         r"результат[ыи] поиск|результати пошуку|search results|погод|статистик|прогноз|музык|music\b|трек|weather|новости"
     ),
@@ -137,24 +147,34 @@ def _signals(text: str) -> set[str]:
     return result
 
 
-def _evaluate(raw, button, urls, context, level, observe):
+def _evaluate(raw, button, urls, context, level, observe, kinds, unsolicited):
     # Адреса дают сведения об объекте, но слова из пути URL не являются призывами.
     combined = raw + "\n" + button
-    links = LINK.findall(combined) + urls
+    links = []
+    learned = set()
+    for address in LINK.findall(combined) + urls:
+        valid, key = destination(address, kinds)
+        if valid:
+            links.append(address)
+        if key:
+            learned.add(key)
     visible = LINK.sub(" ", combined)
     clean = _clean(visible)
     folded = _fold(clean)
+    categories = set(categorized_words(clean).values())
+    marker = has_marker(LINK.sub(" URL ", combined))
     direct = _signals(clean)
     s = direct | _signals(folded)
     targets = _clean(" ".join(unquote(u[:512]) for u in links)).replace("_", " ")
     target = _signals(targets)
     telegram = any(u.lower().startswith(("@", "tg://", "t.me/", "https://t.me/", "http://t.me/")) for u in links)
     project = "project" in s or telegram
-    casino = "casino" in s or ("casino" in target and bool(s & {"signup", "claim", "visit"}))
+    casino = "gambling" in categories or ("casino" in target and bool(s & {"signup", "claim", "visit"}))
     reward = bool(s & {"reward", "money"})
     action = bool(s & {"subscribe", "visit", "signup", "claim", "sale"})
     offer = reward and bool(s & {"exchange", "claim", "signup", "giveaway", "sale", "subscribe", "visit"})
-    income = "income" in s and "easy" in s and ("money" in s or action)
+    job_pitch = {"job", "payout", "inexperienced"} <= s and action
+    income = job_pitch or ("income" in s and "easy" in s and ("money" in s or action))
     promo = "partner" in s and (project or offer or "signup" in s)
     sales = "sale" in s and ("product" in s or "partner" in s or "money" in s)
     # Одной ссылки или просьбы подписаться недостаточно. Учитываем и кнопки проверки доступа.
@@ -166,9 +186,9 @@ def _evaluate(raw, button, urls, context, level, observe):
             or ("recommend" in s and "visit" in s and telegram)
         )
     )
-    gambling = casino and (action or (reward and bool(s & {"praise", "exchange"})))
+    gambling = casino and (action or (reward and bool(s & {"praise", "exchange", "partner"})))
     giveaway = "giveaway" in s and reward and (project or "exchange" in s or action)
-    disclosure = "ad_tag" in s and ("erid" in s or bool(links) or (action and (reward or project)))
+    disclosure = marker or "ad_tag" in s and ("erid" in s or bool(links) or (action and (reward or project)))
     # В коротких объявлениях предложение бывает только в кнопке или в подписи.
     bonus_pitch = "bonus_pitch" in s or (
         "signup" in s and "claim" in s and "reward" in s and ("exchange" in s or bool(links))
@@ -180,6 +200,7 @@ def _evaluate(raw, button, urls, context, level, observe):
         or pitch
         or giveaway
         or disclosure
+        or ("prize_offer" in s and "claim" in s)
         or bonus_pitch
         or (promo and action)
         or ("exchange" in s and reward and (action or project))
@@ -225,28 +246,83 @@ def _evaluate(raw, button, urls, context, level, observe):
         or (gambling and offer and "signup" in s)
         or (pitch and offer and telegram and "exchange" in s and "subscribe" in s)
     )
+    # Явная маркировка — самостоятельное основание. Предупреждения, цитаты
+    # и служебный контекст по-прежнему защищены.
+    if marker and not negative and not quoted:
+        score = 100
     reason = ""
     if "warning" in negative:
         reason = "предупреждение"
     elif quoted:
         reason = "цитата или служебная отметка"
+    elif not marker and not links:
+        reason = "нет подходящей ссылки или подтверждённого упоминания"
+    elif not marker and len(categories) < 2:
+        reason = "меньше двух категорий"
     elif not intent:
         reason = "нет рекламного намерения"
     elif not mixed_ok:
         reason = "смешанное сообщение без явной интеграции"
     elif score < threshold:
         reason = f"ниже порога {threshold}"
+    suspicious = bool(unsolicited and links and not categories and not marker and reason)
+    if suspicious:
+        reason = "подозрительно — ссылка без рекламных слов"
     reasons = [f"{k} {WEIGHTS[k]:+}" for k in matched]
+    reasons.extend(f"category={category}" for category in sorted(categories))
+    if marker:
+        reasons.append("явная маркировка")
     if reason:
         reasons.append(reason)
-    action = "keep" if reason else ("observe" if observe else "delete")
-    return Decision(not reason, score, reasons, matched, action, reason)
+    decision_action = "keep" if reason else ("observe" if observe else "delete")
+    return Decision(
+        not reason,
+        score,
+        reasons,
+        matched,
+        decision_action,
+        reason,
+        tuple(sorted(learned)) if not reason else (),
+        suspicious,
+    )
 
 
-def classify(message: Message, level: int = 0, observe: bool = False) -> Decision:
+def classify(message: Message, level: int = 0, observe: bool = False, known: dict[str, str] | None = None) -> Decision:
     if not message.from_user or not message.from_user.is_bot or message.sender_chat:
         return Decision(False, 0, [], [], "keep")
-    raw = "\n".join(filter(None, (message.text, message.caption)))
+    kinds = dict(known or {})
+    origin = message.forward_origin
+    chat = getattr(origin, "chat", None) or getattr(origin, "sender_chat", None)
+    if chat and chat.username and chat.type in {"group", "supergroup", "channel"}:
+        kinds[chat.username.lower()] = "channel" if chat.type == "channel" else "group"
+    reply = message.reply_to_message
+    for user in (getattr(reply, "from_user", None), getattr(origin, "sender_user", None)):
+        if user and user.username:
+            kinds[user.username.lower()] = "bot" if user.is_bot else "user"
+    raw = message.text or message.caption or ""
+    hidden = []
+    # Telegram измеряет позиции в UTF-16. Не принимаем подпись скрытой
+    # ссылки за её фактический адрес, особенно у ссылок на людей.
+    encoded = raw.encode("utf-16-le")
+    chars = list(raw)
+    for entity in message.entities or message.caption_entities or ():
+        if entity.type not in {"text_link", "text_mention"}:
+            continue
+        start = len(encoded[: 2 * entity.offset].decode("utf-16-le"))
+        label = entity.extract_from(raw)
+        if entity.user and entity.user.username:
+            name = entity.user.username.lower()
+            kinds[name] = "bot" if entity.user.is_bot else "user"
+            if entity.user.is_bot:
+                hidden.append((start, "@" + name))
+        if entity.url:
+            hidden.append((start, entity.url))
+        if entity.type == "text_mention" or LINK.search(label):
+            chars[start : start + len(label)] = " " * len(label)
+    raw = "".join(chars)
+    for obj in (message.from_user, message.chat, message.via_bot):
+        if obj and obj.username:
+            kinds[obj.username.lower()] = "own"
     cleaned = _clean(raw)
     context = _signals(cleaned) & {"warning", "game", "service", "info", "support", "reported"}
     if message.reply_to_message and (message.reply_to_message.text or "").startswith("/"):
@@ -254,24 +330,23 @@ def classify(message: Message, level: int = 0, observe: bool = False) -> Decisio
     buttons = _buttons(message.reply_markup)
     if ACCESS.search(cleaned) or any(ACCESS.search(_clean(b.text)) for b in buttons):
         context.add("service")
-    urls = []
-    for body, entities in ((message.text, message.entities), (message.caption, message.caption_entities)):
-        for entity in entities or ():
-            if entity.type == "text_link" and entity.url:
-                urls.append(entity.url)
-            elif entity.type == "url" and body:
-                urls.append(entity.extract_from(body))
-    # Не объединяем призыв одной кнопки с адресом другой. Ограничиваем расстояние
-    # между признаками в длинных постах, сохраняя перекрытие на границах.
-    results = [_evaluate(raw[i : i + 480], "", urls, context, level, observe) for i in range(0, max(1, len(raw)), 320)]
+
+    def evaluate(start, button="", url=None):
+        urls = [address for pos, address in hidden if start <= pos < start + 480]
+        if url:
+            urls.append(url)
+        return _evaluate(raw[start : start + 480], button, urls, context, level, observe, kinds, reply is None)
+
+    results = [evaluate(i) for i in range(0, max(1, len(raw)), 320)]
     for b in buttons:
         url = b.url or (b.login_url and b.login_url.url) or (b.web_app and b.web_app.url)
-        results.append(_evaluate(raw[-480:], b.text, urls + ([url] if url else []), context, level, observe))
-    return max(results, key=lambda r: (r.is_ad, r.score))
+        results.append(evaluate(max(0, len(raw) - 480), b.text, url))
+    return max(results, key=lambda r: (r.is_ad, r.suspicious, r.score, len(r.targets)))
 
 
 class AdFilter:
-    def __init__(self):
+    def __init__(self, repo=None):
+        self.repo = repo
         self.seen = TTLCache[bool](max_size=20000)
         self.last = TTLCache[str](max_size=5000)
 
@@ -280,4 +355,19 @@ class AdFilter:
         self.last.set(message.chat.id, f"№{message.message_id} · {outcome}", 3600)
 
     async def check(self, message, group):
-        return await asyncio.to_thread(classify, message, group.ads_level, group.ads_observe)
+        known = {}
+        if self.repo:
+            addresses = LINK.findall(message.text or message.caption or "")
+            addresses.extend(e.url for e in message.entities or message.caption_entities or () if e.url)
+            for button in _buttons(message.reply_markup):
+                addresses.extend(LINK.findall(button.text))
+                for obj in (button, button.login_url, button.web_app):
+                    if obj and obj.url:
+                        addresses.append(obj.url)
+            names = {key for address in addresses if (key := target_key(address))}
+            if names:
+                known = await self.repo.ad_target_kinds(group.chat_id, names)
+                for resource in await self.repo.list_resources(group.chat_id):
+                    if resource.kind in {"group", "channel"} and (name := target_key(resource.url)) in names:
+                        known.setdefault(name, resource.kind)
+        return await asyncio.to_thread(classify, message, group.ads_level, group.ads_observe, known)

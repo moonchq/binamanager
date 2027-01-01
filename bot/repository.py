@@ -1306,6 +1306,25 @@ class Repository:
         self._resource_index = None
 
     # ---------- обучение чистки рекламы ----------
+    async def ad_target_kinds(self, group_id: int, names: set[str]) -> dict[str, str]:
+        """Типы из локальных данных Telegram. Не запрашиваем страницы адресатов."""
+        if not names:
+            return {}
+        kinds: dict[str, str] = {}
+        async with self._sm() as s:
+            rows = await s.execute(
+                select(GroupMember.username, GroupMember.is_bot).where(
+                    GroupMember.group_id == group_id, GroupMember.username.in_(names)
+                )
+            )
+            for name, bot in rows:
+                if not bot or name not in kinds:
+                    kinds[name] = "bot" if bot else "user"
+            known = await s.scalars(select(KnownUser.username).where(KnownUser.username.in_(names)))
+            for name in known:
+                kinds.setdefault(name, "user")
+        return kinds
+
     async def add_ad_marks(self, group_id: int, bot_id: int, targets) -> None:
         targets = {t.lower()[:64] for t in targets}
         if not targets:

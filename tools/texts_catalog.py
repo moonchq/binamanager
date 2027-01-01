@@ -542,13 +542,13 @@ async def run() -> str:
     await c.say("Ответом человеку, который запускал бота", ADMIN, "ссылка", reply_to=MOD)
     await c.say("Ответом человеку, который бота не запускал", ADMIN, "чат ссылка", reply_to=OLYA)
 
-    c.section("Антиреклама от ботов", "Удаление без наказаний и уведомлений.")
+    c.section("Антиреклама от ботов", "Удаление без наказаний. Отметки уходят в отдельный журнал.")
     await repo.update_group(GROUP, log_chat_id=LOG_CHAT)
     await repo.update_group(GROUP, ads_enabled=True, ads_observe=False)
     await c.bot_post(
         "Бот сам прислал ссылку на чужой канал", "Новинки тут", button=("Открыть", "https://t.me/other_channel")
     )
-    await c.bot_post("Бонус за депозит", "Лучшее казино! Забирай 200% к первому депозиту")
+    await c.bot_post("Бонус за депозит", "Лучшее казино! Забирай 200% к первому депозиту https://shop.example")
     await c.press("Последняя проверка", ADMIN, f"pa:{GROUP}:ads", chat=ADMIN)
     await c.bot_post(
         "Игровой бот с кнопкой на себя — остаётся", "Ход Васи", button=("Играть", "https://t.me/game_bot?start=1")

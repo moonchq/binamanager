@@ -106,7 +106,7 @@ def test_parse_tme_pages():
 # ---------- в группе ----------
 async def test_two_ad_words_delete_at_once(world):
     session, app, feed, _message = world
-    await feed({"message": _msg("Лучшее казино — подпишись и забирай", mid=401)})
+    await feed({"message": _msg("Лучшее казино — подпишись и забирай t.me/lucky", mid=401)})
     assert 401 in _deleted(session)
     assert await app.repo.count_punishments(GROUP, "ad") == 0
 
@@ -178,11 +178,14 @@ async def test_not_an_ad_button(world):
 
     await app.repo.update_group(GROUP, log_chat_id=LOG)
     await feed({"message": _msg("Заходите: t.me/my_friends_chat", mid=413)})
-    assert not session.of(SendMessage)
-    # Старые записи журнала сохраняют рабочую кнопку.
-    from bot import keyboards
-
-    button = keyboards.not_ad(GROUP, AD_BOT.id).inline_keyboard[0][0]
+    await feed({"message": _msg("Вот: https://shop.example", mid=416)})
+    assert "подозрительно" in session.of(SendMessage)[-1].text
+    assert not _deleted(session)
+    await app.repo.note_member(GROUP, 88888, "Offer", "my_friends_chat", is_bot=True)
+    await feed({"message": _msg("Казино, подпишись t.me/my_friends_chat", mid=417)})
+    assert _deleted(session) == {417}
+    assert all(m.chat_id == LOG for m in session.of(SendMessage))
+    button = session.of(SendMessage)[-1].reply_markup.inline_keyboard[0][0]
     assert button.callback_data == f"na:{GROUP}:{AD_BOT.id}"
 
     await feed(_cb(USER, button.callback_data, chat_id=LOG, chat_type="channel"))
@@ -191,7 +194,7 @@ async def test_not_an_ad_button(world):
 
     await feed(_cb(ADMIN, button.callback_data, chat_id=LOG, chat_type="channel"))
     assert await app.repo.is_trusted(GROUP, AD_BOT.id)
-    await feed({"message": _msg("Заходите: t.me/my_friends_chat", mid=414)})
+    await feed({"message": _msg("Казино, подпишись t.me/my_friends_chat", mid=414)})
     assert 414 not in _deleted(session)
 
 
@@ -262,7 +265,7 @@ async def test_trusted_bots_exempt_admin_bots_not(world):
 
 async def test_ad_added_by_edit_is_deleted(world):
     session, _app, feed, _message = world
-    await feed({"edited_message": _msg("Купи со скидкой по промокоду", mid=422)})
+    await feed({"edited_message": _msg("Купи со скидкой по промокоду https://shop.example", mid=422)})
     assert 422 in _deleted(session)
 
 
@@ -288,7 +291,7 @@ def test_obfuscated_words():
 
 async def test_spaced_and_mixed_words_delete(world):
     session, _app, feed, _message = world
-    await feed({"message": _msg("Лучшее к а з и н о, бoнус каждому", mid=430)})
+    await feed({"message": _msg("Лучшее к а з и н о, бoнус каждому t.me/offer", mid=430)})
     assert 430 in _deleted(session)
 
 
@@ -314,3 +317,109 @@ async def test_forward_from_foreign_channel_stays(world):
     msg = _msg("Смотрите, что нашли", mid=432).model_copy(update={"forward_origin": origin})
     await feed({"message": msg})
     assert 432 not in _deleted(session)
+
+
+def test_unique_words_and_boundaries():
+    assert ads.ad_words("Бонус100 за уровень") == ["бонус100"]
+    assert ads.ad_words("Бонус100 БОНУС100 бoнус100") == ["бонус100"]
+    assert ads.ad_words("earned freelancer freebie sales salesman акционер акциям слотик слотный") == []
+    assert ads.ad_words("free earn sale слот акция") == ["free", "earn", "sale", "слот", "акция"]
+    assert ads.ad_words("https://example.com/claim/free @casino_bonus") == []
+
+
+async def test_two_categories_and_destination(world):
+    session, app, feed, _ = world
+    for mid, text in enumerate(
+        (
+            "Бонус100 за уровень",
+            "@vasya, твой ход",
+            "бесплатная доставка, скидка 10%",
+            "бесплатная доставка, скидка 10% https://store.example",
+            "Казино, подпишись",
+            "Казино, подпишись @unknown_bot",
+            "Подпишись, переходи на наш канал t.me/newsfeed",
+            "Казино, подпишись tg://user?id=55555",
+            "Казино, подпишись https://t.me/+79999999999",
+            "Казино, подпишись t.me/game_bot",
+            "Казино, подпишись: t.me/...",
+            "Казино, подпишись: t.me/advertiser",
+        ),
+        500,
+    ):
+        await feed({"message": _msg(text, mid=mid)})
+    assert _deleted(session) == {510, 511}
+    assert not await app.repo.count_punishments(GROUP)
+
+
+async def test_only_confirmed_destinations_learn_after_delete(world):
+    from sqlalchemy import select
+
+    from bot.models import AdMark
+
+    session, app, feed, _ = world
+    repo = app.repo
+    await repo.note_member(GROUP, 99123, "Helper", "promo_helper", is_bot=True)
+    await repo.note_member(GROUP, 99124, "Person", "vasya")
+    await repo.add_resource(GROUP, -1000123, "channel", "News", "https://t.me/newsfeed", ADMIN)
+    await repo.add_resource(GROUP, -1000124, "group", "Deals", "https://t.me/deals_chat", ADMIN)
+    for mid, addr in enumerate(("@vasya", "https://t.me/vasya", "@promo_helper", "@newsfeed"), 600):
+        await feed({"message": _msg("Казино, подпишись " + addr, mid=mid)})
+    await feed({"message": _msg("#реклама @deals_chat https://shop.example @vasya t.me/mystery", mid=604)})
+    await feed({"message": _msg("t.me/newsfeed", mid=605)})
+    await feed({"message": _msg("erid:AbC56789", mid=606)})
+    assert _deleted(session) == {602, 603, 604, 606}
+    async with repo._sm() as db:
+        assert set(await db.scalars(select(AdMark.target))) == {"promo_helper", "newsfeed", "deals_chat"}
+
+
+async def test_no_learning_on_failure_or_observation(world, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    _, app, feed, _ = world
+    marks = AsyncMock()
+    monkeypatch.setattr(app.repo, "add_ad_marks", marks)
+    await app.repo.note_member(GROUP, 99123, "Helper", "promo_helper", is_bot=True)
+    await app.repo.update_group(GROUP, ads_observe=True)
+    await feed({"message": _msg("#реклама @promo_helper")})
+    await app.repo.update_group(GROUP, ads_observe=False)
+    monkeypatch.setattr(app.gw, "delete_message", AsyncMock(return_value=False))
+    await feed({"message": _msg("Казино, подпишись @promo_helper")})
+    marks.assert_not_awaited()
+
+
+def test_person_hidden_behind_link_and_verified_mention():
+    from bot.services.adfilter import classify
+
+    label = "https://casino.example"
+    msg = _msg(
+        label + " Казино, подпишись",
+        entities=[MessageEntity(type="text_link", offset=0, length=len(label), url="tg://user?id=12345678")],
+    )
+    assert not classify(msg).is_ad
+    for is_bot in (True, False):
+        person = User(id=1234567, is_bot=is_bot, first_name="Sam", username="sam1234")
+        msg = _msg(
+            "Sam Казино, подпишись", entities=[MessageEntity(type="text_mention", offset=0, length=3, user=person)]
+        )
+        assert classify(msg).is_ad == is_bot
+
+
+def test_job_pitch_needs_link_and_explicit_offer():
+    from bot.services.adfilter import classify
+
+    for text in (
+        "Подработка без опыта, ежедневные выплаты! Переходи",
+        "Підробіток без досвіду, оплата щодня! Переходь",
+        "Remote work, daily payouts, no experience! Click here",
+    ):
+        assert not classify(_msg(text)).is_ad
+        assert classify(_msg(text + " https://jobs.example")).is_ad
+    assert not classify(_msg("Подработка без опыта https://jobs.example")).is_ad
+
+
+def test_confirmed_button_target_on_labelled_ad():
+    from bot.services.adfilter import classify
+
+    msg = _msg("#реклама", markup=_kb("Подробнее", "https://t.me/partner_channel"))
+    assert classify(msg, known={"partner_channel": "channel"}).targets == ("partner_channel",)
+    assert classify(msg).targets == ()
