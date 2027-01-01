@@ -25,6 +25,7 @@ from .models import (
     KeyValue,
     KnownUser,
     LunaTx,
+    Marriage,
     MemberState,
     MentionExclusion,
     MentionLog,
@@ -53,6 +54,8 @@ SEEN_EVERY = 3600  # «писал в группе» записывается в 
 MENTION_OPTOUT_TTL = 6 * 3600  # отказ от /all действует 6 часов
 GROUP_FIELDS = {
     "rules_text",
+    "marriage_price",
+    "marriage_auto",
     "title",
     "invite_link",
     "perms",
@@ -225,6 +228,7 @@ class Repository:
             (Mute, Mute.group_id),
             (AdMark, AdMark.group_id),
             (GroupMember, GroupMember.group_id),
+            (Marriage, Marriage.group_id),
             (UserActivity, UserActivity.group_id),
             (BotJoinEvent, BotJoinEvent.chat_id),
             (MentionTemplate, MentionTemplate.group_id),
@@ -247,6 +251,153 @@ class Repository:
             for model, col in self._group_columns():
                 await s.execute(delete(model).where(col == chat_id))
         self._invalidate_all()
+
+    # ---------- браки ----------
+    @staticmethod
+    def _active_marriages(group_id: int, now: int):
+        return select(Marriage).where(
+            Marriage.group_id == group_id, Marriage.ended_at.is_(None), Marriage.expires_at > now
+        )
+
+    @staticmethod
+    async def _lock_marriages(session, group_id: int) -> Group | None:
+        # PostgreSQL блокирует строку группы. В SQLite первой операцией берём блокировку записи.
+        return await session.scalar(
+            update(Group).where(Group.chat_id == group_id).values(marriage_price=Group.marriage_price).returning(Group)
+        )
+
+    async def marriage_of(self, group_id: int, user_id: int) -> Marriage | None:
+        async with self._sm() as s:
+            return await s.scalar(
+                self._active_marriages(group_id, self.now()).where(
+                    or_(Marriage.first_id == user_id, Marriage.second_id == user_id)
+                )
+            )
+
+    async def marriage_list(self, group_id: int, page: int, *, top: bool = False) -> list[Marriage]:
+        order = Marriage.started_at.asc() if top else Marriage.id.desc()
+        async with self._sm() as s:
+            query = self._active_marriages(group_id, self.now()).order_by(order, Marriage.id)
+            return list(await s.scalars(query.offset((page - 1) * 10).limit(10)))
+
+    async def marry(
+        self, group_id: int, first: tuple[int, str], second: tuple[int, str], *, restore: bool = True
+    ) -> bool:
+        if first[0] == second[0]:
+            return False
+        (a, a_name), (b, b_name) = sorted((first, second))
+        async with self._sm() as s, s.begin():
+            if not await self._lock_marriages(s, group_id):
+                return False
+            now = self.now()
+            if await s.scalar(
+                self._active_marriages(group_id, now)
+                .where(or_(Marriage.first_id.in_((a, b)), Marriage.second_id.in_((a, b))))
+                .limit(1)
+            ):
+                return False
+            previous = (
+                await s.scalar(
+                    select(Marriage)
+                    .where(
+                        Marriage.group_id == group_id,
+                        Marriage.first_id == a,
+                        Marriage.second_id == b,
+                        Marriage.ended_at >= now - 3 * 86400,
+                    )
+                    .order_by(Marriage.ended_at.desc(), Marriage.id.desc())
+                    .limit(1)
+                )
+                if restore
+                else None
+            )
+            if previous is not None and previous.ended_at is not None:
+                pause = now - previous.ended_at
+                previous.started_at += pause
+                previous.expires_at += pause
+                previous.ended_at = None
+                previous.first_name, previous.second_name = a_name[:128], b_name[:128]
+            else:
+                s.add(
+                    Marriage(
+                        group_id=group_id,
+                        first_id=a,
+                        second_id=b,
+                        first_name=a_name[:128],
+                        second_name=b_name[:128],
+                        started_at=now,
+                        expires_at=now + 30 * 86400,
+                    )
+                )
+        return True
+
+    async def end_marriage(self, group_id: int, marriage_id: int, *, left_at: int | None = None) -> bool:
+        async with self._sm() as s, s.begin():
+            group = await self._lock_marriages(s, group_id)
+            if not group or (left_at is not None and not group.marriage_auto):
+                return False
+            now = self.now()
+            query = update(Marriage).where(
+                Marriage.group_id == group_id,
+                Marriage.id == marriage_id,
+                Marriage.ended_at.is_(None),
+                Marriage.expires_at > now,
+            )
+            if left_at is not None:
+                query = query.where(Marriage.started_at <= left_at)
+            return await s.scalar(query.values(ended_at=now).returning(Marriage.id)) is not None
+
+    async def reset_marriages(self, group_id: int) -> bool:
+        async with self._sm() as s, s.begin():
+            if not await self._lock_marriages(s, group_id):
+                return False
+            await s.execute(delete(Marriage).where(Marriage.group_id == group_id))
+        return True
+
+    async def extend_marriage(
+        self, group_id: int, user_id: int, marriage_id: int, days: int, price: int, nonce: str
+    ) -> str:
+        if not 1 <= days <= 365 or price < 0:
+            return "Проверьте срок и цену."
+        external_id = f"marriage:{nonce}"
+        async with self._sm() as s, s.begin():
+            group = await self._lock_marriages(s, group_id)
+            if not group or group.marriage_price != price:
+                return "Цена изменилась."
+            now = self.now()
+            row = await s.scalar(
+                self._active_marriages(group_id, now).where(
+                    Marriage.id == marriage_id, or_(Marriage.first_id == user_id, Marriage.second_id == user_id)
+                )
+            )
+            if row is None:
+                return "Брак уже завершён."
+            if row.expires_at + days * 86400 > now + 365 * 86400:
+                return "Срок брака может быть не больше года."
+            if price:
+                if await s.scalar(select(LunaTx.id).where(LunaTx.external_id == external_id)):
+                    return "Брак уже продлён."
+                total = price * days
+                wallet = await s.scalar(
+                    update(Wallet)
+                    .where(Wallet.user_id == user_id, Wallet.balance >= total)
+                    .values(balance=Wallet.balance - total, updated_at=now)
+                    .returning(Wallet.user_id)
+                )
+                if wallet is None:
+                    return "Недостаточно Luna."
+                s.add(
+                    LunaTx(
+                        user_id=user_id,
+                        amount=-total,
+                        kind="marriage_extend",
+                        reason="Продление брака",
+                        external_id=external_id,
+                        created_at=now,
+                    )
+                )
+            row.expires_at += days * 86400
+        return f"Брак продлён на {days} дн."
 
     # ---------- обязательные ресурсы ----------
     async def remember_bot_adder(self, chat_id: int, user_id: int, name: str) -> None:

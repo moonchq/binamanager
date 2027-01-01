@@ -55,6 +55,8 @@ REQUIRED: dict[str, Rank] = {
     "ban": Rank.ADMIN,
     "unban": Rank.ADMIN,
     "kick": Rank.ADMIN,
+    "marriage": Rank.NONE,
+    "marriage_manage": Rank.ADMIN,
     "kick_inactive": Rank.DEPUTY,
     "kick_active": Rank.DEPUTY,
     "kick_new": Rank.DEPUTY,
@@ -85,6 +87,8 @@ REQUIRED: dict[str, Rank] = {
 PERMS: dict[str, tuple[tuple[str, ...], str, tuple[str, ...]]] = {
     "mute": (("mute", "unmute"), "Мут и размут", ("мут", "размут", "mute")),
     "ban": (("ban", "unban"), "Бан и разбан", ("бан", "разбан", "ban")),
+    "marriage": (("marriage",), "Брак и развод", ("брак", "развод", "marriage", "marry")),
+    "marriage_manage": (("marriage_manage",), "Управление браками", ("управление браками", "marriage_manage")),
     "kick": (("kick",), "Кик", ("кик", "kick")),
     "kick_inactive": (("kick_inactive",), "Кик неактив", ("кик неактив", "kick_inactive")),
     "kick_active": (("kick_active",), "Кик актив", ("кик актив", "kick_active")),
@@ -107,7 +111,7 @@ PERMS: dict[str, tuple[tuple[str, ...], str, tuple[str, ...]]] = {
 }
 PERM_BY_WORD = {w: key for key, (_, _, words) in PERMS.items() for w in words}
 PERM_OF_ACTION = {a: key for key, (actions, _, _) in PERMS.items() for a in actions}
-PERM_NUMBERS = {"1": Rank.MODERATOR, "2": Rank.ADMIN, "3": Rank.HEAD, "4": Rank.DEPUTY, "5": Rank.OWNER}
+PERM_NUMBERS = {"0": Rank.NONE, "1": Rank.MODERATOR, "2": Rank.ADMIN, "3": Rank.HEAD, "4": Rank.DEPUTY, "5": Rank.OWNER}
 
 
 def parse_perms(raw: str | None) -> dict[str, Rank]:
@@ -118,7 +122,11 @@ def parse_perms(raw: str | None) -> dict[str, Rank]:
     if not isinstance(data, dict):
         return {}
     return {
-        k: Rank(v) for k, v in data.items() if k in PERMS and isinstance(v, int) and Rank.MODERATOR <= v <= Rank.OWNER
+        k: Rank(v)
+        for k, v in data.items()
+        if k in PERMS
+        and type(v) is int
+        and (Rank.MODERATOR <= v <= Rank.OWNER or (v == Rank.NONE and default_of(k) == Rank.NONE))
     }
 
 

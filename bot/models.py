@@ -44,6 +44,8 @@ class Group(Base):
     # Журнал действий: чат или канал, куда бот пишет о модерации.
     log_chat_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     # Постоянная ссылка-приглашение, которую бот создал для команды «ссылка».
+    marriage_price: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    marriage_auto: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     rules_text: Mapped[str | None] = mapped_column(Text)
     invite_link: Mapped[str | None] = mapped_column(String(128), nullable=True)
     # Свои права группы («доступ бан 5»): JSON {ключ: ранг}. Пусто — по умолчанию (REQUIRED).
@@ -226,6 +228,24 @@ class AdMark(Base):
     group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     bot_id: Mapped[int] = mapped_column(BigInteger)  # кто разместил
     created_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class Marriage(Base):
+    __tablename__ = "marriages"
+    __table_args__ = (
+        CheckConstraint("first_id < second_id", name="marriage_ordered_pair"),
+        Index("ix_marriage_first", "group_id", "first_id"),
+        Index("ix_marriage_second", "group_id", "second_id"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    group_id: Mapped[int] = mapped_column(BigInteger)
+    first_id: Mapped[int] = mapped_column(BigInteger)
+    second_id: Mapped[int] = mapped_column(BigInteger)
+    first_name: Mapped[str] = mapped_column(String(128))
+    second_name: Mapped[str] = mapped_column(String(128))
+    started_at: Mapped[int] = mapped_column(BigInteger)
+    expires_at: Mapped[int] = mapped_column(BigInteger)
+    ended_at: Mapped[int | None] = mapped_column(BigInteger)
 
 
 class GroupMember(Base):

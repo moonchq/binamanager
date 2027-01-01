@@ -34,15 +34,15 @@
 
 ## [bot/handlers/commands.py](../bot/handlers/commands.py)
 
-- [`normalize`](../bot/handlers/commands.py#L31)
+- [`normalize`](../bot/handlers/commands.py#L32)
   → `_welcome`, `app.gw.send_message`, `app.repo.get_group`, `owns_group`
-- [`show_id`](../bot/handlers/commands.py#L148) `router.message(Command('id'))`
+- [`show_id`](../bot/handlers/commands.py#L156) `router.message(Command('id'))`
   → `app.gw.send_message`
-- [`shortcut`](../bot/handlers/commands.py#L156) `router.message(F.chat.type.in_({'group', 'supergroup'}), Command('info', 'trustlist', 'stopall', *PANELS))`
+- [`shortcut`](../bot/handlers/commands.py#L164) `router.message(F.chat.type.in_({'group', 'supergroup'}), Command('info', 'trustlist', 'stopall', *PANELS))`
   → `app.gw.send_ephemeral`, `app.member_actions.set`, `app.mentions.initiator`, `app.mentions.stop`, `app.ranks.allowed`, `app.ranks.of`, `app.ranks.required`, `app.repo.active_warns`, `app.repo.get_group`, `app.repo.now`, `app.repo.trusted_ids`, `can_act_on`, `can_configure`, `kb._btn`, `kb._kb`, `owns_group`
-- [`check_subscription`](../bot/handlers/commands.py#L208) `router.callback_query(F.data == 'sub:check')`
+- [`check_subscription`](../bot/handlers/commands.py#L216) `router.callback_query(F.data == 'sub:check')`
   → `app.gw.get_member`, `app.repo.get_group`, `app.repo.list_resources`, `app.subs.invalidate`, `owns_group`
-- [`member_action`](../bot/handlers/commands.py#L239) `router.callback_query(F.data.startswith('member:'))`
+- [`member_action`](../bot/handlers/commands.py#L247) `router.callback_query(F.data.startswith('member:'))`
   → `app.gw.edit_message`, `app.gw.send_ephemeral`, `app.member_actions.get`, `app.member_actions.pop`, `app.member_actions.set`, `app.ranks.of`, `app.ranks.required`, `app.repo.get_group`, `can_act_on`, `kb._btn`, `kb._kb`, `owns_group`
 
 ## [bot/handlers/common.py](../bot/handlers/common.py)
@@ -99,13 +99,36 @@
 - [`paid`](../bot/handlers/luna.py#L169) `router.message(F.successful_payment)`
   → `app.stars.settle`
 
+## [bot/handlers/marriages.py](../bot/handlers/marriages.py)
+
+- [`_target`](../bot/handlers/marriages.py#L60)
+  → `_member`, `_number`, `app.repo.user_by_username`
+- [`_rank`](../bot/handlers/marriages.py#L86)
+  → `app.perms.member`, `app.ranks.required`, `app.ranks.resolve`, `app.repo.get_rank`
+- [`_offer`](../bot/handlers/marriages.py#L99)
+  → `app.confirmations.get`, `app.confirmations.set`, `app.gw.send_message`, `app.marriage_offers.get`, `app.marriage_offers.set`, `app.repo.marriage_of`, `kb._btn`, `kb._kb`
+- [`_answer_offer`](../bot/handlers/marriages.py#L126)
+  → `_rank`, `app.marriage_offers.consume`, `app.marriage_offers.get`, `app.repo.marry`
+- [`_confirm`](../bot/handlers/marriages.py#L143)
+  → `app.gw.send_ephemeral`, `app.marriage_actions.set`, `kb._btn`, `kb._kb`
+- [`handle_marriage`](../bot/handlers/marriages.py#L171)
+  → `_answer_offer`, `_confirm`, `_manage_pair`, `_number`, `_offer`, `_pair`, `_rank`, `_target`, `app.gw.send_ephemeral`, `app.gw.send_message`, `app.repo.get_group`, `app.repo.marriage_list`, `app.repo.marriage_of`, `app.repo.update_group`, `owns_group`
+- [`_manage_pair`](../bot/handlers/marriages.py#L267)
+  → `_confirm`, `_number`, `_pair`, `_target`, `app.repo.marriage_of`, `app.repo.marry`
+- [`_divorce_left`](../bot/handlers/marriages.py#L296)
+  → `app.repo.end_marriage`, `app.repo.marriage_list`
+- [`answer_offer`](../bot/handlers/marriages.py#L311) `router.callback_query(F.data.regexp('^wed:[A-Za-z0-9_-]{16}:(yes|no)$'))`
+  → `_answer_offer`, `app.gw.edit_message`, `app.repo.get_group`, `callback.answer`, `callback.data.split`, `owns_group`
+- [`confirm_action`](../bot/handlers/marriages.py#L329) `router.callback_query(F.data.regexp('^marriage:[A-Za-z0-9_-]{16}:(yes|no)$'))`
+  → `_divorce_left`, `_rank`, `app.gw.edit_message`, `app.gw.send_ephemeral`, `app.marriage_actions.consume`, `app.marriage_actions.get`, `app.repo.end_marriage`, `app.repo.extend_marriage`, `app.repo.get_group`, `app.repo.reset_marriages`, `callback.answer`, `callback.data.split`, `owns_group`
+
 ## [bot/handlers/members.py](../bot/handlers/members.py)
 
 - [`on_chat_member`](../bot/handlers/members.py#L25) `router.chat_member()`
-  → `_track_ban`, `app.perms.invalidate`, `app.repo.get_group`, `app.repo.groups_for_resource`, `app.subs.invalidate`, `owns_group`
-- [`on_my_chat_member`](../bot/handlers/members.py#L48) `router.my_chat_member()`
+  → `_track_ban`, `app.perms.invalidate`, `app.perms.member`, `app.repo.end_marriage`, `app.repo.get_group`, `app.repo.groups_for_resource`, `app.repo.marriage_of`, `app.subs.invalidate`, `owns_group`
+- [`on_my_chat_member`](../bot/handlers/members.py#L57) `router.my_chat_member()`
   → `app.gw.migrated_to`, `app.gw.send_message`, `app.perms.invalidate`, `app.repo.delete_group`, `app.repo.get_group`, `app.repo.migrate_group`, `app.repo.remember_bot_adder`, `app.repo.update_group`, `is_group_owner`, `owns_group`, `texts.rights_alert`, `texts.setup_done`
-- [`_track_ban`](../bot/handlers/members.py#L105)
+- [`_track_ban`](../bot/handlers/members.py#L114)
   → `_muted`, `app.repo.add_ban`, `app.repo.add_mute`, `app.repo.forget_member`, `app.repo.note_member`, `app.repo.remember_username`, `app.repo.remove_ban`, `app.repo.remove_mute`
 
 ## [bot/handlers/mention_all.py](../bot/handlers/mention_all.py)
@@ -373,9 +396,9 @@
   → `_journal`, `_key_of`, `_tell`, `app.confirmations.set`, `app.gw.send_message`, `app.ranks.of`, `app.ranks.overrides`, `app.ranks.required`, `app.repo.get_group`, `app.tidy.transient`, `kb._btn`, `kb._kb`, `owns_group`, `texts.mod_rank_low`, `texts.perms_line`, `texts.perms_reset`, `texts.perms_set`, `texts.perms_table`
 - [`set_permission`](../bot/handlers/perms.py#L155)
   → `app.ranks.required`, `app.repo.replace_permissions`, `texts.mod_rank_low`, `texts.perms_locked`
-- [`reset_permissions`](../bot/handlers/perms.py#L174) `router.callback_query(F.data.regexp('^resetperm:[a-zA-Z0-9_-]+:(yes|no)$'))`
+- [`reset_permissions`](../bot/handlers/perms.py#L176) `router.callback_query(F.data.regexp('^resetperm:[a-zA-Z0-9_-]+:(yes|no)$'))`
   → `_journal`, `app.confirmations.consume`, `app.gw.edit_message`, `app.ranks.of`, `app.ranks.overrides`, `app.ranks.required`, `app.repo.get_group`, `app.repo.replace_permissions`, `owns_group`, `texts.perms_reset`
-- [`permissions_view`](../bot/handlers/perms.py#L211)
+- [`permissions_view`](../bot/handlers/perms.py#L216)
   → `app.gw.edit_message`, `app.journal.write`, `app.ranks.of`, `app.ranks.overrides`, `app.ranks.required`, `kb._btn`, `kb._kb`, `texts.log_entry`
 
 ## [bot/handlers/private.py](../bot/handlers/private.py)

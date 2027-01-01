@@ -159,6 +159,8 @@ async def set_permission(app, group, rank, own, key, new):
     current = own.get(key, default_of(key))
     if current > rank:
         return texts.perms_locked(current)
+    if new == Rank.NONE and default_of(key) != Rank.NONE:
+        return "Эта команда требует ранг."
     if new > rank:
         return texts.PERMS_ABOVE_OWN
     if new == default_of(key):
@@ -204,7 +206,10 @@ PERMISSION_SECTIONS = {
     "mod": ("Модерация", ("mute", "ban", "kick", "del", "warn", "amnesty", "kick_inactive", "kick_active", "kick_new")),
     "team": ("Участники и ранги", ("trust", "promote", "add")),
     "lists": ("Списки", ("mutelist", "banlist", "warnlist")),
-    "group": ("Управление и призывы", ("all", "status", "settings", "perms", "pin", "rules")),
+    "group": (
+        "Управление и призывы",
+        ("all", "status", "settings", "perms", "pin", "rules", "marriage", "marriage_manage"),
+    ),
 }
 
 
@@ -252,7 +257,7 @@ async def permissions_view(cb, app, group, action):
         text = f"Минимальный ранг · {TITLES[current]}"
         if current <= rank and rank >= await app.ranks.required(gid, "perms"):
             for value in PERM_NUMBERS.values():
-                if value <= rank and value != current:
+                if value <= rank and value != current and (value != Rank.NONE or default_of(key) == Rank.NONE):
                     rows.append([kb._btn(TITLES[value], callback_data=f"{prefix}:{key}:{int(current)}:{int(value)}")])
         else:
             text += "<br>Для вашего ранга доступен только просмотр."

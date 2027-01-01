@@ -38,6 +38,15 @@ async def on_chat_member(event: ChatMemberUpdated, app: AppContext) -> None:
             or event.new_chat_member.status in admin_statuses,
         )
         await _track_ban(app, event)
+        if (
+            group.marriage_auto
+            and member_info_from(event.old_chat_member).is_member
+            and not member_info_from(event.new_chat_member).is_member
+        ):
+            marriage = await app.repo.marriage_of(chat_id, user_id)
+            info = await app.perms.member(chat_id, user_id, fresh=True) if marriage else None
+            if marriage and info and not info.is_member:
+                await app.repo.end_marriage(chat_id, marriage.id, left_at=int(event.date.timestamp()))
     # Подписка/отписка на обязательный ресурс — сбрасываем кэш проверки.
     if await app.repo.groups_for_resource(chat_id):
         app.subs.invalidate(chat_id, user_id)
