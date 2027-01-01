@@ -397,6 +397,7 @@ def panel_ads(group: Group) -> InlineKeyboardMarkup:
                 )
             ],
             [_btn(f"Белый список ботов ({len(group.ads_allow.split())})", ce.BADGE, callback_data=f"pa:{g}:adallow")],
+            [_btn("Обновить проверку", ce.GEAR, callback_data=f"pa:{g}:ads")],
             [_back_to(g, "spam")],
         ]
     )

@@ -11,7 +11,7 @@ import sys
 
 from aiogram import Bot, Dispatcher, Router
 from aiogram.client.default import DefaultBotProperties
-from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramForbiddenError
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BotCommandScopeAllGroupChats, BotCommandScopeAllPrivateChats, ErrorEvent
 
@@ -88,8 +88,13 @@ async def _configure_bot(bot: Bot) -> None:
             supports_inline_queries=True,
             inline_query_placeholder="Поиск по справке: мут, бан, реклама…",
         )
-    except TelegramBadRequest as e:
-        log.warning("setMySettings: %s — включите Bot-to-Bot и inline в @BotFather", e.message)
+    except TelegramBadRequest:
+        # Ошибка параметров inline не должна отключать доставку сообщений ботов.
+        log.warning("setMySettings: проверьте inline в @BotFather, включаем Bot-to-Bot отдельно")
+        try:
+            await bot.set_my_settings(can_communicate_with_bots=True)
+        except (TelegramAPIError, OSError) as exc:
+            log.warning("Bot-to-Bot: %s, проверьте @BotFather", type(exc).__name__)
     # Описание бота — из texts.py; меняем, только если отличается.
     try:
         if (await bot.get_my_description()).description != texts.BOT_DESCRIPTION:

@@ -70,22 +70,36 @@ async def bot_ads(handler, event: TelegramObject, data):
             return
         app.ads.seen.set(uid, True, 3600)
         group = await app.repo.get_group(gid)
-        if not group or not owns_group(app, group) or not group.ads_enabled:
+        if not group or not owns_group(app, group):
+            return
+        if not group.ads_enabled:
+            app.ads.record(event, "фильтр выключен")
             return
         sender = event.from_user.id
         if str(sender) in group.ads_allow.split() or await app.repo.is_trusted(gid, sender):
+            app.ads.record(event, "бот в исключениях")
             return
-        result = await app.ads.check(event, group)
+        try:
+            result = await app.ads.check(event, group)
+        except Exception:
+            app.ads.record(event, "ошибка анализа")
+            raise
+        outcome = result.keep_reason or "наблюдение"
+        success = False
         if result.action == "delete":
-            success = await app.gw.delete_message(gid, event.message_id)
-            if success:
-                await app.repo.record_ad_deletion(gid)
-            else:
+            try:
+                success = await app.gw.delete_message(gid, event.message_id)
+            except Exception:
+                app.ads.record(event, f"{result.score}/100 · ошибка удаления")
+                raise
+            outcome = "удалено" if success else "Telegram отклонил удаление"
+            if not success:
                 log.warning("Антиреклама: не удалось удалить %s/%s", gid, event.message_id)
+        app.ads.record(event, f"{result.score}/100 · {outcome}")
         if group.ads_observe or result.score >= SUSPICIOUS:
-            log.info(
-                "Антиреклама %s/%s %s score=%s %s", gid, event.message_id, result.action, result.score, result.reasons
-            )
+            log.info("Антиреклама %s/%s %s score=%s %s", gid, event.message_id, outcome, result.score, result.reasons)
+        if success:
+            await app.repo.record_ad_deletion(gid)
     except Exception as exc:  # noqa: BLE001 — отказ классификатора всегда оставляет сообщение
         log.warning("Антиреклама %s/%s: %s", gid, event.message_id, type(exc).__name__)
 

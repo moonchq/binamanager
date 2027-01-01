@@ -7,6 +7,7 @@ import logging
 import secrets
 
 from aiogram import F, Router
+from aiogram.exceptions import TelegramAPIError
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
@@ -47,6 +48,15 @@ async def _edit(cb: CallbackQuery, app: AppContext, text: str, markup) -> None:
         await cb.answer("Экран устарел. Откройте раздел заново.")
         return
     await app.gw.edit_message(cb.message.chat.id, cb.message.message_id, text, markup)
+
+
+async def _ads_view(app: AppContext, group) -> str:
+    try:
+        rights = await app.perms.bot_rights(group.chat_id)
+    except (TelegramAPIError, OSError):
+        rights = None
+    can_delete = rights.is_admin and rights.can_delete_messages if rights else None
+    return texts.ads_view(group, app.ads.last.get(group.chat_id), can_delete)
 
 
 async def protection_view(app, group):
@@ -265,7 +275,7 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
         await cb.answer()
         return
     if action == "ads":
-        await _edit(cb, app, texts.ads_view(group), kb.panel_ads(group))
+        await _edit(cb, app, await _ads_view(app, group), kb.panel_ads(group))
         await cb.answer()
         return
     if action == "people":
@@ -322,7 +332,7 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
             "adwatch": {"ads_observe": not group.ads_observe},
         }
         fresh = require_group(await app.repo.update_group(gid, **changes[action]))
-        await _edit(cb, app, texts.ads_view(fresh), kb.panel_ads(fresh))
+        await _edit(cb, app, await _ads_view(app, fresh), kb.panel_ads(fresh))
         await cb.answer()
         return
     if action in ("tmat", "tnsfw", "tvoice"):

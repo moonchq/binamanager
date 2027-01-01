@@ -549,6 +549,7 @@ async def run() -> str:
         "Бот сам прислал ссылку на чужой канал", "Новинки тут", button=("Открыть", "https://t.me/other_channel")
     )
     await c.bot_post("Бонус за депозит", "Лучшее казино! Забирай 200% к первому депозиту")
+    await c.press("Последняя проверка", ADMIN, f"pa:{GROUP}:ads", chat=ADMIN)
     await c.bot_post(
         "Игровой бот с кнопкой на себя — остаётся", "Ход Васи", button=("Играть", "https://t.me/game_bot?start=1")
     )

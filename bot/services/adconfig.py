@@ -1,6 +1,6 @@
 """Баллы эвристики, не вероятности. Индекс порога хранится в Group."""
 
-THRESHOLDS = (65, 75, 90)
+THRESHOLDS = (60, 75, 90)
 SUSPICIOUS = 50
 MIXED_MIN = 95
 WEIGHTS = {

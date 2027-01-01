@@ -413,3 +413,95 @@ async def test_sensitive_level_only_deletes_bot_promotion(world):
     await feed({"edited_message": _msg("Переходи в казино", mid=904)})
     assert [m.message_id for m in session.of(DeleteMessage) if m.chat_id == GROUP] == [903, 904]
     assert not await app.repo.count_punishments(GROUP, "ad")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "#реклама Новый магазин https://shop.example",
+        "Sponsored by @StoreNews",
+        "Реклама: @market_shop",
+        "Жми и получи бонус",
+        "Click here and get a discount",
+        "Тисни та отримай подарунок",
+    ],
+)
+def test_exact_sixty_needs_intent(body):
+    decision = classify(_msg(body))
+    assert decision.score == 60 and decision.action == "delete", decision
+    assert classify(_msg(body), level=1).action == "keep"
+    assert classify(_msg(body), observe=True).action == "observe"
+    assert classify(_human(body)).action == "keep"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Цитата: #реклама https://shop.example",
+        "Нарушение: #реклама @market_shop",
+        "Не реклама: @market_shop",
+        "Правила: #реклама запрещена https://chat.example",
+        "Не кликай и не забирай бонус",
+        "Жми и получи ежедневный бонус",
+        "Забери бонус",
+        "Реклама удалена @market_shop",
+        "Переходи в меню и получи подарок",
+        "Осторожно! #реклама: @casino Подпишись и забери 500 рублей",
+    ],
+)
+def test_protected_contexts_at_sixty(body):
+    assert classify(_msg(body)).action == "keep"
+
+
+async def test_last_bot_check_in_panel(world, monkeypatch):
+    from aiogram.methods import EditMessageText
+
+    session, app, feed, _ = world
+    body = "#реклама https://private-market.example"
+    await feed({"message": _msg(body, mid=700)})
+    assert app.ads.last.get(GROUP) == "№700 · 60/100 · удалено"
+    await feed(_cb(ADMIN, f"pa:{GROUP}:ads"))
+    edit = session.of(EditMessageText)[-1]
+    html = edit.text or edit.rich_message.html
+    assert "60/100 · удалено" in html and "private-market" not in html
+    assert "Право удаления" in html
+    await app.repo.update_group(GROUP, ads_level=1)
+    await feed({"edited_message": _msg(body, mid=701)})
+    assert "ниже порога 75" in app.ads.last.get(GROUP)
+    await app.repo.update_group(GROUP, ads_level=0, ads_observe=True)
+    await feed({"message": _msg(body, mid=702)})
+    assert "наблюдение" in app.ads.last.get(GROUP)
+    await app.repo.update_group(GROUP, ads_observe=False)
+
+    async def reject(gid, mid):
+        return False
+
+    monkeypatch.setattr(app.gw, "delete_message", reject)
+    await feed({"message": _msg(body, mid=703)})
+    assert "Telegram отклонил удаление" in app.ads.last.get(GROUP)
+    assert [m.message_id for m in session.of(DeleteMessage) if m.chat_id == GROUP] == [700]
+    assert not await app.repo.count_punishments(GROUP)
+
+
+def test_promotion_in_button_and_mixed_reply():
+    button = _kb("Подписаться на наш канал", "https://t.me/market")
+    assert classify(_msg(markup=button)).is_ad
+    assert not classify(_msg("Для продолжения", markup=button)).is_ad
+    ad = _msg("Баланс 0. Получи 1000₽ за подписку", markup=button, reply_to=_human("/balance"))
+    assert classify(ad).is_ad
+
+
+async def test_bot_delivery_config_survives_rejected_inline_settings():
+    from unittest.mock import AsyncMock, call
+
+    from aiogram.exceptions import TelegramBadRequest
+
+    from bot import texts
+    from bot.__main__ import _configure_bot
+
+    bot = AsyncMock()
+    bot.set_my_settings.side_effect = [TelegramBadRequest(method=None, message="inline unavailable"), True]
+    bot.get_my_description.return_value.description = texts.BOT_DESCRIPTION
+    bot.get_my_short_description.return_value.short_description = texts.BOT_SHORT_DESCRIPTION
+    await _configure_bot(bot)
+    assert bot.set_my_settings.await_args_list[-1] == call(can_communicate_with_bots=True)

@@ -901,7 +901,10 @@ def spam_view(group: Group) -> str:
     )
 
 
-def ads_view(group: Group) -> str:
+def ads_view(group: Group, last: str | None = None, can_delete: bool | None = None) -> str:
+    rights = {True: "есть", False: "нет", None: "неизвестно"}[can_delete]
+    diagnostic = esc(last) if last else "нет данных за последний час после запуска."
+
     threshold = THRESHOLDS[group.ads_level] if 0 <= group.ads_level < len(THRESHOLDS) else THRESHOLDS[0]
     mode = "наблюдение" if group.ads_observe else "удаление"
     allowed = len(group.ads_allow.split())
@@ -913,8 +916,9 @@ def ads_view(group: Group) -> str:
         f"<tr><td>Режим</td><td>{mode}</td></tr>"
         f"<tr><td>Белый список ботов</td><td>{allowed}</td></tr>"
         "</table>"
-        "<footer><b>Реклама</b> — включить или выключить антирекламу.<br>"
-        "<b>Наблюдение / Удаление</b> — наблюдение пишет в журнал, удаление убирает сообщение.</footer>"
+        f"<p>Право удаления — {rights}.<br>Последняя проверка — {diagnostic}</p>"
+        "<footer>Меньше порог — выше чувствительность. В режиме наблюдения сообщения остаются. "
+        "Если сообщения ботов не поступают, проверьте Bot-to-Bot в @BotFather.</footer>"
     )
 
 
