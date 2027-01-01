@@ -555,3 +555,62 @@ def test_threshold_boundaries(text, score):
         decision = classify(_msg(f"{text} {url}"), level)
         assert decision.score == score
         assert decision.is_ad == (score >= threshold)
+
+
+GAME_PITCH = """Надоели скучные вечеринки? Наш бот проводит игры в твоём чате.
+Вас ждут 12 режимов и 30 ролей с разными способностями.
+Перки для каждого героя и модификаторы — придумай свои правила.
+Турниры, сезоны и рейтинг команд.
+Старт за 5 секунд. Без регистрации.
+Твоя группа готова? 👇"""
+
+
+@pytest.mark.parametrize(
+    "post",
+    [
+        GAME_PITCH,
+        GAME_PITCH.replace("Перки", "Новые испытания для всей команды. " * 16 + "Перки"),
+        (
+            "Try our bot for your group!\n12 modes with unique abilities\nQuests and achievements\n"
+            "Start in 5 seconds. No registration. Add to your group!"
+        ),
+        (
+            "Спробуйте наш бот для друзів!\n20 режимів для команд\nКвести та досягнення для кожного\n"
+            "Старт за 5 секунд. Без реєстрації. Додайте до чату!"
+        ),
+    ],
+)
+def test_whole_game_pitch(post):
+    assert classify(_msg(post)).action == "delete"
+    assert classify(_msg(post), observe=True).action == "observe"
+    assert classify(_human(post)).action == "keep"
+    assert classify(_msg(post, reply_to=_human("/help"))).action == "keep"
+
+
+def test_game_pitch_requires_independent_evidence():
+    for text in (
+        GAME_PITCH.replace("Надоели", "Сегодня"),
+        GAME_PITCH.replace("Без регистрации.", ""),
+        GAME_PITCH.replace("Твоя группа готова? 👇", ""),
+        "Твой ход! " + GAME_PITCH,
+        "Правила игры. " + GAME_PITCH,
+        "Осторожно! " + GAME_PITCH,
+        "Цитата. " + GAME_PITCH,
+    ):
+        assert classify(_msg(text)).action == "keep"
+    quoted = _msg(GAME_PITCH, entities=[MessageEntity(type="blockquote", offset=0, length=12)])
+    assert classify(quoted).action == "keep"
+    body = GAME_PITCH.split("Твоя группа")[0]
+    assert classify(_msg(body, markup=_kb("Играть", "https://t.me/otherbot"))).action == "keep"
+    assert classify(_msg(body, markup=_kb("Добавить в чат", "https://t.me/otherbot"))).is_ad
+
+
+async def test_game_pitch_edit_caption(world):
+    session, app, feed, _ = world
+    await feed({"message": _msg("Город засыпает", mid=921)})
+    edited = _msg(mid=921).model_copy(update={"caption": GAME_PITCH})
+    await feed({"edited_message": edited})
+    await feed({"message": _msg("Ваша роль — комиссар", mid=922)})
+    assert [m.message_id for m in session.of(DeleteMessage)] == [921]
+    assert not await app.repo.count_punishments(GROUP)
+    assert not session.of(SendMessage)

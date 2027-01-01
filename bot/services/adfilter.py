@@ -290,6 +290,66 @@ def _evaluate(raw, button, urls, context, level, observe, kinds, unsolicited):
     )
 
 
+# У длинного объявления предложение, преимущества и призыв часто в разных абзацах.
+_PITCH_OPEN = _pattern(
+    r"забудь(?:те)?\b|надоел[аио]?\b|устал[аи]?\s+от|попробуй(?:те)?\b|"
+    r"забудьмо\b|набридл[аои]?\b|спробуй(?:те)?\b|forget\b|tired of\b|try our\b"
+)
+_PRODUCT = _pattern(r"бот(?:а|ом|ів|ы)?\b|серв[иі]с\b|bot\b|service\b")
+_FEATURES = (
+    _pattern(r"\d{1,4}\s+(?:рол|режим|уровн|рівн|roles|modes|levels)"),
+    _pattern(r"перк[иі]|модиф[иі]катор|способност|здібност|perks|modifiers|abilities"),
+    _pattern(r"ачивки|достижени|досягнен|сезон|рейтинг|турнир|турнір|ranking|achievements|seasons|leaderboard"),
+    _pattern(r"мини-игр|міні-ігр|задани|завдан|квест|quests|challenges"),
+)
+_FAST_START = _pattern(
+    r"(?:старт|запуск|начни|начните|почни|start|launch)\s+(?:за|in)\s+(?:\d{1,3}\s+)?(?:секунд|минут|хвилин|seconds|minutes)"
+)
+_NO_SIGNUP = _pattern(r"без регистраци|без реєстраці|no sign[ -]?up|no registration|without registration")
+_AUDIENCE = _pattern(r"(?:тво|ваш)\w{0,3}\s+(?:груп|чат|компан|спільнот)|your (?:group|chat|community)")
+_INSTALL = _pattern(r"(?:добав(?:ь|ьте|ить)|додай(?:те)?|додати|add)\b[^\n.!?]{0,40}\b(?:груп|чат|group|chat)")
+_LIVE_GAME = _pattern(
+    r"ваша роль|твой ход|ваш хід|игра началась|гра почалася|итоги игры|правила (?:игры|чата|гри|чату)|"
+    r"до начала|игроков в лобби|ваша черга|your turn|your role|game (?:started|over|rules)|players joined"
+)
+_CITED = {"blockquote", "expandable_blockquote", "pre", "code"}
+
+
+def _product_pitch(
+    message: Message, cleaned: str, context: set[str], buttons: list, level: int, observe: bool
+) -> Decision | None:
+    if len(cleaned) < 120 or message.reply_to_message or message.forward_origin or message.quote:
+        return None
+    if context - {"game", "service"} or any(
+        entity.type in _CITED for entity in message.entities or message.caption_entities or ()
+    ):
+        return None
+    body = LINK.sub(" ", cleaned)
+    head, tail = body[:240], body[-240:]
+    if not (_PITCH_OPEN.search(head) and _PRODUCT.search(head)):
+        return None
+    # «Собери свои правила» описывает возможность игры. Инструкции и сводки не трогаем.
+    if _LIVE_GAME.search(body) or SIGNALS["service"].search(body.replace("свои правила", "")):
+        return None
+    if not (_FAST_START.search(tail) and _NO_SIGNUP.search(tail)):
+        return None
+    if sum(bool(feature.search(body)) for feature in _FEATURES) < 2:
+        return None
+    if sum(any(feature.search(line) for feature in _FEATURES) for line in body.splitlines()) < 2:
+        return None
+    if not (
+        _INSTALL.search(tail)
+        or (_AUDIENCE.search(tail) and "👇" in tail)
+        or any(b.url and _INSTALL.search(_clean(b.text)) for b in buttons)
+    ):
+        return None
+    matched = ["product_pitch", "feature_list", "easy_start", "group_invite"]
+    score = sum(WEIGHTS[key] for key in matched)
+    if score < max(THRESHOLDS[level], MIXED_MIN):
+        return None
+    return Decision(True, score, ["рекламная презентация для групп"], matched, "observe" if observe else "delete")
+
+
 def classify(message: Message, level: int = 0, observe: bool = False, known: dict[str, str] | None = None) -> Decision:
     if not message.from_user or not message.from_user.is_bot or message.sender_chat:
         return Decision(False, 0, [], [], "keep")
@@ -331,7 +391,8 @@ def classify(message: Message, level: int = 0, observe: bool = False, known: dic
     if message.reply_to_message and (message.reply_to_message.text or "").startswith("/"):
         context.add("command")
     buttons = _buttons(message.reply_markup)
-    if ACCESS.search(cleaned) or any(ACCESS.search(_clean(b.text)) for b in buttons):
+    access_prompt = ACCESS.search(cleaned) or any(ACCESS.search(_clean(b.text)) for b in buttons)
+    if access_prompt:
         context.add("service")
 
     def evaluate(start, button="", url=None):
@@ -344,7 +405,10 @@ def classify(message: Message, level: int = 0, observe: bool = False, known: dic
     for b in buttons:
         url = b.url or (b.login_url and b.login_url.url) or (b.web_app and b.web_app.url)
         results.append(evaluate(max(0, len(raw) - 480), b.text, url))
-    return max(results, key=lambda r: (r.is_ad, r.suspicious, r.score, len(r.targets)))
+    best = max(results, key=lambda r: (r.is_ad, r.suspicious, r.score, len(r.targets)))
+    if best.is_ad or access_prompt:
+        return best
+    return _product_pitch(message, cleaned, context, buttons, level, observe) or best
 
 
 class AdFilter:

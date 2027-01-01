@@ -4,6 +4,10 @@ THRESHOLDS = (40, 45, 50, 60)
 SUSPICIOUS = min(THRESHOLDS)
 MIXED_MIN = 95
 WEIGHTS = {
+    "product_pitch": 25,
+    "feature_list": 20,
+    "easy_start": 25,
+    "group_invite": 25,
     "cta": 35,
     "basic_cta": 10,
     "project": 30,
