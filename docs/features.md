@@ -132,117 +132,109 @@
 ## [bot/handlers/moderation.py](../bot/handlers/moderation.py)
 
 - [`bot_ads`](../bot/handlers/moderation.py#L54)
-  → `app.ads.check`, `app.ads.seen.get`, `app.ads.seen.set`, `app.gw.delete_message`, `app.repo.get_group`, `app.repo.is_trusted`, `app.repo.record_ad_deletion`, `owns_group`
-- [`edited_message`](../bot/handlers/moderation.py#L94) `router.edited_message()`
+  → `app.ads.check`, `app.ads.record`, `app.ads.seen.get`, `app.ads.seen.set`, `app.gw.delete_message`, `app.journal.write`, `app.repo.add_ad_marks`, `app.repo.get_group`, `app.repo.is_trusted`, `app.repo.record_ad_deletion`, `kb.not_ad`, `owns_group`
+- [`edited_message`](../bot/handlers/moderation.py#L118) `router.edited_message()`
   → `app.guard.check_edit`, `app.repo.get_group`, `owns_group`
-- [`_tell`](../bot/handlers/moderation.py#L133)
+- [`_tell`](../bot/handlers/moderation.py#L157)
   → `_name`, `app.gw.send_message`, `app.tidy.transient`
-- [`_whisper`](../bot/handlers/moderation.py#L148)
+- [`_whisper`](../bot/handlers/moderation.py#L172)
   → `app.gw.send_ephemeral`, `app.tidy.transient`
-- [`_resolve_target`](../bot/handlers/moderation.py#L173)
+- [`_resolve_target`](../bot/handlers/moderation.py#L197)
   → `_name`, `_real_reply`, `app.repo.user_by_username`
-- [`_bot_allowed`](../bot/handlers/moderation.py#L200)
+- [`_bot_allowed`](../bot/handlers/moderation.py#L224)
   → `app.perms.bot_rights`, `texts.mod_bot_rights`
-- [`_protected`](../bot/handlers/moderation.py#L209)
+- [`_protected`](../bot/handlers/moderation.py#L233)
   → `app.perms.member`, `app.ranks.of`, `can_act_on`, `texts.mod_target_admin`, `texts.mod_target_bot`, `texts.mod_target_higher`
-- [`_journal`](../bot/handlers/moderation.py#L221)
+- [`_journal`](../bot/handlers/moderation.py#L245)
   → `_name`, `app.journal.write`, `texts.log_entry`
-- [`moderation`](../bot/handlers/moderation.py#L237) `router.message(ModCommandFilter())`
+- [`moderation`](../bot/handlers/moderation.py#L261) `router.message(ModCommandFilter())`
   → `_add_back`, `_amnesty_ask`, `_delete`, `_info`, `_list_page`, `_report`, `_resolve_target`, `_set_rank`, `_tell`, `app.gw.send_message`, `app.ranks.of`, `app.ranks.required`, `app.repo.get_group`, `app.tidy.transient`, `is_developer`, `owns_group`, `texts.cmd_hint`, `texts.mod_rank_low`
-- [`apply_action`](../bot/handlers/moderation.py#L336)
+- [`apply_action`](../bot/handlers/moderation.py#L360)
   → `_bot_allowed`, `_journal`, `_known_name`, `_protected`, `_tell`, `_unwarn`, `_warn`, `app.flood.reset`, `app.gw.ban`, `app.gw.restrict`, `app.gw.send_message`, `app.gw.unban`, `app.gw.unrestrict`, `app.ranks.required`, `app.repo.add_ban`, `app.repo.add_mute`, `app.repo.add_punishment`, `app.repo.add_trusted`, `app.repo.now`, `app.repo.remove_ban`, `app.repo.remove_mute`, `app.repo.remove_trusted`, `app.repo.set_flood_state`, `texts.mod_done`
-- [`_delete`](../bot/handlers/moderation.py#L422)
+- [`_delete`](../bot/handlers/moderation.py#L446)
   → `_bot_allowed`, `_journal`, `_name`, `_real_reply`, `_tell`, `app.gw.delete_message`
-- [`_warn_settings`](../bot/handlers/moderation.py#L441)
+- [`_warn_settings`](../bot/handlers/moderation.py#L465)
   → `app.repo.get_group`
-- [`_warn`](../bot/handlers/moderation.py#L448)
+- [`_warn`](../bot/handlers/moderation.py#L472)
   → `_journal`, `_known_name`, `_tell`, `_warn_settings`, `app.gw.ban`, `app.gw.restrict`, `app.gw.send_message`, `app.repo.active_warns`, `app.repo.add_ban`, `app.repo.add_mute`, `app.repo.add_punishment`, `app.repo.add_warn`, `app.repo.clear_warns`, `app.repo.now`, `texts.punishment_label`, `texts.warn_done`, `texts.warn_limit_hit`
-- [`_unwarn`](../bot/handlers/moderation.py#L506)
+- [`_unwarn`](../bot/handlers/moderation.py#L530)
   → `_journal`, `_tell`, `_warn_settings`, `app.gw.send_message`, `app.repo.active_warns`, `app.repo.now`, `app.repo.remove_last_warn`, `texts.unwarn_done`
-- [`_set_rank`](../bot/handlers/moderation.py#L526)
+- [`_set_rank`](../bot/handlers/moderation.py#L550)
   → `_assignable`, `_journal`, `_tell`, `app.gw.send_message`, `app.ranks.of`, `app.repo.set_rank`, `can_act_on`, `can_assign`, `texts.mod_cant_assign`, `texts.mod_done`, `texts.mod_target_bot`, `texts.mod_target_higher`
-- [`_info`](../bot/handlers/moderation.py#L588)
+- [`_info`](../bot/handlers/moderation.py#L612)
   → `_name`, `_resolve_target`, `_tell`, `_warn_settings`, `app.ranks.of`, `app.ranks.staff`, `app.repo.active_warns`, `app.repo.now`, `texts.rank_info`, `texts.staff_list`, `texts.warns_list`
-- [`_list_page`](../bot/handlers/moderation.py#L620)
+- [`_list_page`](../bot/handlers/moderation.py#L644)
   → `_warn_settings`, `app.repo.active_bans`, `app.repo.active_mutes`, `app.repo.now`, `app.repo.warned_members`, `kb._btn`, `kb._kb`
-- [`list_page`](../bot/handlers/moderation.py#L651) `router.callback_query(F.data.regexp('^lst:[0-9]{1,19}:(banlist|mutelist|warnlist):[0-9]{1,8}$'))`
+- [`list_page`](../bot/handlers/moderation.py#L675) `router.callback_query(F.data.regexp('^lst:[0-9]{1,19}:(banlist|mutelist|warnlist):[0-9]{1,8}$'))`
   → `_list_page`, `app.gw.edit_message`, `app.ranks.allowed`, `app.repo.get_group`, `owns_group`
-- [`_add_back`](../bot/handlers/moderation.py#L676)
+- [`_add_back`](../bot/handlers/moderation.py#L700)
   → `_journal`, `_name`, `_tell`, `app.gw.create_invite`, `app.gw.send_ephemeral`, `app.gw.send_message`, `app.gw.unban`, `app.perms.bot_rights`, `app.perms.member`, `app.ranks.required`, `app.repo.has_started`, `app.repo.now`, `app.repo.remove_ban`, `app.tidy.transient`, `kb.join_link`, `texts.add_done`, `texts.add_invite_dm`, `texts.add_link_for_admin`, `texts.invite_return`, `texts.mod_bot_rights`, `texts.mod_target_bot`
-- [`_amnesty_ask`](../bot/handlers/moderation.py#L732)
+- [`_amnesty_ask`](../bot/handlers/moderation.py#L756)
   → `_name`, `_tell`, `app.confirmations.set`, `app.repo.active_bans`, `app.tidy.transient`, `kb.amnesty_confirm`, `texts.amnesty_ask`
-- [`amnesty_button`](../bot/handlers/moderation.py#L748) `router.callback_query(F.data.startswith('am:'))`
+- [`amnesty_button`](../bot/handlers/moderation.py#L772) `router.callback_query(F.data.startswith('am:'))`
   → `_amnesty_running.add`, `_amnesty_running.discard`, `_name`, `app.confirmations.consume`, `app.gw.delete_message`, `app.gw.send_message`, `app.gw.unban`, `app.journal.write`, `app.ranks.of`, `app.ranks.required`, `app.repo.active_bans`, `app.repo.get_group`, `app.repo.remove_ban`, `owns_group`, `texts.amnesty_done`, `texts.log_entry`, `texts.mod_rank_low`
-- [`_report`](../bot/handlers/moderation.py#L813)
+- [`_report`](../bot/handlers/moderation.py#L837)
   → `_journal`, `_name`, `_real_reply`, `_whisper`, `app.gw.delete_message`, `app.gw.send_message`, `app.ranks.staff`, `app.repo.has_started`, `app.reports.add`, `app.reports.allow`, `app.reports.get`, `kb.report_actions`, `texts.report_dm`, `texts.report_sent`
 
 ## [bot/handlers/multibots.py](../bot/handlers/multibots.py)
 
 `BotFlow` · token, confirm, search, retoken, retoken_confirm
 
-- [`_authorized`](../bot/handlers/multibots.py#L53)
+- [`_authorized`](../bot/handlers/multibots.py#L52)
   → `_private`
-- [`_edit`](../bot/handlers/multibots.py#L60)
+- [`_edit`](../bot/handlers/multibots.py#L59)
   → `app.gw.edit_message`
-- [`_owned_bot`](../bot/handlers/multibots.py#L74)
+- [`_owned_bot`](../bot/handlers/multibots.py#L73)
   → `_int_part`, `app.repo.get_personal_bot`
-- [`_bots_page`](../bot/handlers/multibots.py#L86)
+- [`_bots_page`](../bot/handlers/multibots.py#L85)
   → `app.repo.count_bot_groups`, `app.repo.list_personal_bots`
-- [`_home_data`](../bot/handlers/multibots.py#L107)
+- [`_home_data`](../bot/handlers/multibots.py#L106)
   → `_bots_page`, `app.repo.luna_balance`, `kb.bots_list_kb`, `texts.my_bots`
-- [`_render_home`](../bot/handlers/multibots.py#L115)
+- [`_render_home`](../bot/handlers/multibots.py#L114)
   → `_edit`, `_home_data`, `state.get_data`
-- [`open_my_bots`](../bot/handlers/multibots.py#L130) `router.message(F.chat.type == 'private', Command('multibot'))` `router.message(F.chat.type == 'private', F.text.func(lambda text: isinstance(text, str) and text.strip().lower() == kb.BTN_MULTIBOT.lower()))`
+- [`open_my_bots`](../bot/handlers/multibots.py#L129) `router.message(F.chat.type == 'private', Command('multibot'))` `router.message(F.chat.type == 'private', F.text.func(lambda text: isinstance(text, str) and text.strip().lower() == kb.BTN_MULTIBOT.lower()))`
   → `_home_data`, `app.gw.send_message`, `kb.BTN_MULTIBOT.lower`, `state.clear`
-- [`mb_home`](../bot/handlers/multibots.py#L139) `router.callback_query(F.data.in_({'mb:home', 'mb:list'}))`
+- [`mb_home`](../bot/handlers/multibots.py#L138) `router.callback_query(F.data.in_({'mb:home', 'mb:list'}))`
   → `_authorized`, `_render_home`, `state.clear`
-- [`mb_list`](../bot/handlers/multibots.py#L148) `router.callback_query(F.data.startswith('mb:list:'))`
+- [`mb_list`](../bot/handlers/multibots.py#L147) `router.callback_query(F.data.startswith('mb:list:'))`
   → `_authorized`, `_int_part`, `_render_home`
-- [`mb_search`](../bot/handlers/multibots.py#L160) `router.callback_query(F.data == 'mb:search')`
+- [`mb_search`](../bot/handlers/multibots.py#L159) `router.callback_query(F.data == 'mb:search')`
   → `_authorized`, `_edit`, `kb.bot_cancel_kb`, `state.clear`, `state.set_state`
-- [`mb_search_input`](../bot/handlers/multibots.py#L170) `router.message(StateFilter(BotFlow.search), F.chat.type == 'private')`
+- [`mb_search_input`](../bot/handlers/multibots.py#L169) `router.message(StateFilter(BotFlow.search), F.chat.type == 'private')`
   → `_TOKENISH.search`, `_home_data`, `app.gw.delete_message`, `app.gw.send_message`, `app.tidy.transient`, `state.clear`, `state.update_data`
-- [`mb_new`](../bot/handlers/multibots.py#L198) `router.callback_query(F.data == 'mb:new')`
+- [`mb_new`](../bot/handlers/multibots.py#L197) `router.callback_query(F.data == 'mb:new')`
   → `_authorized`, `_edit`, `app.repo.luna_balance`, `kb.bot_new_kb`, `state.clear`, `texts.bot_create_instruction`
-- [`mb_add`](../bot/handlers/multibots.py#L208) `router.callback_query(F.data == 'mb:add')`
+- [`mb_add`](../bot/handlers/multibots.py#L207) `router.callback_query(F.data == 'mb:add')`
   → `_authorized`, `_edit`, `app.repo.luna_balance`, `kb.bot_cancel_kb`, `state.clear`, `state.set_state`, `texts.bot_token_wait`, `texts.mb_need_balance`
-- [`mb_token`](../bot/handlers/multibots.py#L223) `router.message(StateFilter(BotFlow.token), F.chat.type == 'private')`
+- [`mb_token`](../bot/handlers/multibots.py#L222) `router.message(StateFilter(BotFlow.token), F.chat.type == 'private')`
   → `_home_data`, `app.cipher.encrypt`, `app.cipher.fingerprint`, `app.gw.delete_message`, `app.gw.send_message`, `app.repo.get_personal_bot_by_telegram_id`, `app.repo.get_personal_bot_by_token_hash`, `app.repo.luna_balance`, `app.tidy.junk`, `app.tidy.transient`, `is_main_bot_token`, `kb.bot_cancel_kb`, `kb.bot_confirm_kb`, `state.clear`, `state.set_state`, `state.update_data`, `texts.bot_confirm`, `texts.bot_token_checking`, `texts.bot_token_invalid`
-- [`mb_create`](../bot/handlers/multibots.py#L294) `router.callback_query(F.data.regexp('^mb:create(:|$)'))`
+- [`mb_create`](../bot/handlers/multibots.py#L293) `router.callback_query(F.data.regexp('^mb:create(:|$)'))`
   → `_authorized`, `_edit`, `_render_home`, `app.cipher.decrypt`, `app.repo.luna_balance`, `kb.bot_cancel_kb`, `kb.bot_created_kb`, `state.clear`, `state.get_data`, `state.get_state`, `texts.bot_create_error`, `texts.bot_created`
-- [`mb_cancel`](../bot/handlers/multibots.py#L329) `router.callback_query(F.data == 'mb:cancel')`
+- [`mb_cancel`](../bot/handlers/multibots.py#L328) `router.callback_query(F.data == 'mb:cancel')`
   → `_authorized`, `_render_home`, `state.clear`
-- [`mb_bot`](../bot/handlers/multibots.py#L338) `router.callback_query(F.data.startswith('mb:b:'))`
+- [`mb_bot`](../bot/handlers/multibots.py#L337) `router.callback_query(F.data.startswith('mb:b:'))`
   → `_authorized`, `_edit`, `_owned_bot`, `app.repo.count_bot_groups`, `kb.bot_panel_kb`, `state.clear`, `texts.bot_panel`
-- [`mb_settings`](../bot/handlers/multibots.py#L351) `router.callback_query(F.data.startswith('mb:set:'))`
+- [`mb_settings`](../bot/handlers/multibots.py#L350) `router.callback_query(F.data.startswith('mb:set:'))`
   → `_authorized`, `_edit`, `_owned_bot`, `kb.bot_settings_kb`, `state.clear`, `texts.bot_settings_view`
-- [`mb_toggle`](../bot/handlers/multibots.py#L363) `router.callback_query(F.data.startswith('mb:t:'))`
+- [`mb_toggle`](../bot/handlers/multibots.py#L362) `router.callback_query(F.data.startswith('mb:t:'))`
   → `_authorized`, `_edit`, `_owned_bot`, `app.repo.count_bot_groups`, `app.repo.get_personal_bot`, `kb.bot_panel_kb`, `kb.bot_settings_kb`, `texts.bot_panel`, `texts.bot_settings_view`
-- [`mb_retoken`](../bot/handlers/multibots.py#L388) `router.callback_query(F.data.startswith('mb:rt:'))`
+- [`mb_retoken`](../bot/handlers/multibots.py#L387) `router.callback_query(F.data.startswith('mb:rt:'))`
   → `_authorized`, `_edit`, `_owned_bot`, `kb.bot_cancel_kb`, `state.clear`, `state.set_state`, `state.update_data`, `texts.bot_retoken_wait`
-- [`mb_retoken_token`](../bot/handlers/multibots.py#L402) `router.message(StateFilter(BotFlow.retoken), F.chat.type == 'private')`
+- [`mb_retoken_token`](../bot/handlers/multibots.py#L401) `router.message(StateFilter(BotFlow.retoken), F.chat.type == 'private')`
   → `app.cipher.encrypt`, `app.cipher.fingerprint`, `app.gw.delete_message`, `app.gw.send_message`, `app.repo.count_bot_groups`, `app.repo.get_personal_bot`, `app.repo.get_personal_bot_by_telegram_id`, `app.repo.get_personal_bot_by_token_hash`, `app.tidy.junk`, `app.tidy.transient`, `is_main_bot_token`, `kb.bot_cancel_kb`, `kb.bot_panel_kb`, `kb.bot_retoken_confirm_kb`, `state.clear`, `state.get_data`, `state.set_state`, `state.update_data`, `texts.bot_panel`, `texts.bot_retoken_confirm`, `texts.bot_token_checking`, `texts.bot_token_invalid`
-- [`mb_retoken_confirm`](../bot/handlers/multibots.py#L482) `router.callback_query(F.data.startswith('mb:rtc:'))`
+- [`mb_retoken_confirm`](../bot/handlers/multibots.py#L481) `router.callback_query(F.data.startswith('mb:rtc:'))`
   → `_authorized`, `_edit`, `_owned_bot`, `_render_home`, `app.cipher.decrypt`, `app.repo.count_bot_groups`, `app.repo.get_personal_bot`, `kb.bot_panel_kb`, `kb.bot_settings_kb`, `state.clear`, `state.get_data`, `state.get_state`, `texts.bot_panel`, `texts.bot_settings_view`, `texts.error`
-- [`mb_groups`](../bot/handlers/multibots.py#L519) `router.callback_query(F.data.startswith('mb:g:'))`
-  → `_authorized`, `_edit`, `_owned_bot`, `app.repo.list_bot_groups`, `kb.bot_groups_kb`, `texts.bot_groups_view`
-- [`mb_group_remove`](../bot/handlers/multibots.py#L531) `router.callback_query(F.data.startswith('mb:gr:'))`
-  → `_authorized`, `_edit`, `app.repo.get_personal_bot`, `app.repo.list_bot_groups`, `app.repo.remove_bot_group`, `kb.bot_groups_kb`, `texts.bot_groups_view`
-- [`mb_commands`](../bot/handlers/multibots.py#L554) `router.callback_query(F.data.startswith('mb:cmds:'))`
-  → `_authorized`, `_edit`, `_owned_bot`, `kb.bot_commands_kb`, `texts.bot_commands_view`
-- [`mb_commands_apply`](../bot/handlers/multibots.py#L566) `router.callback_query(F.data.startswith('mb:cmdapply:'))` `router.callback_query(F.data.startswith('mb:cmdreset:'))`
-  → `_authorized`, `_edit`, `_owned_bot`, `app.multibots.apply_commands`, `app.repo.get_personal_bot`, `kb.bot_commands_kb`, `texts.bot_commands_view`
-- [`mb_profile`](../bot/handlers/multibots.py#L586) `router.callback_query(F.data.startswith('mb:prof:'))`
+- [`mb_profile`](../bot/handlers/multibots.py#L518) `router.callback_query(F.data.startswith('mb:prof:'))`
   → `_authorized`, `_edit`, `_owned_bot`, `app.multibots.get_profile`, `kb.bot_profile_kb`, `texts.bot_profile_view`
-- [`mb_profile_apply`](../bot/handlers/multibots.py#L598) `router.callback_query(F.data.startswith('mb:profapply:'))`
+- [`mb_profile_apply`](../bot/handlers/multibots.py#L530) `router.callback_query(F.data.startswith('mb:profapply:'))`
   → `_authorized`, `_edit`, `_owned_bot`, `app.multibots.apply_profile`, `app.multibots.get_profile`, `kb.bot_profile_kb`, `texts.MB_DEFAULT_DESCRIPTION.format`, `texts.MB_SHORT_DESCRIPTION.format`, `texts.bot_profile_view`
-- [`mb_stats`](../bot/handlers/multibots.py#L616) `router.callback_query(F.data.startswith('mb:stat:'))`
+- [`mb_stats`](../bot/handlers/multibots.py#L548) `router.callback_query(F.data.startswith('mb:stat:'))`
   → `_authorized`, `_edit`, `_owned_bot`, `app.repo.count_bot_errors`, `app.repo.count_bot_groups`, `kb.bot_stats_kb`, `texts.bot_stats_view`
-- [`mb_errors`](../bot/handlers/multibots.py#L629) `router.callback_query(F.data.startswith('mb:err:'))`
+- [`mb_errors`](../bot/handlers/multibots.py#L561) `router.callback_query(F.data.startswith('mb:err:'))`
   → `_authorized`, `_edit`, `_owned_bot`, `app.repo.list_bot_errors`, `kb.bot_errors_kb`, `texts.bot_errors_view`
-- [`mb_delete_ask`](../bot/handlers/multibots.py#L641) `router.callback_query(F.data.startswith('mb:da:'))`
+- [`mb_delete_ask`](../bot/handlers/multibots.py#L573) `router.callback_query(F.data.startswith('mb:da:'))`
   → `_authorized`, `_edit`, `_owned_bot`, `app.confirmations.set`, `kb.bot_delete_kb`, `texts.bot_delete_ask`
-- [`mb_delete`](../bot/handlers/multibots.py#L654) `router.callback_query(F.data.startswith('mb:d:'))`
+- [`mb_delete`](../bot/handlers/multibots.py#L586) `router.callback_query(F.data.startswith('mb:d:'))`
   → `_authorized`, `_edit`, `_home_data`, `_owned_bot`, `app.confirmations.consume`, `state.clear`, `texts.bot_deleted`
 
 ## [bot/handlers/owner_panel.py](../bot/handlers/owner_panel.py)
@@ -334,29 +326,31 @@
 
 ## [bot/handlers/panel.py](../bot/handlers/panel.py)
 
-- [`_authorized`](../bot/handlers/panel.py#L32)
+- [`_authorized`](../bot/handlers/panel.py#L42)
   → `app.repo.get_group`, `can_configure`
-- [`_edit`](../bot/handlers/panel.py#L45)
+- [`_edit`](../bot/handlers/panel.py#L55)
   → `app.gw.edit_message`
-- [`protection_view`](../bot/handlers/panel.py#L52)
+- [`_ads_view`](../bot/handlers/panel.py#L62)
+  → `app.perms.bot_rights`, `texts.ads_view`
+- [`protection_view`](../bot/handlers/panel.py#L71)
   → `app.perms.bot_rights`, `texts.spam_view`
-- [`_show_panel`](../bot/handlers/panel.py#L69)
+- [`_show_panel`](../bot/handlers/panel.py#L88)
   → `_edit`, `app.perms.bot_rights`, `app.repo.get_group`, `app.repo.list_resources`, `kb.panel`, `require_group`, `texts.panel`
-- [`_leave_input`](../bot/handlers/panel.py#L75)
+- [`_leave_input`](../bot/handlers/panel.py#L94)
   → `app.tidy.anchor`, `state.clear`, `state.get_state`
-- [`connect_from_group`](../bot/handlers/panel.py#L91) `router.callback_query(F.data.startswith('gs:'))`
+- [`connect_from_group`](../bot/handlers/panel.py#L110) `router.callback_query(F.data.startswith('gs:'))`
   → `_edit`, `app.perms.bot_rights`, `app.repo.get_group`, `is_group_owner`, `kb.open_settings`, `texts.setup_done`
-- [`not_an_ad`](../bot/handlers/panel.py#L115) `router.callback_query(F.data.startswith('na:'))`
-  → `app.gw.edit_message`, `app.ranks.allowed`, `app.repo.add_trusted`, `app.repo.forget_ad_marks`, `texts.not_ad_done`
-- [`list_groups`](../bot/handlers/panel.py#L141) `router.callback_query(F.data.regexp('^pg(?::[0-9]{1,6})?$'))`
+- [`not_an_ad`](../bot/handlers/panel.py#L134) `router.callback_query(F.data.startswith('na:'))`
+  → `app.gw.edit_message`, `app.ranks.allowed`, `app.repo.add_trusted`, `app.repo.forget_ad_marks`, `app.repo.get_group`, `owns_group`, `texts.not_ad_done`
+- [`list_groups`](../bot/handlers/panel.py#L164) `router.callback_query(F.data.regexp('^pg(?::[0-9]{1,6})?$'))`
   → `_edit`, `_leave_input`, `kb.groups`, `state.get_data`, `state.update_data`
-- [`open_panel`](../bot/handlers/panel.py#L164) `router.callback_query(F.data.startswith('pn:'))`
+- [`open_panel`](../bot/handlers/panel.py#L187) `router.callback_query(F.data.startswith('pn:'))`
   → `_authorized`, `_leave_input`, `_show_panel`, `state.get_data`
-- [`panel_action`](../bot/handlers/panel.py#L181) `router.callback_query(F.data.startswith('pa:'))`
-  → `_authorized`, `_edit`, `_leave_input`, `_parse`, `_show_panel`, `app.confirmations.consume`, `app.confirmations.set`, `app.gw.leave_chat`, `app.gw.send_message`, `app.perms.is_admin`, `app.ranks.staff`, `app.repo.delete_group`, `app.repo.get_group`, `app.repo.list_resources`, `app.repo.update_group`, `app.tidy.junk`, `is_group_owner`, `kb._back_home`, `kb._kb`, `kb.back`, `kb.captcha_presets`, `kb.delete_resources`, `kb.drop_confirm`, `kb.flood_menu`, `kb.journal`, `kb.mute_presets`, `kb.panel_ads`, `kb.panel_back`, `kb.panel_moderation`, `kb.panel_people`, `kb.panel_settings`, `kb.panel_spam`, `kb.pick_log`, `kb.pick_resource`, `kb.pick_trusted`, `kb.prefixes`, `kb.resources_menu`, `kb.to_groups`, `kb.warn_presets`, `require_group`, `state.get_data`, `state.set_state`, `state.update_data`, `texts.ads_view`, `texts.ask_captcha`, `texts.ask_mute`, `texts.drop_ask`, `texts.flood_view`, `texts.group_deleted`, `texts.journal_view`, `texts.moderation_view`, `texts.people_view`, `texts.ranks_view`, `texts.resources_view`, `texts.settings_view`, `texts.toggle_note`, `texts.warns_view`
-- [`preset_value`](../bot/handlers/panel.py#L416) `router.callback_query(F.data.startswith('pv:'))`
+- [`panel_action`](../bot/handlers/panel.py#L204) `router.callback_query(F.data.startswith('pa:'))`
+  → `_ads_view`, `_authorized`, `_edit`, `_leave_input`, `_parse`, `_show_panel`, `app.confirmations.consume`, `app.confirmations.set`, `app.gw.leave_chat`, `app.gw.send_message`, `app.perms.is_admin`, `app.ranks.staff`, `app.repo.delete_group`, `app.repo.get_group`, `app.repo.list_resources`, `app.repo.update_group`, `app.tidy.junk`, `is_group_owner`, `kb._back_home`, `kb._kb`, `kb.back`, `kb.captcha_presets`, `kb.delete_resources`, `kb.drop_confirm`, `kb.flood_menu`, `kb.journal`, `kb.mute_presets`, `kb.panel_ads`, `kb.panel_back`, `kb.panel_moderation`, `kb.panel_people`, `kb.panel_settings`, `kb.panel_spam`, `kb.pick_log`, `kb.pick_resource`, `kb.pick_trusted`, `kb.prefixes`, `kb.resources_menu`, `kb.to_groups`, `kb.warn_presets`, `require_group`, `state.get_data`, `state.set_state`, `state.update_data`, `texts.ask_captcha`, `texts.ask_mute`, `texts.drop_ask`, `texts.flood_view`, `texts.group_deleted`, `texts.journal_view`, `texts.moderation_view`, `texts.people_view`, `texts.ranks_view`, `texts.resources_view`, `texts.settings_view`, `texts.toggle_note`, `texts.warns_view`
+- [`preset_value`](../bot/handlers/panel.py#L439) `router.callback_query(F.data.startswith('pv:'))`
   → `_authorized`, `_edit`, `_show_panel`, `app.repo.get_group`, `app.repo.update_group`, `kb.flood_menu`, `require_group`, `state.clear`, `texts.flood_view`
-- [`delete_resource`](../bot/handlers/panel.py#L452) `router.callback_query(F.data.startswith('pd:'))`
+- [`delete_resource`](../bot/handlers/panel.py#L475) `router.callback_query(F.data.startswith('pd:'))`
   → `_authorized`, `_edit`, `_parse`, `app.repo.delete_resource`, `app.repo.get_group`, `app.repo.list_resources`, `kb.delete_resources`, `kb.resources_menu`, `require_group`, `texts.resources_view`
 
 ## [bot/handlers/perms.py](../bot/handlers/perms.py)

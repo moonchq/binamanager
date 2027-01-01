@@ -901,9 +901,8 @@ def spam_view(group: Group) -> str:
     )
 
 
-def ads_view(group: Group, last: str | None = None, can_delete: bool | None = None) -> str:
+def ads_view(group: Group, can_delete: bool | None = None) -> str:
     rights = {True: "есть", False: "нет", None: "неизвестно"}[can_delete]
-    diagnostic = esc(last) if last else "нет данных за последний час после запуска."
 
     threshold = THRESHOLDS[group.ads_level] if 0 <= group.ads_level < len(THRESHOLDS) else THRESHOLDS[0]
     mode = "наблюдение" if group.ads_observe else "удаление"
@@ -916,9 +915,7 @@ def ads_view(group: Group, last: str | None = None, can_delete: bool | None = No
         f"<tr><td>Режим</td><td>{mode}</td></tr>"
         f"<tr><td>Белый список ботов</td><td>{allowed}</td></tr>"
         "</table>"
-        f"<p>Право удаления — {rights}.<br>Последняя проверка — {diagnostic}</p>"
-        "<footer>Меньше порог — выше чувствительность. В режиме наблюдения сообщения остаются. "
-        "Если сообщения ботов не поступают, проверьте Bot-to-Bot в @BotFather.</footer>"
+        f"<p>Право удаления — {rights}.</p>"
     )
 
 
@@ -1915,9 +1912,6 @@ MB_RT_STOPPED_ERROR = "Бот остановлен из-за ошибки."
 MB_RT_TEMP_DOWN_LONG = "временно недоступен: "
 MB_RT_RECONNECTING = ". Продолжаю попытки подключения."
 MB_RT_NOT_RUNNING = "Бот сейчас не запущен. Включите его и попробуйте снова."
-MB_RT_COMMANDS_RESET = "Команды Telegram сброшены."
-MB_RT_COMMANDS_UPDATED = "Команды Telegram обновлены."
-MB_RT_COMMANDS_FAILED = "Telegram не принял команды: "
 MB_RT_PROFILE_UPDATED = "Имя и описание бота обновлены в Telegram."
 MB_RT_PROFILE_FAILED = "Telegram не принял профиль: "
 MB_RT_NOTIFY_PREFIX = "Бот @"
@@ -2229,25 +2223,6 @@ def bot_panel(bot, groups: int, price: int) -> str:
     )
 
 
-def bot_groups_view(bot, groups) -> str:
-    if not groups:
-        body = "<p>Бот пока не добавлен ни в одну группу.</p>"
-    else:
-        body = (
-            "<ul>"
-            + "".join(
-                f"<li>{esc(g.group_title) or g.group_id}"
-                f"{' · <i>ошибка: ' + esc(getattr(g, 'last_error', None)) + '</i>' if getattr(g, 'last_error', None) else ''}</li>"
-                for g in groups
-            )
-            + "</ul>"
-        )
-    return (
-        f"<h4>{ce.PEOPLE} Группы @{esc(bot.bot_username)}</h4>{body}"
-        "<footer>Добавьте бота в группу кнопкой ниже — защита включится сама.</footer>"
-    )
-
-
 def bot_delete_ask(bot) -> str:
     return (
         f"<h4>{ce.TRASH} Удалить бота @{esc(bot.bot_username)}?</h4>"
@@ -2279,8 +2254,6 @@ MB_CREATE_CHECKING = "Проверяю и создаю…"
 MB_RETOKEN_CHECKING = "Проверяю и заменяю…"
 MB_CANCEL_ANSWER = "Отменено."
 MB_MANAGER_UNAVAILABLE = "Менеджер мультиботов недоступен."
-MB_GROUP_REMOVED = "Группа убрана из списка."
-MB_GROUP_ALREADY_REMOVED = "Группа уже убрана."
 MB_DELETE_FAILED = "Не удалось удалить бота."
 MB_DELETED = "Бот удалён."
 MB_NO_CIPHER = "Шифрование токенов не настроено."
@@ -2340,23 +2313,6 @@ def bot_settings_view(bot) -> str:
     )
 
 
-def bot_commands_view(bot, commands) -> str:
-    lines = (
-        "".join(
-            f"<tr><td>/{esc(getattr(c, 'command', ''))}</td><td>{esc(getattr(c, 'description', ''))}</td></tr>"
-            for c in commands
-        )
-        or '<tr><td colspan="2">Команды не заданы</td></tr>'
-    )
-    return (
-        f"<h4>{ce.LIST} Команды @{esc(bot.bot_username)}</h4>"
-        "<p>Меню команд (setMyCommands) для личных чатов и групп. "
-        "Служебные команды разработчика не публикуются.</p>"
-        f"<table bordered striped compact><tr><th>Команда</th><th>Описание</th></tr>{lines}</table>"
-        "<footer>Кнопки ниже вызывают Telegram Bot API для запущенного бота.</footer>"
-    )
-
-
 def bot_profile_view(bot, profile: dict | None) -> str:
     if profile:
         body = (
@@ -2366,7 +2322,7 @@ def bot_profile_view(bot, profile: dict | None) -> str:
             f"<tr><td>Короткое описание</td><td>{esc(profile.get('short_description') or '—')}</td></tr>"
             "</table>"
         )
-        note = "<p>Данные получены через getMyName / getMyDescription / getMyShortDescription.</p>"
+        note = ""
     else:
         body = (
             "<table bordered compact>"
@@ -2375,10 +2331,7 @@ def bot_profile_view(bot, profile: dict | None) -> str:
             "</table>"
         )
         note = "<p>Бот не запущен: показаны сохранённые в Bina данные.</p>"
-    return (
-        f"<h4>{ce.PERSON} Профиль @{esc(bot.bot_username)}</h4>{body}{note}"
-        "<footer>Telegram Bot API: setMyName, setMyDescription, setMyShortDescription.</footer>"
-    )
+    return f"<h4>{ce.PERSON} Профиль @{esc(bot.bot_username)}</h4>{body}{note}"
 
 
 def bot_stats_view(bot, groups: int, errors: int) -> str:

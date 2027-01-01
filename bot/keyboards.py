@@ -1056,16 +1056,12 @@ def bot_retoken_confirm_kb(bot_id: int, nonce: str) -> InlineKeyboardMarkup:
 
 
 def bot_panel_kb(bot) -> InlineKeyboardMarkup:
-    """Панель бота: 7 основных кнопок. Управление токеном — в «Настройках»."""
+    """Панель бота: 5 основных кнопок. Управление токеном — в «Настройках»."""
     bot_id = bot.id if hasattr(bot, "id") else int(bot)
     return _kb(
         [
             [
-                _btn("Группы", ce.PEOPLE, callback_data=f"mb:g:{bot_id}"),
                 _btn("Настройки", ce.GEAR, callback_data=f"mb:set:{bot_id}"),
-            ],
-            [
-                _btn("Команды", ce.LIST, callback_data=f"mb:cmds:{bot_id}"),
                 _btn("Профиль", ce.PERSON, callback_data=f"mb:prof:{bot_id}"),
             ],
             [
@@ -1095,18 +1091,6 @@ def bot_settings_kb(bot) -> InlineKeyboardMarkup:
                 _btn("Удалить бота", ce.TRASH, callback_data=f"mb:da:{bot_id}", style="danger"),
                 _btn("Назад", ce.BACK, callback_data=f"mb:b:{bot_id}"),
             ],
-        ]
-    )
-
-
-def bot_commands_kb(bot_id: int) -> InlineKeyboardMarkup:
-    return _kb(
-        [
-            [
-                _btn("Установить команды", ce.CHECKLIST, callback_data=f"mb:cmdapply:{bot_id}", style="success"),
-                _btn("Сбросить", ce.CROSS, callback_data=f"mb:cmdreset:{bot_id}"),
-            ],
-            [_btn("Назад", ce.BACK, callback_data=f"mb:b:{bot_id}")],
         ]
     )
 
@@ -1143,23 +1127,6 @@ def bot_errors_kb(bot_id: int) -> InlineKeyboardMarkup:
             ],
         ]
     )
-
-
-def bot_groups_kb(bot, groups) -> InlineKeyboardMarkup:
-    rows = [
-        [
-            _btn(
-                g.group_title[:45] or str(g.group_id),
-                ce.TRASH,
-                callback_data=f"mb:gr:{bot.id}:{g.group_id}",
-                style="danger",
-            )
-        ]
-        for g in groups
-    ]
-    rows.append([_btn("Добавить в группу", ce.PLUS, url=add_to_group_url(bot.bot_username), style="success")])
-    rows.append([_btn("Назад", ce.BACK, callback_data=f"mb:b:{bot.id}")])
-    return _kb(rows)
 
 
 def bot_delete_kb(bot_id: int, nonce: str) -> InlineKeyboardMarkup:

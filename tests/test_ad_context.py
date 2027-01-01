@@ -481,7 +481,9 @@ async def test_last_bot_check_in_panel(world, monkeypatch):
     await feed(_cb(ADMIN, f"pa:{GROUP}:ads"))
     edit = session.of(EditMessageText)[-1]
     html = edit.text or edit.rich_message.html
-    assert "40/100 · удалено" in html and "private-market" not in html
+    assert "40/100 · удалено" not in html and "private-market" not in html
+    assert "Последняя проверка" not in html
+    assert "Меньше порог" not in html
     assert "Право удаления" in html
     await app.repo.update_group(GROUP, ads_level=1)
     await feed({"edited_message": _msg(body, mid=701)})

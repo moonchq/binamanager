@@ -545,22 +545,6 @@ class MultiBotManager:
             return None
         return entry
 
-    async def apply_commands(self, bot_id: int, commands=None, reset: bool = False) -> tuple[bool, str]:
-        entry = self._live(bot_id)
-        if entry is None:
-            return False, texts.MB_RT_NOT_RUNNING
-        try:
-            if reset:
-                await entry.bot.delete_my_commands()
-                return True, texts.MB_RT_COMMANDS_RESET
-            await entry.bot.set_my_commands(commands or [])
-            return True, texts.MB_RT_COMMANDS_UPDATED
-        except Exception as e:  # noqa: BLE001
-            err = safe_error(e)
-            log.warning("Команды бота %s: %s", bot_id, err)
-            await self._record_error(bot_id, "running", err)
-            return False, f"{texts.MB_RT_COMMANDS_FAILED}{err}"
-
     async def get_profile(self, bot_id: int) -> dict[str, str] | None:
         entry = self._live(bot_id)
         if entry is None:

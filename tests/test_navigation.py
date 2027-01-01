@@ -159,7 +159,9 @@ def test_primary_inline_screens_fit_mobile_button_limits():
 
     bot = SimpleNamespace(id=1, is_active=True)
     assert sum(len(row) for row in kb.owner_home_kb().inline_keyboard) == 6
-    assert sum(len(row) for row in kb.bot_panel_kb(bot).inline_keyboard) <= 7
+    bot_panel = kb.bot_panel_kb(bot).inline_keyboard
+    assert sum(len(row) for row in bot_panel) <= 7
+    assert all(button.text not in {"Команды", "Группы"} for row in bot_panel for button in row)
     assert sum(len(row) for row in kb.bot_settings_kb(bot).inline_keyboard) <= 7
     assert sum(len(row) for row in kb.luna_menu().inline_keyboard) <= 7
     assert sum(len(row) for row in kb.me_menu(True).inline_keyboard) <= 7

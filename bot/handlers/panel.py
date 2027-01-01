@@ -65,7 +65,7 @@ async def _ads_view(app: AppContext, group) -> str:
     except (TelegramAPIError, OSError):
         rights = None
     can_delete = rights.is_admin and rights.can_delete_messages if rights else None
-    return texts.ads_view(group, app.ads.last.get(group.chat_id), can_delete)
+    return texts.ads_view(group, can_delete)
 
 
 async def protection_view(app, group):

@@ -5,7 +5,7 @@
 → оплата 310 Luna → сохранение в зашифрованном виде → запуск.
 
 Панель владельца: список с поиском и пагинацией, статусы рантайма, персональная
-панель бота (группы, настройки, команды, профиль, статистика, журнал ошибок),
+панель бота (настройки, профиль, статистика, журнал ошибок),
 смена токена, включение/выключение и удаление. Все действия ограничены owner_id;
 токены не пишутся в логи, сообщения и callback_data.
 """
@@ -26,7 +26,6 @@ from aiogram.types import CallbackQuery, Message
 
 from .. import keyboards as kb
 from .. import texts
-from ..commands import PRIVATE_BOT_COMMANDS
 from ..context import AppContext
 from ..services import botmanager
 from ..services.botmanager import BOT_PRICE, is_main_bot_token, validate_token
@@ -513,73 +512,6 @@ async def mb_retoken_confirm(cb: CallbackQuery, app: AppContext, state: FSMConte
     else:
         await _edit(cb, app, texts.error(message) + "\n\n" + texts.bot_settings_view(bot), kb.bot_settings_kb(bot))
         await cb.answer(message, show_alert=True)
-
-
-@router.callback_query(F.data.startswith("mb:g:"))
-async def mb_groups(cb: CallbackQuery, app: AppContext) -> None:
-    if not await _authorized(cb, app):
-        return
-    bot = await _owned_bot(cb, app)
-    if bot is None:
-        return
-    groups = await app.repo.list_bot_groups(bot.id)
-    await _edit(cb, app, texts.bot_groups_view(bot, groups), kb.bot_groups_kb(bot, groups))
-    await cb.answer()
-
-
-@router.callback_query(F.data.startswith("mb:gr:"))
-async def mb_group_remove(cb: CallbackQuery, app: AppContext) -> None:
-    if cb.data is None:
-        await cb.answer("Экран устарел. Откройте раздел заново.")
-        return
-    if not await _authorized(cb, app):
-        return
-    try:
-        _, _, bot_s, group_s = cb.data.split(":")
-        bot_id, group_id = int(bot_s), int(group_s)
-    except ValueError:
-        await cb.answer()
-        return
-    bot = await app.repo.get_personal_bot(bot_id)
-    if bot is None or bot.owner_id != cb.from_user.id:
-        await cb.answer(texts.MB_NOT_FOUND, show_alert=True)
-        return
-    removed = await app.repo.remove_bot_group(bot_id, group_id)
-    groups = await app.repo.list_bot_groups(bot_id)
-    await _edit(cb, app, texts.bot_groups_view(bot, groups), kb.bot_groups_kb(bot, groups))
-    await cb.answer(texts.MB_GROUP_REMOVED if removed else texts.MB_GROUP_ALREADY_REMOVED)
-
-
-@router.callback_query(F.data.startswith("mb:cmds:"))
-async def mb_commands(cb: CallbackQuery, app: AppContext) -> None:
-    if not await _authorized(cb, app):
-        return
-    bot = await _owned_bot(cb, app)
-    if bot is None:
-        return
-    await _edit(cb, app, texts.bot_commands_view(bot, PRIVATE_BOT_COMMANDS), kb.bot_commands_kb(bot.id))
-    await cb.answer()
-
-
-@router.callback_query(F.data.startswith("mb:cmdapply:"))
-@router.callback_query(F.data.startswith("mb:cmdreset:"))
-async def mb_commands_apply(cb: CallbackQuery, app: AppContext) -> None:
-    if cb.data is None:
-        await cb.answer("Экран устарел. Откройте раздел заново.")
-        return
-    if not await _authorized(cb, app):
-        return
-    bot = await _owned_bot(cb, app)
-    if bot is None:
-        return
-    if app.multibots is None:
-        await cb.answer(texts.MB_MANAGER_UNAVAILABLE, show_alert=True)
-        return
-    reset = cb.data.startswith("mb:cmdreset:")
-    ok, message = await app.multibots.apply_commands(bot.id, PRIVATE_BOT_COMMANDS, reset=reset)
-    await cb.answer(message, show_alert=not ok)
-    bot = await app.repo.get_personal_bot(bot.id) or bot
-    await _edit(cb, app, texts.bot_commands_view(bot, PRIVATE_BOT_COMMANDS), kb.bot_commands_kb(bot.id))
 
 
 @router.callback_query(F.data.startswith("mb:prof:"))
