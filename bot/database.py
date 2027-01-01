@@ -60,9 +60,32 @@ async def create_engine(url: str) -> AsyncEngine:
         cur.close()
 
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-        await conn.run_sync(_add_missing_columns)
+        await conn.run_sync(_prepare_sqlite)
     return engine
+
+
+def _prepare_sqlite(conn) -> None:
+    had_duels = conn.exec_driver_sql("PRAGMA table_info(duels)").first() is not None
+    had_chat_stats = conn.exec_driver_sql("PRAGMA table_info(duel_chat_stats)").first() is not None
+    Base.metadata.create_all(conn)
+    _add_missing_columns(conn)
+    if had_duels and not had_chat_stats:
+        conn.exec_driver_sql("""
+            INSERT INTO duel_chat_stats (group_id, user_id, wins, losses)
+            SELECT group_id, user_id, SUM(wins), SUM(losses)
+            FROM (
+                SELECT group_id, first_id AS user_id,
+                       CASE WHEN turn = 1 THEN 1 ELSE 0 END AS wins,
+                       CASE WHEN turn = 0 THEN 1 ELSE 0 END AS losses
+                FROM duels WHERE status = 'finished'
+                UNION ALL
+                SELECT group_id, second_id AS user_id,
+                       CASE WHEN turn = 0 THEN 1 ELSE 0 END AS wins,
+                       CASE WHEN turn = 1 THEN 1 ELSE 0 END AS losses
+                FROM duels WHERE status = 'finished'
+            ) AS played
+            GROUP BY group_id, user_id
+        """)
 
 
 def _add_missing_columns(conn) -> None:

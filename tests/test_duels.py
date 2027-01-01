@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
-from aiogram.methods import AnswerCallbackQuery, EditMessageText, SendMessage, SendRichMessage
+from aiogram.methods import AnswerCallbackQuery, EditMessageReplyMarkup, EditMessageText, SendMessage, SendRichMessage
 
 from bot import duel_store
 
@@ -26,7 +26,7 @@ def _click(uid, data, mid):
 
 
 def _button(method, name):
-    return next(b.callback_data for row in method.reply_markup.inline_keyboard for b in row if b.text == name)
+    return next(b.callback_data for row in method.reply_markup.inline_keyboard for b in row if b.text.endswith(name))
 
 
 def _random(monkeypatch, bullets=(2, 4)):
@@ -49,7 +49,9 @@ async def test_rulette_stake_spin_rematch_and_profile(world, monkeypatch):
         await app.repo.luna_credit(uid, 20, "test")
     reply = message(GROUP, ADMIN, "Играем")["message"]
     update = message(GROUP, USER, "РУССКАЯ РУЛЕТКА 5")
-    update["message"] = update["message"].model_copy(update={"reply_to_message": reply})
+    update["message"] = update["message"].model_copy(
+        update={"reply_to_message": reply, "is_topic_message": True, "message_thread_id": 88}
+    )
     await feed(update)
     sent = session.of(SendRichMessage)[-1]
     assert "вызывает" in sent.rich_message.html
@@ -72,23 +74,38 @@ async def test_rulette_stake_spin_rematch_and_profile(world, monkeypatch):
     assert "крутит барабан" in session.of(EditMessageText)[-1].rich_message.html
     await feed(_click(USER, spin, mid))
     await feed(_click(USER, _button(session.of(EditMessageText)[-1], "Стрелять"), mid))
-    assert "Щёлк" in session.of(EditMessageText)[-1].rich_message.html
-    shot = _button(session.of(EditMessageText)[-1], "Стрелять")
+    miss = session.of(SendRichMessage)[-1]
+    assert "Щёлк" in miss.rich_message.html
+    assert f'Ход: <a href="tg://user?id={ADMIN}"' in miss.rich_message.html
+    second_mid = (await app.repo.duels.get(duel_id)).message_id
+    assert second_mid != mid
+    shot = _button(miss, "Стрелять")
     await feed(_click(ADMIN, shot, mid))
-    await feed(_click(ADMIN, shot, mid))
-    assert "Победил" in session.of(EditMessageText)[-1].rich_message.html
+    assert session.of(AnswerCallbackQuery)[-1].text == "Кнопка устарела"
+    await feed(_click(ADMIN, shot, second_mid))
+    await feed(_click(ADMIN, shot, second_mid))
+    victory = session.of(SendRichMessage)[-1]
+    assert "Победил" in victory.rich_message.html
     assert [await app.repo.luna_balance(uid) for uid in (USER, ADMIN)] == [25, 15]
     assert await app.repo.duels.stats(USER) == (1, 0)
     assert await app.repo.duels.stats(ADMIN) == (0, 1)
-    assert len(session.of(SendRichMessage)) == 1
-    assert all(call.message_id == mid for call in session.of(EditMessageText))
-    rematch = _button(session.of(EditMessageText)[-1], "Реванш")
+    assert await app.repo.duels.stats(USER, GROUP) == (1, 0)
+    assert await app.repo.duels.stats(USER, GROUP - 10) == (0, 0)
+    assert len(session.of(SendRichMessage)) == 3
+    assert all(call.message_thread_id == 88 for call in session.of(SendRichMessage))
+    assert [call.message_id for call in session.of(EditMessageReplyMarkup)] == [mid, second_mid]
+    assert all(call.reply_markup is None for call in session.of(EditMessageReplyMarkup))
+    rematch = _button(victory, "Реванш")
+    mid = (await app.repo.duels.get(duel_id)).message_id
     await feed(_click(ADMIN, rematch, mid))
     row = await app.repo.duels.get(duel_id)
     assert (row.first_id, row.second_id, row.status) == (ADMIN, USER, "invite")
     new_invite = _button(session.of(EditMessageText)[-1], "Принять")
     await feed(_click(ADMIN, new_invite, mid))
     assert session.of(AnswerCallbackQuery)[-1].text == "⏳ Не твой ход"
+    await feed(message(GROUP, USER, "/me"))
+    assert "Дуэль: 🏆 1 | 💀 0 | 📈 100%" in session.of(SendMessage)[-1].text
+    assert session.of(SendMessage)[-1].ephemeral_message_parameters.receiver_user_id == USER
     await feed(message(USER, USER, "/me"))
     assert "🏆 1 | 💀 0 | 📈 100%" in session.of(SendRichMessage)[-1].rich_message.html
 
@@ -141,3 +158,80 @@ async def test_duel_unavailable_and_refund(world, monkeypatch):
     await asyncio.gather(store.abandon(row.id, GROUP, 1), store.abandon(row.id, GROUP, 1))
     assert await app.repo.luna_balance(USER) == await app.repo.luna_balance(ADMIN) == 10
     assert await store.stats(USER) == (0, 0)
+
+
+async def test_owner_can_read_emoji_and_apply_a_sticker_set(world, monkeypatch):
+    from aiogram.methods import GetStickerSet
+    from aiogram.types import MessageEntity
+
+    from bot.duel_emojis import KEY
+
+    session, app, feed, message = world
+    app.perms.owner_ids = frozenset({ADMIN})
+    incoming = message(ADMIN, ADMIN, "💥")
+    incoming["message"] = incoming["message"].model_copy(
+        update={
+            "entities": [MessageEntity(type="custom_emoji", offset=0, length=2, custom_emoji_id="999001")],
+        }
+    )
+    await feed(message(USER, USER, "/emojiid"))
+    assert not session.of(SendMessage)
+    await feed(message(ADMIN, ADMIN, "/emojiid"))
+    await feed(incoming)
+    assert "999001" in session.of(SendMessage)[-1].text
+
+    original = session.make_request
+
+    async def stickers(bot, method, timeout=None):
+        if isinstance(method, GetStickerSet):
+            assert method.name == "TestPack"
+            return SimpleNamespace(
+                stickers=[
+                    SimpleNamespace(emoji="💥", custom_emoji_id="999001"),
+                    SimpleNamespace(emoji="🏆", custom_emoji_id="999002"),
+                    SimpleNamespace(emoji="⏰️", custom_emoji_id="999003"),
+                    SimpleNamespace(emoji="🔫", custom_emoji_id=None),
+                ]
+            )
+        return await original(bot, method, timeout)
+
+    monkeypatch.setattr(session, "make_request", stickers)
+    await feed(message(ADMIN, ADMIN, "/emojiid pack https://t.me/addemoji/TestPack"))
+    assert await app.repo.kv_get(KEY) is None
+    preview = session.of(SendRichMessage)[-1].rich_message.html
+    assert '<tg-emoji emoji-id="999001">💥</tg-emoji>' in preview
+    assert "🔫 Вызов" in preview
+    await feed(message(ADMIN, ADMIN, "/emojiid save TestPack"))
+    icons = await app.duels.icons()
+    label, custom = icons.button("blast", "Стрелять")
+    assert label == "Стрелять" and custom.id == "999001"
+    assert icons.button("challenge", "Вызов") == ("🔫 Вызов", None)
+
+
+async def test_sqlite_backfills_finished_duel_once(tmp_path, monkeypatch):
+    from bot.database import create_engine, make_sessionmaker
+    from bot.repository import Repository
+
+    _random(monkeypatch, bullets=(0, 1))
+    url = f"sqlite+aiosqlite:///{tmp_path / 'old_duels.db'}"
+    engine = await create_engine(url)
+    try:
+        repo = Repository(make_sessionmaker(engine))
+        await repo.register_group(GROUP, "Чат")
+        row = await repo.duels.create(GROUP, 10, (USER, "Первый"), (ADMIN, "Второй"), 0)
+        await repo.duels.bind(row.id, 100)
+        await repo.duels.move(row.id, GROUP, 10, action="accept", user_id=ADMIN, revision=0, message_id=100)
+        await repo.duels.move(row.id, GROUP, 10, action="shoot", user_id=USER, revision=1, message_id=100)
+        async with engine.begin() as conn:
+            await conn.exec_driver_sql("DROP TABLE duel_chat_stats")
+    finally:
+        await engine.dispose()
+    for _ in range(2):
+        restored = await create_engine(url)
+        try:
+            repo = Repository(make_sessionmaker(restored))
+            assert await repo.duels.stats(ADMIN, GROUP) == (1, 0)
+            assert await repo.duels.stats(USER, GROUP) == (0, 1)
+            assert await repo.duels.stats(ADMIN) == (1, 0)
+        finally:
+            await restored.dispose()

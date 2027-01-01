@@ -75,7 +75,7 @@ class AppContext:
     duels: DuelService = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        self.duels = DuelService(self.repo.duels)
+        self.duels = DuelService(self.repo.duels, self.repo.kv_get)
         if self.tidy is None:
             self.tidy = Tidy(self.gw)
         if self.ranks is None:

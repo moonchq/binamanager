@@ -10,6 +10,7 @@ from ..context import AppContext
 from ..duel_store import MAX_STAKE
 from ..rich import send_html
 from ..services.duels import duel_view
+from ..texts import duel_score
 from .common import owns_group
 
 router = Router(name="duels")
@@ -40,15 +41,16 @@ async def start_duel(message: Message, app: AppContext, bot: Bot, tail: str) -> 
         if await app.repo.luna_balance(actor.id) < stake:
             await app.gw.send_ephemeral(gid, actor.id, "Недостаточно Luna")
             return
-    row = await app.repo.duels.create(gid, bot.id, (actor.id, actor.full_name), (target.id, target.full_name), stake)
+    thread_id = message.message_thread_id if message.is_topic_message else None
+    row = await app.repo.duels.create(
+        gid, bot.id, (actor.id, actor.full_name), (target.id, target.full_name), stake, thread_id=thread_id
+    )
     if not row:
         await app.gw.send_ephemeral(gid, actor.id, "Один из игроков уже в дуэли")
         return
-    text, markup = duel_view(row)
+    text, markup = duel_view(row, await app.duels.icons())
     try:
-        sent = await send_html(
-            bot, gid, text, markup, thread_id=message.message_thread_id if message.is_topic_message else None
-        )
+        sent = await send_html(bot, gid, text, markup, thread_id=thread_id)
     except (TelegramAPIError, OSError):
         await app.repo.duels.discard_unpublished(row.id)
         return
@@ -77,3 +79,12 @@ async def duel_action(callback: CallbackQuery, app: AppContext, bot: Bot) -> Non
     await callback.answer(error)
     if not error:
         await app.duels.render(duel_id, bot)
+
+
+async def duel_group_profile(message: Message, app: AppContext) -> None:
+    actor, gid = message.from_user, message.chat.id
+    group = await app.repo.get_group(gid)
+    if not actor or actor.is_bot or message.sender_chat or not group or not owns_group(app, group):
+        return
+    stats = await app.repo.duels.stats(actor.id, gid)
+    await app.gw.send_ephemeral(gid, actor.id, duel_score(stats, await app.duels.icons()))

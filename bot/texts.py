@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from . import emoji as ce
+from .duel_emojis import DuelIcons
 from .keyboards import (
     BTN_CONNECT,
     BTN_LOG_CHANNEL,
@@ -991,6 +992,7 @@ def me_profile(
     activity: tuple[int, int, int, int] | None = None,
     show_rank: bool = False,
     duel_stats: tuple[int, int] = (0, 0),
+    duel_icons: DuelIcons | None = None,
 ) -> str:
     nick = mention(user_id, name or (f"@{username}" if username else f"ID {user_id}"))
     registered = "неизвестно"
@@ -1005,8 +1007,6 @@ def me_profile(
         else:
             last = _age_label(max(0, now - last_active))
     d, w, m, total = activity or (0, 0, 0, 0)
-    wins, losses = duel_stats
-    winrate = round(wins * 100 / (wins + losses)) if wins + losses else 0
     return (
         f"<h3>{ce.PERSON} {nick}</h3>"
         "<table bordered compact>"
@@ -1015,9 +1015,16 @@ def me_profile(
         + f"<tr><td>{ce.LIST} Регистрация</td><td>{registered}</td></tr>"
         f"<tr><td>{ce.GAUGE} Последний актив</td><td>{last}</td></tr>"
         f"<tr><td>{ce.GAUGE} Актив (д•н•м•все)</td><td>{d} | {w} | {m} | {total}</td></tr>"
-        f"<tr><td>⚔️ Дуэль</td><td>🏆 {wins} | 💀 {losses} | 📈 {winrate}%</td></tr>"
         "</table>"
+        f"<p>{duel_score(duel_stats, duel_icons)}</p>"
     )
+
+
+def duel_score(stats: tuple[int, int], icons: DuelIcons | None = None) -> str:
+    icons = icons or DuelIcons()
+    wins, losses = stats
+    winrate = round(wins * 100 / (wins + losses)) if wins + losses else 0
+    return f"{icons.text('duel')} Дуэль: {icons.text('win')} {wins} | {icons.text('loss')} {losses} | {icons.text('rate')} {winrate}%"
 
 
 def me_help(bot_username: str) -> str:

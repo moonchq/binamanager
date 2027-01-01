@@ -9,7 +9,7 @@ from sqlalchemy import delete, or_, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from .models import Duel, DuelStats, Group, LunaTx, Wallet
+from .models import Duel, DuelChatStats, DuelStats, Group, LunaTx, Wallet
 
 INVITE_SECONDS = 120
 TURN_SECONDS = 60
@@ -49,7 +49,14 @@ class DuelStore:
         )
 
     async def create(
-        self, gid: int, bot_id: int, first: tuple[int, str], second: tuple[int, str], stake: int
+        self,
+        gid: int,
+        bot_id: int,
+        first: tuple[int, str],
+        second: tuple[int, str],
+        stake: int,
+        *,
+        thread_id: int | None = None,
     ) -> Duel | None:
         if first[0] == second[0] or not 0 <= stake <= MAX_STAKE:
             return None
@@ -65,6 +72,7 @@ class DuelStore:
                 first_name=first[1][:128],
                 second_name=second[1][:128],
                 stake=stake,
+                thread_id=thread_id,
                 status="invite",
                 deadline=self.now() + INVITE_SECONDS,
             )
@@ -91,9 +99,13 @@ class DuelStore:
         async with self.sessions() as session:
             return await session.get(Duel, duel_id)
 
-    async def stats(self, user_id: int) -> tuple[int, int]:
+    async def stats(self, user_id: int, group_id: int | None = None) -> tuple[int, int]:
         async with self.sessions() as session:
-            row = await session.get(DuelStats, user_id)
+            row = (
+                await session.get(DuelChatStats, (group_id, user_id))
+                if group_id is not None
+                else await session.get(DuelStats, user_id)
+            )
             return (row.wins, row.losses) if row else (0, 0)
 
     async def due(self) -> list[tuple[str, int, int]]:
@@ -123,6 +135,16 @@ class DuelStore:
                 .where(Duel.id == duel_id, Duel.revision == revision)
                 .values(render_after=self.now() + retry if retry else None)
             )
+
+    async def replace_screen(self, duel_id: str, revision: int, message_id: int) -> bool:
+        async with self.sessions() as session, session.begin():
+            swapped = await session.scalar(
+                update(Duel)
+                .where(Duel.id == duel_id, Duel.revision == revision, Duel.new_screen.is_(True))
+                .values(message_id=message_id, new_screen=False, render_after=None)
+                .returning(Duel.id)
+            )
+            return swapped is not None
 
     async def move(
         self,
@@ -235,6 +257,7 @@ class DuelStore:
 
     async def _shoot(self, session: AsyncSession, row: Duel, now: int, *, automatic: bool) -> None:
         row.automatic = automatic
+        row.new_screen = True
         if not (row.bullets & (1 << row.chamber)):
             row.chamber = (row.chamber + 1) % 6
             row.turn = 1 - row.turn
@@ -256,6 +279,15 @@ class DuelStore:
                 stmt.on_conflict_do_update(
                     index_elements=[DuelStats.user_id],
                     set_={"wins": DuelStats.wins + wins, "losses": DuelStats.losses + losses},
+                )
+            )
+            chat_stmt = dialect.insert(DuelChatStats).values(
+                group_id=row.group_id, user_id=uid, wins=wins, losses=losses
+            )
+            await session.execute(
+                chat_stmt.on_conflict_do_update(
+                    index_elements=[DuelChatStats.group_id, DuelChatStats.user_id],
+                    set_={"wins": DuelChatStats.wins + wins, "losses": DuelChatStats.losses + losses},
                 )
             )
         row.status, row.event, row.deadline = "finished", "hit", now + INVITE_SECONDS

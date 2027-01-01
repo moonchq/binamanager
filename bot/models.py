@@ -242,6 +242,8 @@ class Duel(Base):
     group_id: Mapped[int] = mapped_column(BigInteger)
     bot_id: Mapped[int] = mapped_column(BigInteger)
     message_id: Mapped[int | None] = mapped_column(BigInteger)
+    thread_id: Mapped[int | None] = mapped_column(BigInteger)
+    new_screen: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     first_id: Mapped[int] = mapped_column(BigInteger)
     second_id: Mapped[int] = mapped_column(BigInteger)
     first_name: Mapped[str] = mapped_column(String(128))
@@ -265,6 +267,15 @@ class Duel(Base):
 class DuelStats(Base):
     __tablename__ = "duel_stats"
 
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    wins: Mapped[int] = mapped_column(BigInteger, default=0)
+    losses: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class DuelChatStats(Base):
+    __tablename__ = "duel_chat_stats"
+
+    group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     wins: Mapped[int] = mapped_column(BigInteger, default=0)
     losses: Mapped[int] = mapped_column(BigInteger, default=0)

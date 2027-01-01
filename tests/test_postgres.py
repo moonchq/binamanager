@@ -120,5 +120,6 @@ async def test_transfer(tmp_path, monkeypatch):
         assert shots.count(None) == 1
         assert [await repo.luna_balance(uid) for uid in (42, 43)] == [6, 15]
         assert await duels.stats(43) == (1, 0)
+        assert await duels.stats(43, gid) == (1, 0)
     finally:
         await engine.dispose()

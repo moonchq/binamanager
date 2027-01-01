@@ -36,13 +36,13 @@
 
 - [`normalize`](../bot/handlers/commands.py#L33)
   → `_welcome`, `app.gw.send_message`, `app.repo.get_group`, `owns_group`
-- [`show_id`](../bot/handlers/commands.py#L160) `router.message(Command('id'))`
+- [`show_id`](../bot/handlers/commands.py#L162) `router.message(Command('id'))`
   → `app.gw.send_message`
-- [`shortcut`](../bot/handlers/commands.py#L168) `router.message(F.chat.type.in_({'group', 'supergroup'}), Command('info', 'trustlist', 'stopall', *PANELS))`
+- [`shortcut`](../bot/handlers/commands.py#L170) `router.message(F.chat.type.in_({'group', 'supergroup'}), Command('info', 'trustlist', 'stopall', *PANELS))`
   → `app.gw.send_ephemeral`, `app.member_actions.set`, `app.mentions.initiator`, `app.mentions.stop`, `app.ranks.allowed`, `app.ranks.of`, `app.ranks.required`, `app.repo.active_warns`, `app.repo.get_group`, `app.repo.now`, `app.repo.trusted_ids`, `can_act_on`, `can_configure`, `kb._btn`, `kb._kb`, `owns_group`
-- [`check_subscription`](../bot/handlers/commands.py#L220) `router.callback_query(F.data == 'sub:check')`
+- [`check_subscription`](../bot/handlers/commands.py#L222) `router.callback_query(F.data == 'sub:check')`
   → `app.gw.get_member`, `app.repo.get_group`, `app.repo.list_resources`, `app.subs.invalidate`, `owns_group`
-- [`member_action`](../bot/handlers/commands.py#L251) `router.callback_query(F.data.startswith('member:'))`
+- [`member_action`](../bot/handlers/commands.py#L253) `router.callback_query(F.data.startswith('member:'))`
   → `app.gw.edit_message`, `app.gw.send_ephemeral`, `app.member_actions.get`, `app.member_actions.pop`, `app.member_actions.set`, `app.ranks.of`, `app.ranks.required`, `app.repo.get_group`, `can_act_on`, `kb._btn`, `kb._kb`, `owns_group`
 
 ## [bot/handlers/common.py](../bot/handlers/common.py)
@@ -64,12 +64,21 @@
 - [`can_configure`](../bot/handlers/common.py#L108)
   → `app.ranks.allowed`, `app.repo.get_group`, `owns_group`
 
+## [bot/handlers/duel_emoji_admin.py](../bot/handlers/duel_emoji_admin.py)
+
+- [`emoji_id`](../bot/handlers/duel_emoji_admin.py#L54) `router.message(F.chat.type == 'private', Command('emojiid'))`
+  → `_PACK.fullmatch`, `_ids`, `_preview`, `app.confirmations.set`, `app.duels.icons`, `app.perms.is_owner`, `app.repo.kv_set`, `message.answer`
+- [`received_emoji`](../bot/handlers/duel_emoji_admin.py#L103) `router.message(WaitingEmoji())`
+  → `_ids`, `app.confirmations.pop`, `message.answer`
+
 ## [bot/handlers/duels.py](../bot/handlers/duels.py)
 
-- [`start_duel`](../bot/handlers/duels.py#L18)
-  → `app.gw.send_ephemeral`, `app.repo.duels.bind`, `app.repo.duels.create`, `app.repo.duels.discard_unpublished`, `app.repo.get_group`, `app.repo.luna_balance`, `owns_group`
-- [`duel_action`](../bot/handlers/duels.py#L59) `router.callback_query(F.data.regexp('^duel:[a-f0-9]{24}:[0-9]{1,10}:(accept|reject|spin|shoot|rematch)$'))`
+- [`start_duel`](../bot/handlers/duels.py#L19)
+  → `app.duels.icons`, `app.gw.send_ephemeral`, `app.repo.duels.bind`, `app.repo.duels.create`, `app.repo.duels.discard_unpublished`, `app.repo.get_group`, `app.repo.luna_balance`, `owns_group`
+- [`duel_action`](../bot/handlers/duels.py#L61) `router.callback_query(F.data.regexp('^duel:[a-f0-9]{24}:[0-9]{1,10}:(accept|reject|spin|shoot|rematch)$'))`
   → `app.duels.render`, `app.repo.duels.move`, `app.repo.get_group`, `callback.answer`, `callback.data.split`, `owns_group`
+- [`duel_group_profile`](../bot/handlers/duels.py#L84)
+  → `app.duels.icons`, `app.gw.send_ephemeral`, `app.repo.duels.stats`, `app.repo.get_group`, `owns_group`
 
 ## [bot/handlers/group.py](../bot/handlers/group.py)
 
@@ -510,18 +519,18 @@
 - [`_show_card`](../bot/handlers/selfcare.py#L124)
   → `_card_kb`, `_state`, `app.gw.edit_message`, `app.gw.send_message`, `app.repo.get_group`, `require_group`, `texts.self_card`
 - [`_show_me`](../bot/handlers/selfcare.py#L148)
-  → `_me_text`, `app.gw.edit_message`, `app.gw.send_message`, `app.repo.duels.stats`, `app.repo.list_personal_bots`, `app.repo.luna_balance`, `app.repo.mark_started`, `app.repo.now`, `app.repo.user_started_at`, `app.repo.user_stats`, `is_developer`, `kb.me_menu`, `texts.me_profile`
-- [`me`](../bot/handlers/selfcare.py#L184) `router.message(F.chat.type == 'private', Command('me', 'profile'))` `router.message(F.chat.type == 'private', F.text.func(lambda t: isinstance(t, str) and t.strip().lower() in ME_WORDS | {'мой профиль'}))`
+  → `_me_text`, `app.duels.icons`, `app.gw.edit_message`, `app.gw.send_message`, `app.repo.duels.stats`, `app.repo.list_personal_bots`, `app.repo.luna_balance`, `app.repo.mark_started`, `app.repo.now`, `app.repo.user_started_at`, `app.repo.user_stats`, `is_developer`, `kb.me_menu`, `texts.me_profile`
+- [`me`](../bot/handlers/selfcare.py#L185) `router.message(F.chat.type == 'private', Command('me', 'profile'))` `router.message(F.chat.type == 'private', F.text.func(lambda t: isinstance(t, str) and t.strip().lower() in ME_WORDS | {'мой профиль'}))`
   → `_show_me`
-- [`me_button`](../bot/handlers/selfcare.py#L190) `router.callback_query(F.data == 'me')` `router.callback_query(F.data.startswith('me:'))`
+- [`me_button`](../bot/handlers/selfcare.py#L191) `router.callback_query(F.data == 'me')` `router.callback_query(F.data.startswith('me:'))`
   → `_apply`, `_groups_kb`, `_show_card`, `_show_me`, `app.gw.edit_message`, `app.repo.get_group`, `app.repo.list_groups`, `is_developer`, `kb.me_back`, `owns_group`, `texts.me_help`, `texts.self_groups`
-- [`_apply`](../bot/handlers/selfcare.py#L231)
+- [`_apply`](../bot/handlers/selfcare.py#L232)
   → `app.flood.reset`, `app.gw.create_invite`, `app.gw.unban`, `app.gw.unrestrict`, `app.journal.write`, `app.ranks.of`, `app.repo.add_trusted`, `app.repo.clear_warns`, `app.repo.get_group`, `app.repo.now`, `app.repo.remove_ban`, `app.repo.remove_mute`, `app.repo.remove_trusted`, `app.repo.set_flood_state`, `app.repo.set_rank`, `require_group`, `texts.invite_return`, `texts.log_entry`, `texts.self_rank_done`, `texts.self_rank_line`
-- [`_admin_text`](../bot/handlers/selfcare.py#L313)
+- [`_admin_text`](../bot/handlers/selfcare.py#L314)
   → `_memory_mb`, `app.db_path.exists`, `app.db_path.stat`, `app.repo.bot_stats`, `app.repo.now`, `texts.admin_menu`
-- [`admin_menu`](../bot/handlers/selfcare.py#L323) `router.message(OwnerDM(), Command('admin'))` `router.message(OwnerDM(), F.text.func(kb.menu_text(kb.BTN_ADMIN)))` `router.message(OwnerDM(), F.text.func(lambda t: isinstance(t, str) and t.strip().lower() in ADMIN_WORDS))`
+- [`admin_menu`](../bot/handlers/selfcare.py#L324) `router.message(OwnerDM(), Command('admin'))` `router.message(OwnerDM(), F.text.func(kb.menu_text(kb.BTN_ADMIN)))` `router.message(OwnerDM(), F.text.func(lambda t: isinstance(t, str) and t.strip().lower() in ADMIN_WORDS))`
   → `_admin_kb`, `_admin_text`, `app.gw.send_message`, `kb.menu_text`
-- [`admin_button`](../bot/handlers/selfcare.py#L328) `router.callback_query(F.data.startswith('ad:'))`
+- [`admin_button`](../bot/handlers/selfcare.py#L329) `router.callback_query(F.data.startswith('ad:'))`
   → `_admin_kb`, `_admin_text`, `app.db_path.exists`, `app.gw.edit_message`, `is_developer`
 
 ## [bot/handlers/service.py](../bot/handlers/service.py)
