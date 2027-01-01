@@ -306,20 +306,19 @@ def captcha(captcha_id: str, options: Sequence[str]) -> InlineKeyboardMarkup:
 
 
 def panel(group: Group, page: int = 0) -> InlineKeyboardMarkup:
-    """Главный экран группы: шесть разделов в едином порядке."""
+    """Главный экран группы: разделы в едином порядке."""
     g = group.chat_id
     return _kb(
         [
             [
                 _btn("Обзор", ce.GAUGE, callback_data=f"pa:{g}:stats"),
-                _btn("Модерация", ce.HAND, callback_data=f"pa:{g}:mod"),
-            ],
-            [
                 _btn("Защита сообщества", ce.SHIELD, callback_data=f"pa:{g}:spam"),
-                _btn("Участники и персонал", ce.PEOPLE, callback_data=f"pa:{g}:people"),
             ],
             [
+                _btn("Участники и персонал", ce.PEOPLE, callback_data=f"pa:{g}:people"),
                 _btn("Автоматизация", ce.MEGAPHONE, callback_data=f"pa:{g}:al"),
+            ],
+            [
                 _btn("Настройки", ce.GEAR, callback_data=f"pa:{g}:settings"),
             ],
             [_btn("Мои группы", ce.BACK, callback_data=f"pg:{page}" if page else "pg")],

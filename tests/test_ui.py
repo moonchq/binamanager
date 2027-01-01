@@ -164,7 +164,9 @@ async def test_simple_panel(world):
 
     group = await app.repo.get_group(GROUP)
     actions = [b.callback_data.split(":")[-1] for row in kb.panel(group).inline_keyboard for b in row]
-    assert {"stats", "mod", "spam", "people", "settings"} <= set(actions)
+    assert {"stats", "spam", "people", "settings"} <= set(actions)
+    assert "mod" not in actions
+    assert all(b.text != "Модерация" for row in kb.panel(group).inline_keyboard for b in row)
     assert "show" not in actions
     assert not {"mute", "warns", "cth", "tsub", "flood", "tads", "list"} & set(actions)
     assert sum(len(row) for row in kb.panel(group).inline_keyboard) <= 8
