@@ -117,7 +117,6 @@ def build_content(bot_username: str, sections: Sequence[Section]) -> list:
                 else (*s.notes, *[v for v in s.items if v.startswith("Пример:")][:1], s.items[-1])
             )
             content.append({"tag": "h4", "children": [s.title]})
-            content.append({"tag": "p", "children": [{"tag": "i", "children": [s.summary]}]})
             content.append({"tag": "ul", "children": [{"tag": "li", "children": to_nodes(i)} for i in lines]})
     content.append({"tag": "hr"})
     content.append(
