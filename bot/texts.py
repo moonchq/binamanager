@@ -1030,6 +1030,9 @@ def me_help(bot_username: str) -> str:
 # ---------- Luna ----------
 LUNA_LABEL = {
     "marriage_extend": "Продление брака",
+    "marriage_detective": "Детектив",
+    "detective_hold": "Резерв на проверку",
+    "detective_refund": "Возврат за проверку",
     "stars_refund": "Возврат Stars",
     "refund_hold": "Резерв на возврат",
     "purchase": "Покупка",

@@ -273,13 +273,15 @@ async def main() -> None:
     log.info("Бот @%s запущен, updates: %s", me.username, ", ".join(allowed))
     _freeze_startup_objects()
     receipts = asyncio.create_task(app.stars.retry_receipts(), name="star-receipts")
+    detective = asyncio.create_task(marriages.recover_detective_payments(repo), name="detective-refunds")
     try:
         # Обновления обрабатываются параллельно, но не больше POLL_CONCURRENCY
         # сразу: при налёте спамеров очередь не съест память сервера.
         await dp.start_polling(bot, app=app, allowed_updates=allowed, tasks_concurrency_limit=POLL_CONCURRENCY)
     finally:
         receipts.cancel()
-        await asyncio.gather(receipts, return_exceptions=True)
+        detective.cancel()
+        await asyncio.gather(receipts, detective, return_exceptions=True)
         if app.multibots is not None:
             try:
                 await app.multibots.stop_all()

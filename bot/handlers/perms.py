@@ -25,7 +25,7 @@ from aiogram.types import Message
 
 from .. import keyboards as kb
 from .. import texts
-from ..commands import aliases_of
+from ..commands import aliases_of, find
 from ..context import AppContext
 from ..services.moderation import _LOOKUP
 from ..services.ranks import PERM_BY_WORD, PERM_NUMBERS, PERM_OF_ACTION, PERMS, TITLES, Rank, default_of, dump_perms
@@ -66,7 +66,8 @@ def _key_of(words: list[str]) -> str | None:
     phrase = " ".join(words)
     if phrase in PERM_BY_WORD:
         return PERM_BY_WORD[phrase]
-    action = _LOOKUP.get(phrase)
+    spec = find(phrase)
+    action = spec.name if spec else _LOOKUP.get(phrase)
     return PERM_OF_ACTION.get(action) if action else None
 
 

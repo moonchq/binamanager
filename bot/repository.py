@@ -354,16 +354,76 @@ class Repository:
             await s.execute(delete(Marriage).where(Marriage.group_id == group_id))
         return True
 
-    async def extend_marriage(
-        self, group_id: int, user_id: int, marriage_id: int, days: int, price: int, nonce: str
-    ) -> str:
-        if not 1 <= days <= 365 or price < 0:
-            return "Проверьте срок и цену."
+    async def detective_marriages(
+        self, partner_id: int, requester_id: int, bot_id: int, main: bool
+    ) -> list[tuple[Marriage, str]]:
+        now = self.now()
+        owned = Group.owner_bot_id == bot_id
+        if main:
+            owned = or_(owned, Group.owner_bot_id.is_(None))
+        query = (
+            select(Marriage, Group.title)
+            .join(Group, Group.chat_id == Marriage.group_id)
+            .where(
+                owned,
+                Marriage.ended_at.is_(None),
+                Marriage.expires_at > now,
+                or_(Marriage.first_id == partner_id, Marriage.second_id == partner_id),
+                Marriage.first_id != requester_id,
+                Marriage.second_id != requester_id,
+            )
+            .order_by(Marriage.started_at.desc(), Marriage.id.desc())
+        )
+        async with self._sm() as s:
+            return [(row, title) for row, title in (await s.execute(query)).all()]
+
+    async def finish_detective(self, charge_id: str, delivered: bool) -> None:
+        async with self._sm() as s, s.begin():
+            tx = await s.scalar(
+                update(LunaTx)
+                .where(LunaTx.external_id == charge_id, LunaTx.kind == "detective_hold")
+                .values(kind="marriage_detective")
+                .returning(LunaTx)
+            )
+            if tx is None or delivered:
+                return
+            await s.execute(
+                update(Wallet)
+                .where(Wallet.user_id == tx.user_id)
+                .values(balance=Wallet.balance - tx.amount, updated_at=self.now())
+            )
+            s.add(
+                LunaTx(
+                    user_id=tx.user_id,
+                    amount=-tx.amount,
+                    kind="detective_refund",
+                    reason="Отчёт не доставлен",
+                    external_id=f"refund:{charge_id}",
+                    created_at=self.now(),
+                )
+            )
+
+    async def refund_expired_detectives(self) -> None:
+        async with self._sm() as s:
+            ids = list(
+                await s.scalars(
+                    select(LunaTx.external_id)
+                    .where(LunaTx.kind == "detective_hold", LunaTx.created_at <= self.now() - 300)
+                    .order_by(LunaTx.id)
+                    .limit(100)
+                )
+            )
+        for charge_id in ids:
+            if charge_id:
+                await self.finish_detective(charge_id, delivered=False)
+
+    async def extend_marriage(self, group_id: int, user_id: int, marriage_id: int, half_days: int, nonce: str) -> str:
+        if not 1 <= half_days <= 730:
+            return "Проверьте срок."
         external_id = f"marriage:{nonce}"
         async with self._sm() as s, s.begin():
-            group = await self._lock_marriages(s, group_id)
-            if not group or group.marriage_price != price:
-                return "Цена изменилась."
+            if not await self._lock_marriages(s, group_id):
+                return "Группа отключена."
             now = self.now()
             row = await s.scalar(
                 self._active_marriages(group_id, now).where(
@@ -372,32 +432,31 @@ class Repository:
             )
             if row is None:
                 return "Брак уже завершён."
-            if row.expires_at + days * 86400 > now + 365 * 86400:
+            seconds = half_days * 43200
+            if row.expires_at + seconds > now + 365 * 86400:
                 return "Срок брака может быть не больше года."
-            if price:
-                if await s.scalar(select(LunaTx.id).where(LunaTx.external_id == external_id)):
-                    return "Брак уже продлён."
-                total = price * days
-                wallet = await s.scalar(
-                    update(Wallet)
-                    .where(Wallet.user_id == user_id, Wallet.balance >= total)
-                    .values(balance=Wallet.balance - total, updated_at=now)
-                    .returning(Wallet.user_id)
+            if await s.scalar(select(LunaTx.id).where(LunaTx.external_id == external_id)):
+                return "Брак уже продлён."
+            wallet = await s.scalar(
+                update(Wallet)
+                .where(Wallet.user_id == user_id, Wallet.balance >= half_days)
+                .values(balance=Wallet.balance - half_days, updated_at=now)
+                .returning(Wallet.user_id)
+            )
+            if wallet is None:
+                return "Недостаточно Luna."
+            s.add(
+                LunaTx(
+                    user_id=user_id,
+                    amount=-half_days,
+                    kind="marriage_extend",
+                    reason="Продление брака",
+                    external_id=external_id,
+                    created_at=now,
                 )
-                if wallet is None:
-                    return "Недостаточно Luna."
-                s.add(
-                    LunaTx(
-                        user_id=user_id,
-                        amount=-total,
-                        kind="marriage_extend",
-                        reason="Продление брака",
-                        external_id=external_id,
-                        created_at=now,
-                    )
-                )
-            row.expires_at += days * 86400
-        return f"Брак продлён на {days} дн."
+            )
+            row.expires_at += seconds
+        return f"К браку добавлено {half_days * 12} ч."
 
     # ---------- обязательные ресурсы ----------
     async def remember_bot_adder(self, chat_id: int, user_id: int, name: str) -> None:

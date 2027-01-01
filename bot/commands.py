@@ -325,33 +325,96 @@ COMMANDS: tuple[CommandSpec, ...] = (
         "group",
         category="automation",
     ),
-    CommandSpec("marry", ("брак",), "Предложить брак", "group", category="members"),
-    CommandSpec("wed_accept", ("брак да",), "Принять предложение", "group", category="members"),
-    CommandSpec("wed_decline", ("брак нет",), "Отклонить предложение", "group", category="members"),
-    CommandSpec("divorce", ("развод",), "Расторгнуть свой брак", "group", category="members"),
-    CommandSpec("my_marriage", ("мой брак",), "Посмотреть свой брак", "group", category="members"),
-    CommandSpec("user_marriage", ("твой брак",), "Посмотреть брак участника", "group", category="members"),
-    CommandSpec("marriages", ("браки",), "Браки группы", "group", category="members"),
-    CommandSpec("marriage_top", ("топ браков",), "Самые долгие браки", "group", category="members"),
-    CommandSpec("marriage_extend", ("брак продлить", "продлить брак"), "Продлить брак", "group", category="members"),
-    CommandSpec("marriage_price", ("брак цена продления",), "Цена дня продления", "group", category="members"),
-    CommandSpec("marriage_pair", ("поженить пару",), "Создать брак пары", "group", category="members"),
-    CommandSpec("divorce_pair", ("развести пару",), "Расторгнуть брак пары", "group", category="members"),
-    CommandSpec("marriage_reset", ("сброс браков",), "Сбросить браки группы", "group", category="members"),
-    CommandSpec("marriage_left", ("развести вышедших",), "Расторгнуть браки вышедших", "group", category="members"),
-    CommandSpec("marriage_auto", ("авторазвод браков",), "Настроить авторазвод", "group", category="members"),
     CommandSpec(
-        "rules", ("правила", "устав", "+правила"), "Показать или задать правила", "group", category="automation"
+        "detective", ("детектив", "сыщик"), "Проверить браки партнёра в общих группах", "group", category="members"
     ),
-    CommandSpec("clear_rules", ("-правила",), "Удалить правила", "group", category="automation"),
-    CommandSpec("pin", ("закрепить", "закреп", "пин"), "Закрепить сообщение", "group", category="moderation"),
-    CommandSpec("unpin", ("открепить", "анпин"), "Открепить сообщение", "group", category="moderation"),
-    CommandSpec("kick_inactive", ("кик неактив",), "Исключить давно не писавших", "group", category="moderation"),
-    CommandSpec("kick_active", ("кик актив",), "Исключить недавно писавших", "group", category="moderation"),
-    CommandSpec("kick_new", ("кик новичков",), "Исключить недавно вступивших", "group", category="moderation"),
+    CommandSpec("marry", ("брак", "жениться", "свадьба"), "Предложить брак", "group", category="members"),
+    CommandSpec(
+        "wed_accept", ("брак да", "принять брак", "свадьба да"), "Принять предложение", "group", category="members"
+    ),
+    CommandSpec(
+        "wed_decline",
+        ("брак нет", "отклонить брак", "свадьба нет"),
+        "Отклонить предложение",
+        "group",
+        category="members",
+    ),
+    CommandSpec("divorce", ("развод", "развестись"), "Расторгнуть свой брак", "group", category="members"),
+    CommandSpec("my_marriage", ("мой брак", "моя пара", "мбрак"), "Посмотреть свой брак", "group", category="members"),
+    CommandSpec(
+        "user_marriage",
+        ("твой брак", "твоя пара", "брак участника"),
+        "Посмотреть брак участника",
+        "group",
+        category="members",
+    ),
+    CommandSpec("marriages", ("браки", "пары", "список браков"), "Браки группы", "group", category="members"),
+    CommandSpec("marriage_top", ("топ браков", "топ пар"), "Самые долгие браки", "group", category="members"),
+    CommandSpec(
+        "marriage_extend",
+        ("брак продлить", "продлить брак", "продление брака", "увеличить срок брака"),
+        "Продлить брак",
+        "group",
+        category="members",
+    ),
+    CommandSpec(
+        "marriage_price",
+        ("брак цена продления", "цена брака", "цена продления"),
+        "Цена дня продления",
+        "group",
+        category="members",
+    ),
+    CommandSpec("marriage_pair", ("поженить пару", "создать пару"), "Создать брак пары", "group", category="members"),
+    CommandSpec(
+        "divorce_pair", ("развести пару", "расторгнуть брак пары"), "Расторгнуть брак пары", "group", category="members"
+    ),
+    CommandSpec(
+        "marriage_reset", ("сброс браков", "очистить браки"), "Сбросить браки группы", "group", category="members"
+    ),
+    CommandSpec(
+        "marriage_left",
+        ("развести вышедших", "браки вышедших"),
+        "Расторгнуть браки вышедших",
+        "group",
+        category="members",
+    ),
+    CommandSpec(
+        "marriage_auto", ("авторазвод браков", "авторазвод"), "Настроить авторазвод", "group", category="members"
+    ),
+    CommandSpec(
+        "rules",
+        ("правила", "устав", "+правила", "правила чата"),
+        "Показать или задать правила",
+        "group",
+        category="automation",
+    ),
+    CommandSpec(
+        "clear_rules", ("-правила", "- правила", "убрать правила"), "Удалить правила", "group", category="automation"
+    ),
+    CommandSpec(
+        "pin", ("закрепить", "закреп", "пин", "прикрепить"), "Закрепить сообщение", "group", category="moderation"
+    ),
+    CommandSpec("unpin", ("открепить", "анпин", "снять закреп"), "Открепить сообщение", "group", category="moderation"),
+    CommandSpec(
+        "kick_inactive",
+        ("кик неактив", "кик неактивных", "чистка неактива"),
+        "Исключить давно не писавших",
+        "group",
+        category="moderation",
+    ),
+    CommandSpec(
+        "kick_active",
+        ("кик актив", "кик активных", "чистка актива"),
+        "Исключить недавно писавших",
+        "group",
+        category="moderation",
+    ),
+    CommandSpec(
+        "kick_new", ("кик новичков", "чистка новичков"), "Исключить недавно вступивших", "group", category="moderation"
+    ),
     CommandSpec(
         "kick_deleted",
-        ("кик удалённых", "кик удаленных"),
+        ("кик удалённых", "кик удаленных", "чистка удалённых", "чистка удаленных"),
         "Проверить доступность чистки удалённых аккаунтов",
         "group",
         category="moderation",
@@ -477,8 +540,7 @@ def example(spec: CommandSpec) -> str:
         "all": " Встреча в 19:00",
         "marry": " @username",
         "user_marriage": " @username",
-        "marriage_extend": " 7",
-        "marriage_price": " 2",
+        "marriage_extend": " 12ч",
         "marriage_pair": " 12345 67890",
         "divorce_pair": " 12345 67890",
         "marriage_auto": " вкл",
