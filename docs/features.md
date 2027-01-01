@@ -23,26 +23,26 @@
 
 ## [bot/handlers/chat_management.py](../bot/handlers/chat_management.py)
 
-- [`manage_chat`](../bot/handlers/chat_management.py#L29)
+- [`manage_chat`](../bot/handlers/chat_management.py#L30)
   → `_pin`, `_preview`, `app.gw.send_ephemeral`, `app.gw.send_message`, `app.ranks.allowed`, `app.repo.get_group`, `app.repo.update_group`, `kb.start_link`, `owns_group`
-- [`_pin`](../bot/handlers/chat_management.py#L68)
+- [`_pin`](../bot/handlers/chat_management.py#L69)
   → `app.gw.send_message`
-- [`_preview`](../bot/handlers/chat_management.py#L95)
+- [`_preview`](../bot/handlers/chat_management.py#L96)
   → `_bot_allowed`, `app.cleanup_plans.set`, `app.gw.list_admins`, `app.gw.send_ephemeral`, `app.repo.cleanup_candidates`, `app.repo.list_ranks`, `app.repo.now`, `app.repo.trusted_ids`, `kb._btn`, `kb._kb`
-- [`confirm_cleanup`](../bot/handlers/chat_management.py#L156) `router.callback_query(F.data.regexp('^cleanup:[A-Za-z0-9_-]{12}:(yes|no)$'))`
-  → `_bot_allowed`, `_journal`, `app.cleanup_plans.get`, `app.cleanup_plans.pop`, `app.confirmations.get`, `app.confirmations.pop`, `app.confirmations.set`, `app.gw.edit_message`, `app.ranks.allowed`, `app.repo.cleanup_candidates`, `app.repo.forget_member`, `app.repo.get_group`, `app.repo.get_rank`, `app.repo.now`, `app.repo.trusted_ids`, `callback.answer`, `callback.data.split`, `callback.message.model_copy`, `owns_group`
+- [`confirm_cleanup`](../bot/handlers/chat_management.py#L157) `router.callback_query(F.data.regexp('^cleanup:[A-Za-z0-9_-]{12}:(yes|no)$'))`
+  → `_bot_allowed`, `_journal`, `app.cleanup_plans.get`, `app.cleanup_plans.pop`, `app.confirmations.get`, `app.confirmations.pop`, `app.confirmations.set`, `app.gw.edit_message`, `app.gw.send_ephemeral`, `app.perms.member`, `app.ranks.required`, `app.repo.cleanup_candidates`, `app.repo.forget_member`, `app.repo.get_group`, `app.repo.get_rank`, `app.repo.now`, `app.repo.trusted_ids`, `callback.answer`, `callback.data.split`, `callback.message.model_copy`, `owns_group`
 
 ## [bot/handlers/commands.py](../bot/handlers/commands.py)
 
 - [`normalize`](../bot/handlers/commands.py#L31)
   → `_welcome`, `app.gw.send_message`, `app.repo.get_group`, `owns_group`
-- [`show_id`](../bot/handlers/commands.py#L144) `router.message(Command('id'))`
+- [`show_id`](../bot/handlers/commands.py#L148) `router.message(Command('id'))`
   → `app.gw.send_message`
-- [`shortcut`](../bot/handlers/commands.py#L152) `router.message(F.chat.type.in_({'group', 'supergroup'}), Command('info', 'trustlist', 'stopall', *PANELS))`
+- [`shortcut`](../bot/handlers/commands.py#L156) `router.message(F.chat.type.in_({'group', 'supergroup'}), Command('info', 'trustlist', 'stopall', *PANELS))`
   → `app.gw.send_ephemeral`, `app.member_actions.set`, `app.mentions.initiator`, `app.mentions.stop`, `app.ranks.allowed`, `app.ranks.of`, `app.ranks.required`, `app.repo.active_warns`, `app.repo.get_group`, `app.repo.now`, `app.repo.trusted_ids`, `can_act_on`, `can_configure`, `kb._btn`, `kb._kb`, `owns_group`
-- [`check_subscription`](../bot/handlers/commands.py#L204) `router.callback_query(F.data == 'sub:check')`
+- [`check_subscription`](../bot/handlers/commands.py#L208) `router.callback_query(F.data == 'sub:check')`
   → `app.gw.get_member`, `app.repo.get_group`, `app.repo.list_resources`, `app.subs.invalidate`, `owns_group`
-- [`member_action`](../bot/handlers/commands.py#L235) `router.callback_query(F.data.startswith('member:'))`
+- [`member_action`](../bot/handlers/commands.py#L239) `router.callback_query(F.data.startswith('member:'))`
   → `app.gw.edit_message`, `app.gw.send_ephemeral`, `app.member_actions.get`, `app.member_actions.pop`, `app.member_actions.set`, `app.ranks.of`, `app.ranks.required`, `app.repo.get_group`, `can_act_on`, `kb._btn`, `kb._kb`, `owns_group`
 
 ## [bot/handlers/common.py](../bot/handlers/common.py)
@@ -367,13 +367,15 @@
 
 ## [bot/handlers/perms.py](../bot/handlers/perms.py)
 
-- [`perms_command`](../bot/handlers/perms.py#L74) `router.message(PermsFilter())`
+- [`permission_detail`](../bot/handlers/perms.py#L73)
+  → `_key_of`, `app.gw.send_ephemeral`, `app.ranks.overrides`, `texts.perms_line`
+- [`perms_command`](../bot/handlers/perms.py#L89) `router.message(PermsFilter())`
   → `_journal`, `_key_of`, `_tell`, `app.confirmations.set`, `app.gw.send_message`, `app.ranks.of`, `app.ranks.overrides`, `app.ranks.required`, `app.repo.get_group`, `app.tidy.transient`, `kb._btn`, `kb._kb`, `owns_group`, `texts.mod_rank_low`, `texts.perms_line`, `texts.perms_reset`, `texts.perms_set`, `texts.perms_table`
-- [`set_permission`](../bot/handlers/perms.py#L140)
+- [`set_permission`](../bot/handlers/perms.py#L155)
   → `app.ranks.required`, `app.repo.replace_permissions`, `texts.mod_rank_low`, `texts.perms_locked`
-- [`reset_permissions`](../bot/handlers/perms.py#L159) `router.callback_query(F.data.regexp('^resetperm:[a-zA-Z0-9_-]+:(yes|no)$'))`
+- [`reset_permissions`](../bot/handlers/perms.py#L174) `router.callback_query(F.data.regexp('^resetperm:[a-zA-Z0-9_-]+:(yes|no)$'))`
   → `_journal`, `app.confirmations.consume`, `app.gw.edit_message`, `app.ranks.of`, `app.ranks.overrides`, `app.ranks.required`, `app.repo.get_group`, `app.repo.replace_permissions`, `owns_group`, `texts.perms_reset`
-- [`permissions_view`](../bot/handlers/perms.py#L196)
+- [`permissions_view`](../bot/handlers/perms.py#L211)
   → `app.gw.edit_message`, `app.journal.write`, `app.ranks.of`, `app.ranks.overrides`, `app.ranks.required`, `kb._btn`, `kb._kb`, `texts.log_entry`
 
 ## [bot/handlers/private.py](../bot/handlers/private.py)
