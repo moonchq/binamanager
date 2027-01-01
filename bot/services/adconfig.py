@@ -1,10 +1,11 @@
 """Баллы эвристики, не вероятности. Индекс порога хранится в Group."""
 
-THRESHOLDS = (60, 75, 90)
-SUSPICIOUS = 50
+THRESHOLDS = (40, 45, 50, 60)
+SUSPICIOUS = min(THRESHOLDS)
 MIXED_MIN = 95
 WEIGHTS = {
     "cta": 35,
+    "basic_cta": 10,
     "project": 30,
     "gaming_offer": 40,
     "income": 40,

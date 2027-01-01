@@ -337,14 +337,14 @@ async def test_storage_and_isolation(tmp_path):
     repo = Repository(make_sessionmaker(engine))
     for gid in (GROUP, -100987):
         await repo.register_group(gid, "Group")
-    await repo.update_group(GROUP, ads_level=2, ads_observe=True, ads_allow="123 456")
+    await repo.update_group(GROUP, ads_level=3, ads_observe=True, ads_allow="123 456")
     await repo.record_ad_deletion(GROUP)
     await engine.dispose()
     engine = await create_engine(url)
     try:
         repo = Repository(make_sessionmaker(engine))
         group = await repo.get_group(GROUP)
-        assert group.ads_level == 2 and group.ads_observe and group.ads_allow == "123 456"
+        assert group.ads_level == 3 and group.ads_observe and group.ads_allow == "123 456"
         other = await repo.get_group(-100987)
         assert other.ads_level == 0 and not other.ads_observe and not other.ads_allow
         assert await repo.count_ad_deletions(GROUP, 0) == 1
@@ -355,8 +355,8 @@ async def test_storage_and_isolation(tmp_path):
 
 
 def test_threshold_and_weak_signals():
-    assert classify(_msg("Claim a cash prize https://shop.example"), 0).is_ad
-    assert not classify(_msg("Claim a cash prize https://shop.example"), 2).is_ad
+    assert classify(_msg("Жми и получи бонус https://shop.example"), 0).is_ad
+    assert not classify(_msg("Жми и получи бонус https://shop.example"), 2).is_ad
     assert not classify(_msg("🔥 Срочно! " + " Бонус 500₽! t.me/example" * 50)).is_ad
 
 
@@ -386,13 +386,13 @@ async def test_missing_delete_permission(world, monkeypatch):
     [
         "Переходи в казино https://example.com",
         "Жми и получи бонус https://example.com",
-        "Claim a cash prize https://example.com",
+        "Click here and get a discount https://example.com",
     ],
 )
 def test_short_promotion(body):
     assert classify(_msg(body)).action == "delete"
     assert classify(_msg(body), observe=True).action == "observe"
-    assert classify(_msg(body), level=2).action == "keep"
+    assert classify(_msg(body), level=3).action == "keep"
     assert classify(_human(body)).action == "keep"
 
 
@@ -423,7 +423,7 @@ async def test_sensitive_level_only_deletes_bot_promotion(world):
 
     session, app, feed, _ = world
     session.statuses[(CHANNEL, USER)] = "member"
-    body = "Claim a cash prize https://shop.example"
+    body = "Жми и получи бонус https://shop.example"
     await feed({"message": _human(body, mid=901)})
     await feed({"message": _msg(body, mid=902, markup=_kb("Проверить подписку", "https://t.me/promo"))})
     await feed({"message": _msg(body, mid=903)})
@@ -475,17 +475,17 @@ async def test_last_bot_check_in_panel(world, monkeypatch):
     from aiogram.methods import EditMessageText
 
     session, app, feed, _ = world
-    body = "Claim a cash prize https://private-market.example"
+    body = "Жми и получи бонус https://private-market.example"
     await feed({"message": _msg(body, mid=700)})
-    assert app.ads.last.get(GROUP) == "№700 · 65/100 · удалено"
+    assert app.ads.last.get(GROUP) == "№700 · 40/100 · удалено"
     await feed(_cb(ADMIN, f"pa:{GROUP}:ads"))
     edit = session.of(EditMessageText)[-1]
     html = edit.text or edit.rich_message.html
-    assert "65/100 · удалено" in html and "private-market" not in html
+    assert "40/100 · удалено" in html and "private-market" not in html
     assert "Право удаления" in html
     await app.repo.update_group(GROUP, ads_level=1)
     await feed({"edited_message": _msg(body, mid=701)})
-    assert "ниже порога 75" in app.ads.last.get(GROUP)
+    assert "ниже порога 45" in app.ads.last.get(GROUP)
     await app.repo.update_group(GROUP, ads_level=0, ads_observe=True)
     await feed({"message": _msg(body, mid=702)})
     assert "наблюдение" in app.ads.last.get(GROUP)
@@ -523,3 +523,35 @@ async def test_bot_delivery_config_survives_rejected_inline_settings():
     bot.get_my_short_description.return_value.short_description = texts.BOT_SHORT_DESCRIPTION
     await _configure_bot(bot)
     assert bot.set_my_settings.await_args_list[-1] == call(can_communicate_with_bots=True)
+
+
+async def test_threshold_cycle(world):
+    from bot.keyboards import panel_ads
+    from bot.services.adconfig import THRESHOLDS
+
+    _, app, feed, _ = world
+    assert THRESHOLDS == (40, 45, 50, 60)
+    for value in (40, 45, 50, 60):
+        group = await app.repo.get_group(GROUP)
+        button = next(b for row in panel_ads(group).inline_keyboard for b in row if ":adlevel:" in b.callback_data)
+        assert button.text == f"Порог рекламы: {value}"
+        await feed(_cb(ADMIN, button.callback_data))
+    await feed(_cb(ADMIN, f"pa:{GROUP}:adlevel:4"))
+    assert (await app.repo.get_group(GROUP)).ads_level == 0
+
+
+@pytest.mark.parametrize(
+    ("text", "score"),
+    [
+        ("Жми и получи бонус", 40),
+        ("Подпишись на наш канал бесплатно", 45),
+        ("Жми и получи бoнус", 50),
+        ("Переходи в казино", 55),
+    ],
+)
+def test_threshold_boundaries(text, score):
+    url = "https://t.me/market" if score == 45 else "https://shop.example"
+    for level, threshold in enumerate((40, 45, 50, 60)):
+        decision = classify(_msg(f"{text} {url}"), level)
+        assert decision.score == score
+        assert decision.is_ad == (score >= threshold)

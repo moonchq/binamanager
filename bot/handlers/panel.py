@@ -228,7 +228,7 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
         "adlevel": "ads_level",
     }
     if sep and key in targets:
-        if value not in ({"0", "1", "2"} if key == "adlevel" else {"0", "1"}):
+        if value not in ({str(i) for i in range(len(THRESHOLDS))} if key == "adlevel" else {"0", "1"}):
             await cb.answer("Откройте настройки заново.")
             return
         desired = int(value)

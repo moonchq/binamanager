@@ -205,8 +205,12 @@ def _evaluate(raw, button, urls, context, level, observe, kinds, unsolicited):
         or (promo and action)
         or ("exchange" in s and reward and (action or project))
     )
+    negative = (context | s) & {"warning", "game", "service", "info", "support", "command"}
+    # При минимальном наборе признаков призыв сам по себе не должен
+    # поднимать оценку выше всех порогов. Смешанные сообщения считаем отдельно.
+    basic = len(categories) == 2 and not negative and not disclosure
     features = {
-        "cta": action,
+        "basic_cta" if basic else "cta": action,
         "project": project and (action or giveaway or "exchange" in s),
         "gaming_offer": gambling,
         "income": income,
@@ -232,7 +236,6 @@ def _evaluate(raw, button, urls, context, level, observe, kinds, unsolicited):
         ),
     }
     matched = [k for k, present in features.items() if present]
-    negative = (context | s) & {"warning", "game", "service", "info", "support", "command"}
     if negative:
         matched.append(min(sorted(negative), key=WEIGHTS.__getitem__))
     score = max(0, min(100, sum(WEIGHTS[k] for k in matched)))
