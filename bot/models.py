@@ -356,6 +356,28 @@ class Wallet(Base):
     updated_at: Mapped[int] = mapped_column(BigInteger, default=0)
 
 
+class StarOrder(Base):
+    """Снимок заказа. ID ботов — Telegram ID, независимы от удаления персонального бота."""
+
+    __tablename__ = "star_orders"
+    __table_args__ = (
+        CheckConstraint("amount > 0 AND stars > 0", name="star_order_positive"),
+        Index("ix_star_receipts", "notify_at"),
+    )
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    source_bot_id: Mapped[int] = mapped_column(BigInteger)
+    receiver_bot_id: Mapped[int] = mapped_column(BigInteger)
+    user_id: Mapped[int] = mapped_column(BigInteger)
+    product: Mapped[str] = mapped_column(String(24))
+    amount: Mapped[int] = mapped_column(Integer)
+    stars: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(20))
+    checkout_id: Mapped[str | None] = mapped_column(Text)
+    charge_id: Mapped[str | None] = mapped_column(Text, unique=True)
+    created_at: Mapped[int] = mapped_column(BigInteger)
+    notify_at: Mapped[int | None] = mapped_column(BigInteger)
+
+
 class LunaTx(Base):
     """История Luna: покупки, ставки и выигрыши. amount — со знаком."""
 
@@ -368,7 +390,7 @@ class LunaTx(Base):
     kind: Mapped[str] = mapped_column(String(32))  # purchase | duel_win | duel_loss | ...
     reason: Mapped[str] = mapped_column(String(255), default="")
     # ID платежа Telegram: защита от повторного зачисления.
-    external_id: Mapped[str | None] = mapped_column(String(128), nullable=True, unique=True)
+    external_id: Mapped[str | None] = mapped_column(Text, nullable=True, unique=True)
     created_at: Mapped[int] = mapped_column(BigInteger)
 
 

@@ -6,13 +6,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramAPIError
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, LabeledPrice, Message, PreCheckoutQuery
+from aiogram.types import CallbackQuery, Message, PreCheckoutQuery
+from sqlalchemy.exc import SQLAlchemyError
 
 from .. import keyboards as kb
 from .. import texts
@@ -88,19 +90,11 @@ async def luna_callback(cb: CallbackQuery, app: AppContext, bot: Bot, state: FSM
             await cb.answer("Счёт уже запрошен.")
             return
         app.confirmations.set(key, "sent", 15)
-        balance = await app.repo.luna_balance(uid)
         try:
-            await bot.send_invoice(
-                chat_id=cb.message.chat.id,
-                title=texts.luna_invoice_title(amount),
-                description=texts.luna_invoice_description(amount, stars)
-                + f" Баланс {balance} → {balance + amount} Luna.",
-                payload=luna.make_payload(uid, amount),
-                provider_token="",
-                currency="XTR",
-                prices=[LabeledPrice(label=f"{amount} Luna", amount=stars)],
-            )
-        except (TelegramAPIError, OSError, ValueError, RuntimeError) as exc:
+            if app.stars is None:
+                raise RuntimeError("Платежи не настроены")
+            await app.stars.invoice(bot, uid, amount, stars)
+        except (TelegramAPIError, SQLAlchemyError, OSError, ValueError, RuntimeError) as exc:
             app.confirmations.pop(key)
             log.error("event=invoice_failed error_code=%s", type(exc).__name__)
             await cb.answer(texts.LUNA_PAY_FAILED, show_alert=True)
@@ -144,19 +138,11 @@ async def luna_custom_amount(message: Message, app: AppContext, state: FSMContex
         await app.tidy.transient(message.chat.id, "Счёт уже запрошен.", delay=8)
         return
     app.confirmations.set(key, "sent", 15)
-    balance = await app.repo.luna_balance(uid)
     try:
-        await bot.send_invoice(
-            chat_id=message.chat.id,
-            title=texts.luna_invoice_title(amount),
-            description=texts.luna_invoice_description(amount, stars)
-            + f" Баланс {balance} → {balance + amount} Luna.",
-            payload=luna.make_payload(uid, amount),
-            provider_token="",
-            currency="XTR",
-            prices=[LabeledPrice(label=f"{amount} Luna", amount=stars)],
-        )
-    except (TelegramAPIError, OSError, ValueError, RuntimeError) as exc:
+        if app.stars is None:
+            raise RuntimeError("Платежи не настроены")
+        await app.stars.invoice(bot, uid, amount, stars)
+    except (TelegramAPIError, SQLAlchemyError, OSError, ValueError, RuntimeError) as exc:
         app.confirmations.pop(key)
         log.error("event=invoice_failed error_code=%s", type(exc).__name__)
         await app.tidy.transient(message.chat.id, texts.LUNA_PAY_FAILED, delay=8)
@@ -164,43 +150,22 @@ async def luna_custom_amount(message: Message, app: AppContext, state: FSMContex
 
 
 @router.pre_checkout_query()
-async def pre_checkout(query: PreCheckoutQuery) -> None:
-    parsed = luna.parse_payload(query.invoice_payload)
-    if parsed is None or query.currency != "XTR" or luna.price_for(parsed[0]) != (parsed[0], query.total_amount):
-        await query.answer(ok=False, error_message=texts.LUNA_INVALID)
-        return
-    if parsed[1] != query.from_user.id:
-        await query.answer(ok=False, error_message=texts.LUNA_INVALID)
-        return
-    await query.answer(ok=True)
+async def pre_checkout(query: PreCheckoutQuery, app: AppContext, bot: Bot) -> None:
+    ok = False
+    try:
+        async with asyncio.timeout(5):
+            if app.stars:
+                ok = await app.stars.checkout(bot, query)
+    except (TimeoutError, SQLAlchemyError, OSError) as exc:
+        log.warning("event=stars_checkout_failed error=%s", type(exc).__name__)
+    try:
+        async with asyncio.timeout(4):
+            await query.answer(ok=ok, error_message=None if ok else "Счёт недоступен. Создайте новый в разделе Luna.")
+    except (TimeoutError, TelegramAPIError, OSError) as exc:
+        log.warning("event=stars_checkout_answer_failed error=%s", type(exc).__name__)
 
 
 @router.message(F.successful_payment)
-async def paid(message: Message, app: AppContext) -> None:
-    payment = message.successful_payment
-    if payment is None or message.from_user is None:
-        return
-    parsed = luna.parse_payload(payment.invoice_payload)
-    if parsed is None:
-        log.warning("Чужой платёж без payload Luna")
-        return
-    amount, user_id = parsed
-    if (
-        user_id != message.from_user.id
-        or payment.currency != "XTR"
-        or not payment.telegram_payment_charge_id
-        or luna.price_for(amount) != (amount, payment.total_amount)
-    ):
-        log.warning("Платёж Luna не прошёл сверку")
-        return
-    credited = await app.repo.luna_credit(
-        user_id,
-        amount,
-        "purchase",
-        reason=texts.luna_payment_reason(payment.total_amount),
-        external_id=payment.telegram_payment_charge_id or None,
-    )
-    balance = await app.repo.luna_balance(user_id)
-    text = texts.luna_paid(amount, balance) if credited else texts.luna_duplicate(amount, balance)
-    await app.gw.send_message(user_id, text, kb.luna_menu() if credited else None)
-    log.info("event=luna_payment result=%s", "credited" if credited else "duplicate")
+async def paid(message: Message, app: AppContext, bot: Bot) -> None:
+    if app.stars and message.from_user and message.successful_payment:
+        await app.stars.settle(bot, message.from_user.id, message.successful_payment)

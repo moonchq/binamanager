@@ -19,7 +19,7 @@ from aiogram.exceptions import (
     TelegramNetworkError,
     TelegramRetryAfter,
 )
-from aiogram.methods import BanChatMember, RestrictChatMember
+from aiogram.methods import AnswerPreCheckoutQuery, BanChatMember, RestrictChatMember
 from aiogram.types import (
     ChatPermissions,
     EphemeralMessageParameters,
@@ -369,6 +369,9 @@ class RateLimitMiddleware(BaseRequestMiddleware):
             raise TelegramBadRequest(method=method, message="Срок ограничения вне безопасного диапазона")
 
     async def __call__(self, make_request, bot, method):
+        if isinstance(method, AnswerPreCheckoutQuery):
+            # Telegram даёт 10 секунд, не ждём очереди исходящих сообщений.
+            return await make_request(bot, method)
         await self._acquire()
         self._check_deadline(method)
         try:

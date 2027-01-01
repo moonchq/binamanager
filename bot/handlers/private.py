@@ -27,7 +27,6 @@ from .common import (
     admin_groups,
     can_configure,
     connect_group,
-    is_developer,
     is_group_owner,
     menu,
     owns_group,

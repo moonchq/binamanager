@@ -24,10 +24,10 @@ from aiogram import Bot
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.methods import (
     AnswerCallbackQuery,
+    CreateInvoiceLink,
     DeleteMessage,
     EditMessageText,
     SendDocument,
-    SendInvoice,
     SendMessage,
     SendRichMessage,
 )
@@ -51,6 +51,7 @@ from bot.database import create_engine, make_sessionmaker
 from bot.repository import Repository
 from bot.services.botmanager import BOT_PRICE, BotInfo
 from bot.services.ranks import Rank
+from bot.services.stars import StarPayments
 from bot.telegram_gateway import AiogramGateway
 from tests.test_e2e import BOT_ID, CHANNEL, DP, FakeSession
 
@@ -160,10 +161,10 @@ class Catalog:
                 where = f"{self._where(call.chat_id)}: сообщение бота заменяется"
             elif isinstance(call, SendDocument):
                 body, where = f"📎 файл · {call.caption or ''}", self._where(call.chat_id)
-            elif isinstance(call, SendInvoice):
+            elif isinstance(call, CreateInvoiceLink):
                 prices = ", ".join(f"{p.label} — {p.amount} ⭐" for p in call.prices)
                 body = f"Счёт Telegram Stars: {call.title} · {prices}"
-                where = f"{self._where(call.chat_id)} (счёт)"
+                where = "счёт основного бота"
             elif isinstance(call, AnswerCallbackQuery):
                 if not call.text:
                     continue
@@ -311,6 +312,7 @@ async def run() -> str:
     engine = await create_engine(f"sqlite+aiosqlite:///{tmp / 'bot.db'}")
     repo = Repository(make_sessionmaker(engine))
     app = build_context(repo, AiogramGateway(bot, BOT_ID, "binaupbot"), dev_id=OWNER, owner_ids=frozenset({OWNER}))
+    app.stars = StarPayments(repo, bot)
     app.help_url = "https://telegra.ph/Spravka-binaupbot-12-07"
     app.db_path = tmp / "bot.db"
     DP.fsm.storage = MemoryStorage()
@@ -397,7 +399,6 @@ async def run() -> str:
         ("Подтверждение", texts.bot_confirm(info, BOT_PRICE, balance), keyboards.bot_confirm_kb("example", BOT_PRICE)),
         ("Подключённый бот", texts.bot_created(info, balance - BOT_PRICE, BOT_PRICE), keyboards.bot_created_kb(1)),
         ("Успешная оплата Stars", texts.luna_paid(100, 100), keyboards.luna_menu()),
-        ("Повтор доставки оплаты", texts.luna_duplicate(100, 100), None),
     ):
         c.out.append(f"### {label}\n")
         c.out.append(quote(plain(body)) + "\n")

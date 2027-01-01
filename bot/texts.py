@@ -1028,7 +1028,12 @@ def me_help(bot_username: str) -> str:
 
 
 # ---------- Luna ----------
-LUNA_LABEL = {"purchase": "Покупка", "admin_grant": "Начисление"}
+LUNA_LABEL = {
+    "stars_refund": "Возврат Stars",
+    "refund_hold": "Резерв на возврат",
+    "purchase": "Покупка",
+    "admin_grant": "Начисление",
+}
 
 
 def luna_home(balance: int) -> str:
@@ -1070,10 +1075,7 @@ LUNA_CUSTOM_PACK = "Этот пакет уже есть в списке — вы
 
 def luna_history(rows) -> str:
     if not rows:
-        return (
-            f"<h4>{ce.LIST} История Luna</h4>"
-            "<p>Пока пусто. Здесь появятся покупки за Telegram Stars.</p>"
-        )
+        return f"<h4>{ce.LIST} История Luna</h4><p>Пока пусто. Здесь появятся покупки за Telegram Stars.</p>"
     lines = []
     for row in rows:
         sign = "+" if row.amount > 0 else "−"
@@ -1471,8 +1473,7 @@ MENTION_TEMPLATE_PROMPT = (
     "После этого пришлите название — и шаблон сохранится."
 )
 MENTION_TEMPLATE_NAME_PROMPT = (
-    f"{ce.LIST} Пришлите название шаблона одним словом.\n"
-    "Например: <code>сбор</code>. Вызывать: <code>/all сбор</code>."
+    f"{ce.LIST} Пришлите название шаблона одним словом.\nНапример: <code>сбор</code>. Вызывать: <code>/all сбор</code>."
 )
 
 
@@ -1508,8 +1509,7 @@ AL_EXCLUSION_ALREADY = "Уже был в чёрном списке."
 AL_EXCLUSION_REMOVED = "Убрано из чёрного списка."
 AL_EXCLUSION_ALREADY_GONE = "Уже нет в списке."
 AL_ALLOW_PROMPT = (
-    f"{ce.LOCK} Пришлите ID участника или его @username — разрешим ему "
-    "вызывать /all, даже если его ранг ниже нужного."
+    f"{ce.LOCK} Пришлите ID участника или его @username — разрешим ему вызывать /all, даже если его ранг ниже нужного."
 )
 AL_ALLOW_BAD_USER = "Не понял участника. Пришлите числовой ID, известный @username или перешлите сообщение."
 AL_ALLOW_ONLY_ADMIN = "Можно разрешить только участнику этой группы."

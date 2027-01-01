@@ -662,10 +662,7 @@ def luna_menu() -> InlineKeyboardMarkup:
 
 
 def luna_packs(packs) -> InlineKeyboardMarkup:
-    buttons = [
-        _btn(f"{stars} Stars", ce.BADGE, callback_data=f"luna:pay:{amount}")
-        for amount, stars in packs
-    ]
+    buttons = [_btn(f"{stars} Stars", ce.BADGE, callback_data=f"luna:pay:{amount}") for amount, stars in packs]
     buttons.append(_btn("Своя сумма", ce.PLUS, callback_data="luna:custom"))
     rows = [buttons[i : i + 2] for i in range(0, len(buttons), 2)]
     rows.append([_btn("Назад", ce.BACK, callback_data="luna:home")])

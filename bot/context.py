@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .services.multibots import MultiBotManager
+    from .services.stars import StarPayments
 
 import time
 from dataclasses import dataclass, field
@@ -48,6 +49,7 @@ class AppContext:
     punishments: PunishmentEngine = field(default=None)  # type: ignore[assignment]
     mentions: MentionService = field(default=None)  # type: ignore[assignment]
     cipher: TokenCipher | None = None  # шифрование токенов персональных ботов
+    stars: StarPayments | None = field(default=None, repr=False)
     main_bot_id: int | None = None  # ID основного бота (для изоляции групп)
     dev_id: int | None = None  # фиксированный ID разработчика (только основной бот)
     multibots: MultiBotManager | None = None  # services.multibots.MultiBotManager

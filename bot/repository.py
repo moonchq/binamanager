@@ -37,6 +37,7 @@ from .models import (
     PunishmentSetting,
     Resource,
     StaffRank,
+    StarOrder,
     TrustedUser,
     UserActivity,
     Wallet,
@@ -429,19 +430,170 @@ class Repository:
             wallet = await s.get(Wallet, user_id)
             return int(wallet.balance) if wallet else 0
 
+    async def save_star_order(self, order: StarOrder) -> None:
+        async with self._sm() as s, s.begin():
+            s.add(order)
+
+    async def star_order(self, order_id: str) -> StarOrder | None:
+        async with self._sm() as s:
+            return await s.get(StarOrder, order_id)
+
+    async def authorize_checkout(self, order_id: str, receiver: int, buyer: int, stars: int, query_id: str) -> bool:
+        # Одна ссылка допускает один checkout. Повтор того же запроса безопасен.
+        async with self._sm() as s, s.begin():
+            reserved = await s.scalar(
+                update(StarOrder)
+                .where(
+                    StarOrder.id == order_id,
+                    StarOrder.receiver_bot_id == receiver,
+                    StarOrder.user_id == buyer,
+                    StarOrder.stars == stars,
+                    StarOrder.product == "luna",
+                    StarOrder.created_at >= self.now() - 86400,
+                    or_(
+                        StarOrder.status == "open",
+                        and_(StarOrder.status == "checkout", StarOrder.checkout_id == query_id),
+                    ),
+                )
+                .values(status="checkout", checkout_id=query_id)
+                .returning(StarOrder.id)
+            )
+            return reserved is not None
+
+    async def due_receipts(self) -> list[str]:
+        async with self._sm() as s:
+            return list(
+                await s.scalars(
+                    select(StarOrder.id)
+                    .where(StarOrder.notify_at <= self.now())
+                    .order_by(StarOrder.notify_at)
+                    .limit(30)
+                )
+            )
+
+    async def claim_receipt(self, order_id: str) -> StarOrder | None:
+        async with self._sm() as s, s.begin():
+            return await s.scalar(
+                update(StarOrder)
+                .where(StarOrder.id == order_id, StarOrder.status == "paid", StarOrder.notify_at <= self.now())
+                .values(notify_at=self.now() + 120)
+                .returning(StarOrder)
+            )
+
+    async def receipt_sent(self, order_id: str) -> None:
+        async with self._sm() as s, s.begin():
+            await s.execute(update(StarOrder).where(StarOrder.id == order_id).values(notify_at=None))
+
+    async def hold_refund(self, order: StarOrder) -> None:
+        async with self._sm() as s, s.begin():
+            held = await s.scalar(
+                update(StarOrder)
+                .where(
+                    StarOrder.id == order.id,
+                    StarOrder.status == "paid",
+                    StarOrder.charge_id == order.charge_id,
+                )
+                .values(status="refunding", notify_at=None)
+                .returning(StarOrder)
+            )
+            if held is None:
+                raise ValueError("Заказ уже обрабатывается")
+            wallet = await s.scalar(
+                update(Wallet)
+                .where(Wallet.user_id == held.user_id, Wallet.balance >= held.amount)
+                .values(balance=Wallet.balance - held.amount, updated_at=self.now())
+                .returning(Wallet.user_id)
+            )
+            if wallet is None:
+                raise ValueError("Недостаточно Luna для возврата")
+            s.add(
+                LunaTx(
+                    user_id=held.user_id,
+                    amount=-held.amount,
+                    kind="refund_hold",
+                    external_id=f"refund:{held.id}",
+                    created_at=self.now(),
+                )
+            )
+
+    async def finish_refund(self, order_id: str, success: bool) -> None:
+        async with self._sm() as s, s.begin():
+            order = await s.scalar(
+                update(StarOrder)
+                .where(StarOrder.id == order_id, StarOrder.status == "refunding")
+                .values(status="refunded" if success else "paid")
+                .returning(StarOrder)
+            )
+            if not order:
+                return
+            hold = await s.scalar(
+                select(LunaTx).where(LunaTx.external_id == f"refund:{order_id}", LunaTx.kind == "refund_hold")
+            )
+            if not hold:
+                raise ValueError("Нет резерва")
+            if success:
+                hold.kind = "stars_refund"
+            else:
+                await s.execute(
+                    update(Wallet)
+                    .where(Wallet.user_id == order.user_id)
+                    .values(balance=Wallet.balance + order.amount, updated_at=self.now())
+                )
+                await s.delete(hold)
+
+    async def purchase_by_id(self, tx_id: int) -> LunaTx | None:
+        async with self._sm() as s:
+            return await s.scalar(
+                select(LunaTx).where(LunaTx.id == tx_id, LunaTx.kind == "purchase", LunaTx.amount > 0)
+            )
+
+    async def order_by_charge(self, charge: str) -> StarOrder | None:
+        async with self._sm() as s:
+            return await s.scalar(select(StarOrder).where(StarOrder.charge_id == charge))
+
     async def luna_credit(
-        self, user_id: int, amount: int, kind: str, reason: str = "", external_id: str | None = None
+        self,
+        user_id: int,
+        amount: int,
+        kind: str,
+        reason: str = "",
+        external_id: str | None = None,
+        *,
+        order: StarOrder | None = None,
     ) -> bool:
         """Зачислить Luna. False — сумма некорректна или платёж уже учтён."""
         if amount <= 0:
             return False
         try:
             async with self._sm() as s, s.begin():
-                if external_id:
+                now = self.now()
+                if order is not None:
+                    if not external_id or kind != "purchase" or order.user_id != user_id or order.amount != amount:
+                        return False
+                    if order.product == "legacy_luna":
+                        order.status, order.charge_id, order.notify_at = "paid", external_id, now
+                        s.add(order)
+                    else:
+                        changed = await s.scalar(
+                            update(StarOrder)
+                            .where(
+                                StarOrder.id == order.id,
+                                StarOrder.status == "checkout",
+                                StarOrder.user_id == user_id,
+                                StarOrder.stars == order.stars,
+                                StarOrder.amount == amount,
+                                StarOrder.product == "luna",
+                                StarOrder.receiver_bot_id == order.receiver_bot_id,
+                            )
+                            .values(status="paid", charge_id=external_id, notify_at=now)
+                            .returning(StarOrder.id)
+                        )
+                        if changed is None:
+                            return False
+                elif external_id:
                     found = await s.scalar(select(LunaTx.id).where(LunaTx.external_id == external_id))
                     if found is not None:
                         return False
-                now = self.now()
                 from sqlalchemy.dialects import postgresql, sqlite
 
                 dialect = postgresql if s.get_bind().dialect.name == "postgresql" else sqlite

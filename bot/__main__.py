@@ -45,6 +45,7 @@ from .help_docs import SECTIONS
 from .repository import Repository
 from .services.multibots import MultiBotManager
 from .services.speech import SpeechToText
+from .services.stars import StarPayments
 from .services.telegraph import publish_help
 from .services.vision import VisionModerator
 from .telegram_gateway import AiogramGateway, RateLimitMiddleware
@@ -235,7 +236,7 @@ async def main() -> None:
     # Панель разработчика привязана к фиксированному DEV_ID основного бота;
     # в контексте персонального бота dev_id намеренно не передаётся.
     def _context_for(gw):
-        return build_context(
+        personal = build_context(
             repo,
             gw,
             cfg.sub_cache_ttl,
@@ -244,6 +245,8 @@ async def main() -> None:
             vision=app.vision,
             dev_id=None,
         )
+        personal.stars = app.stars
+        return personal
 
     app.main_bot_id = me.id
 
@@ -259,16 +262,20 @@ async def main() -> None:
         api_rps=cfg.api_rps,
         notify=_notify_owner,
     )
+    app.stars = StarPayments(repo, bot, app.multibots.by_telegram_id)
     await app.multibots.start_all()
 
     allowed = dp.resolve_used_update_types()  # включает chat_member — без него Telegram его не пришлёт
     log.info("Бот @%s запущен, updates: %s", me.username, ", ".join(allowed))
     _freeze_startup_objects()
+    receipts = asyncio.create_task(app.stars.retry_receipts(), name="star-receipts")
     try:
         # Обновления обрабатываются параллельно, но не больше POLL_CONCURRENCY
         # сразу: при налёте спамеров очередь не съест память сервера.
         await dp.start_polling(bot, app=app, allowed_updates=allowed, tasks_concurrency_limit=POLL_CONCURRENCY)
     finally:
+        receipts.cancel()
+        await asyncio.gather(receipts, return_exceptions=True)
         if app.multibots is not None:
             try:
                 await app.multibots.stop_all()

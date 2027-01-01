@@ -150,6 +150,12 @@ class MultiBotManager:
         self._running: dict[int, RunningBot] = {}
         self._lock = asyncio.Lock()
 
+    def by_telegram_id(self, telegram_id: int) -> Bot | None:
+        for entry in self._running.values():
+            if not entry.task.done() and entry.bot.id == telegram_id:
+                return entry.bot
+        return None
+
     def running_ids(self) -> list[int]:
         return [bot_id for bot_id, entry in self._running.items() if not entry.task.done()]
 

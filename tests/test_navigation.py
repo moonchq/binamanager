@@ -188,7 +188,7 @@ async def test_profile_rich_shows_activity_and_clickable_nick(world):
     await feed(message(USER, USER, "/me"))
     card = session.of(SendRichMessage)[-1]
     html = card.rich_message.html
-    assert f'tg://user?id={USER}' in html
+    assert f"tg://user?id={USER}" in html
     assert "Баланс Luna" in html
     assert "Ранг" not in html
     assert "Регистрация" in html
@@ -199,9 +199,9 @@ async def test_profile_rich_shows_activity_and_clickable_nick(world):
 
 async def test_overview_has_only_back_and_next_uses_forward_arrow(world):
     session, _app, feed, _message = world
-    from aiogram.methods import EditMessageText
-
     from types import SimpleNamespace
+
+    from aiogram.methods import EditMessageText
 
     from bot import emoji as ce
     from bot import keyboards as kb

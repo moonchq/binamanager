@@ -69,5 +69,37 @@ async def test_transfer(tmp_path, monkeypatch):
         with pytest.raises(ValueError):
             await repo.create_personal_bot(42, "fixture3", "Test", "third", "opaque3", 9000000002, purchase_id=tx.id)
         assert not await repo.get_personal_bot_by_telegram_id(9000000002)
+        from bot.models import StarOrder
+
+        order = StarOrder(
+            id="f" * 32,
+            user_id=42,
+            source_bot_id=9000000000,
+            receiver_bot_id=9000000001,
+            amount=100,
+            stars=50,
+            product="luna",
+            status="open",
+            created_at=now,
+        )
+        await repo.save_star_order(order)
+        assert (
+            sum(
+                await asyncio.gather(*(repo.authorize_checkout(order.id, 9000000001, 42, 50, str(i)) for i in range(5)))
+            )
+            == 1
+        )
+        assert (
+            sum(
+                await asyncio.gather(
+                    *(repo.luna_credit(42, 100, "purchase", external_id="x" * 200, order=order) for _ in range(5))
+                )
+            )
+            == 1
+        )
+        assert await repo.luna_balance(42) == 111
+        await repo.hold_refund(await repo.star_order(order.id))
+        await repo.finish_refund(order.id, True)
+        assert await repo.luna_balance(42) == 11
     finally:
         await engine.dispose()

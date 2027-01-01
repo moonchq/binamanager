@@ -15,6 +15,7 @@ from aiogram.methods import (
     AnswerPreCheckoutQuery,
     BanChatMember,
     CreateChatInviteLink,
+    CreateInvoiceLink,
     DeleteMessage,
     EditMessageText,
     GetChat,
@@ -58,6 +59,7 @@ from bot.context import build_context
 from bot.database import create_engine, make_sessionmaker
 from bot.repository import Repository
 from bot.rich import to_legacy
+from bot.services.stars import StarPayments
 from bot.telegram_gateway import AiogramGateway
 
 GROUP, CHANNEL, BOT_ID, ADMIN, USER = -100111, -100900, 999, 1, 42
@@ -100,6 +102,8 @@ class FakeSession(BaseSession):
 
     async def make_request(self, bot, method, timeout=None):
         self.calls.append(method)
+        if isinstance(method, CreateInvoiceLink):
+            return "https://t.me/$test_invoice"
         if isinstance(method, GetChatMember):
             user = User(id=method.user_id, is_bot=method.user_id == BOT_ID, first_name="u")
             status = self.statuses.get((method.chat_id, method.user_id), "left")
@@ -214,6 +218,7 @@ async def world(tmp_path):
     engine = await create_engine(f"sqlite+aiosqlite:///{tmp_path / 'e2e.db'}")
     repo = Repository(make_sessionmaker(engine))
     app = build_context(repo, AiogramGateway(bot, BOT_ID, "testbot"), dev_id=7000000001)
+    app.stars = StarPayments(repo, bot)
     dp = DP
     DP.fsm.storage = MemoryStorage()  # состояние ввода не переходит между тестами
     session.statuses.update(

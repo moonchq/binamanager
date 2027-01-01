@@ -705,7 +705,12 @@ async def test_e2e_optout_and_template_panel_flow(world):
     assert "Система призывов" in html and "50" in html
     labels = [b.text for row in host.reply_markup.inline_keyboard for b in row]
     assert not any(word in label for label in labels for word in ("Исключения", "Задержки", "История", "Медиа"))
-    assert not any(cb == "al_hist" or cb.startswith("al_delays") for row in host.reply_markup.inline_keyboard for b in row for cb in [b.callback_data.split(":")[-1]])
+    assert not any(
+        cb == "al_hist" or cb.startswith("al_delays")
+        for row in host.reply_markup.inline_keyboard
+        for b in row
+        for cb in [b.callback_data.split(":")[-1]]
+    )
 
     # Переключатели.
     await feed({"callback_query": _cb(f"pa:{GROUP}:al_toggle")})
