@@ -1009,13 +1009,11 @@ def me_profile(
     d, w, m, total = activity or (0, 0, 0, 0)
     return (
         f"<h3>{ce.PERSON} {nick}</h3>"
-        "<table bordered compact>"
-        f"<tr><td>{ce.BADGE} Баланс Luna</td><td><b>{balance}</b></td></tr>"
-        + (f"<tr><td>[{int(rank)}] Ранг</td><td>{esc(rank_title)}</td></tr>" if show_rank else "")
-        + f"<tr><td>{ce.LIST} Регистрация</td><td>{registered}</td></tr>"
-        f"<tr><td>{ce.GAUGE} Последний актив</td><td>{last}</td></tr>"
-        f"<tr><td>{ce.GAUGE} Актив (д•н•м•все)</td><td>{d} | {w} | {m} | {total}</td></tr>"
-        "</table>"
+        f"<p>{ce.BADGE} Баланс Luna — <b>{balance}</b></p>"
+        + (f"<p>[{int(rank)}] Ранг — {esc(rank_title)}</p>" if show_rank else "")
+        + f"<p>{ce.LIST} Регистрация — {registered}</p>"
+        f"<p>{ce.GAUGE} Последний актив — {last}</p>"
+        f"<p>{ce.GAUGE} Актив (д•н•м•все) — {d} | {w} | {m} | {total}</p>"
         f"<p>{duel_score(duel_stats, duel_icons)}</p>"
     )
 

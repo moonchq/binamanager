@@ -189,6 +189,8 @@ async def test_profile_rich_shows_activity_and_clickable_nick(world):
     card = session.of(SendRichMessage)[-1]
     html = card.rich_message.html
     assert f"tg://user?id={USER}" in html
+    assert "<table" not in html
+    assert "<p>" in html and "⚔️ Дуэль:" in html
     assert "Баланс Luna" in html
     assert "Ранг" not in html
     assert "Регистрация" in html
