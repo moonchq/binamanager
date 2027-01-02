@@ -296,43 +296,49 @@
 
 ## [bot/handlers/owner_ops.py](../bot/handlers/owner_ops.py)
 
-`OwnerInput` · query, luna, broadcast, options
+`OwnerInput` · query, luna, luna_amount, luna_term, luna_days, broadcast, options
 
-- [`open_panel`](../bot/handlers/owner_ops.py#L65) `router.message(Command('a'))`
+- [`open_panel`](../bot/handlers/owner_ops.py#L68) `router.message(Command('a'))`
   → `_home`, `_private_owner`, `app.gw.send_message`, `app.owner_confirm.set`, `state.clear`
-- [`panel_button`](../bot/handlers/owner_ops.py#L96) `router.callback_query(F.data.startswith('oa:'))`
-  → `_button`, `_confirmation`, `_edit`, `_execute`, `_group`, `_home`, `_id`, `_listing`, `_mail_button`, `_multibot`, `_nav`, `_page`, `_request`, `_screen`, `_settings`, `_wallet`, `app.owner_confirm.consume`, `app.owner_confirm.get`, `app.repo.list_all_personal_bots`, `state.clear`, `state.set_state`, `state.update_data`
-- [`_edit`](../bot/handlers/owner_ops.py#L173)
+- [`panel_button`](../bot/handlers/owner_ops.py#L99) `router.callback_query(F.data.startswith('oa:'))`
+  → `_button`, `_confirmation`, `_edit`, `_execute`, `_group`, `_home`, `_id`, `_listing`, `_luna_confirm`, `_mail_button`, `_multibot`, `_nav`, `_page`, `_request`, `_screen`, `_settings`, `_wallet`, `_wallet_buttons`, `app.owner_confirm.consume`, `app.owner_confirm.get`, `app.repo.list_all_personal_bots`, `app.repo.owner.lock`, `state.clear`, `state.get_data`, `state.get_state`, `state.set_state`, `state.update_data`
+- [`_edit`](../bot/handlers/owner_ops.py#L203)
   → `app.gw.edit_message`
-- [`_listing`](../bot/handlers/owner_ops.py#L178)
+- [`_listing`](../bot/handlers/owner_ops.py#L208)
   → `_button`, `_edit`, `_nav`, `_screen`, `app.repo.owner.chats`, `app.repo.owner.directory`, `state.get_data`
-- [`search_input`](../bot/handlers/owner_ops.py#L196) `router.message(OwnerInput.query, F.text)`
+- [`search_input`](../bot/handlers/owner_ops.py#L226) `router.message(OwnerInput.query, F.text)`
   → `_button`, `_private_owner`, `_screen`, `app.gw.send_message`, `state.get_data`, `state.set_state`, `state.update_data`
-- [`_wallet`](../bot/handlers/owner_ops.py#L208)
+- [`_wallet`](../bot/handlers/owner_ops.py#L238)
   → `app.repo.luna_balance`, `app.repo.luna_history`, `app.repo.owner.directory`, `app.repo.owner.user_groups`
-- [`luna_input`](../bot/handlers/owner_ops.py#L228) `router.message(OwnerInput.luna, F.text)`
-  → `_confirmation`, `_id`, `_private_owner`, `_screen`, `_wallet`, `app.gw.send_message`, `app.repo.now`, `app.repo.owner.directory`, `message.answer`, `state.clear`
-- [`_multibot`](../bot/handlers/owner_ops.py#L266)
+- [`luna_input`](../bot/handlers/owner_ops.py#L264) `router.message(OwnerInput.luna, F.text)`
+  → `_id`, `_private_owner`, `_wallet`, `_wallet_buttons`, `app.gw.send_message`, `app.repo.owner.directory`, `message.answer`, `state.set_state`
+- [`luna_amount`](../bot/handlers/owner_ops.py#L280) `router.message(OwnerInput.luna_amount, F.text)`
+  → `_button`, `_id`, `_private_owner`, `_screen`, `app.gw.send_message`, `app.repo.owner.lock`, `message.answer`, `state.get_data`, `state.get_state`, `state.set_state`, `state.update_data`
+- [`luna_days`](../bot/handlers/owner_ops.py#L316) `router.message(OwnerInput.luna_days, F.text)`
+  → `_id`, `_luna_confirm`, `_private_owner`, `app.repo.owner.lock`, `message.answer`, `state.get_data`, `state.get_state`
+- [`_luna_confirm`](../bot/handlers/owner_ops.py#L332)
+  → `_confirmation`, `_edit`, `app.gw.send_message`, `state.set_state`, `state.update_data`
+- [`_multibot`](../bot/handlers/owner_ops.py#L348)
   → `_button`, `_edit`, `_screen`, `app.multibots.is_running`, `app.repo.get_personal_bot`, `kb._btn`
-- [`_group`](../bot/handlers/owner_ops.py#L287)
-  → `_button`, `_edit`, `_screen`, `kb._btn`
-- [`_request`](../bot/handlers/owner_ops.py#L322)
-  → `_edit`, `_screen`, `app.gw.send_ephemeral`, `app.gw.send_message`, `app.repo.owner.audit`, `app.repo.owner.change_access`, `app.repo.owner.lock`, `app.repo.owner.request`, `kb._btn`, `kb._kb`
-- [`creator_answer`](../bot/handlers/owner_ops.py#L353) `router.callback_query(F.data.regexp('^ga:(active|rejected|revoked):[0-9a-f]{24}$'))`
-  → `app.gw.edit_message`, `app.gw.send_ephemeral`, `app.repo.owner.access_token`, `app.repo.owner.change_access`, `app.repo.owner.lock`, `kb._btn`, `kb._kb`
-- [`access_overview`](../bot/handlers/owner_ops.py#L387) `router.message(Command('bina_access'), F.chat.type.in_(('group', 'supergroup')))`
+- [`_group`](../bot/handlers/owner_ops.py#L369)
+  → `_button`, `_edit`, `_screen`, `app.repo.now`, `app.repo.owner.access`, `kb._btn`
+- [`_request`](../bot/handlers/owner_ops.py#L423)
+  → `_button`, `_edit`, `_screen`, `app.gw.send_ephemeral`, `app.gw.send_message`, `app.repo.owner.audit`, `app.repo.owner.change_access`, `app.repo.owner.lock`, `app.repo.owner.request`, `kb._btn`, `kb._kb`
+- [`creator_answer`](../bot/handlers/owner_ops.py#L459) `router.callback_query(F.data.regexp('^ga:(active|rejected|revoked):[0-9a-f]{24}$'))`
+  → `_button`, `_screen`, `app.gw.edit_message`, `app.gw.send_ephemeral`, `app.gw.send_message`, `app.repo.owner.access_token`, `app.repo.owner.change_access`, `app.repo.owner.lock`, `kb._btn`, `kb._kb`
+- [`access_overview`](../bot/handlers/owner_ops.py#L502) `router.message(Command('bina_access'), F.chat.type.in_(('group', 'supergroup')))`
   → `_page`, `app.gw.send_ephemeral`, `app.repo.now`, `app.repo.owner.access`, `app.repo.owner.audit_rows`, `kb._btn`, `kb._kb`
-- [`delegated`](../bot/handlers/owner_ops.py#L414)
+- [`delegated`](../bot/handlers/owner_ops.py#L529)
   → `app.repo.get_group`, `app.repo.owner.audit`, `app.repo.owner.lock`
-- [`_execute`](../bot/handlers/owner_ops.py#L441)
+- [`_execute`](../bot/handlers/owner_ops.py#L556)
   → `_id`, `_wallet`, `app.multibots.start_by_id`, `app.multibots.stop_by_id`, `app.repo.delete_group`, `app.repo.get_group`, `app.repo.get_personal_bot`, `app.repo.owner.access`, `app.repo.owner.add_broadcast`, `app.repo.owner.audit`, `app.repo.owner.broadcast`, `app.repo.owner.broadcast_totals`, `app.repo.owner.cancel_broadcast`, `app.repo.owner.lock`, `app.repo.owner.luna`, `app.repo.owner.track_chat`, `app.repo.update_personal_bot`
-- [`_mail_button`](../bot/handlers/owner_ops.py#L513)
+- [`_mail_button`](../bot/handlers/owner_ops.py#L628)
   → `_button`, `_confirmation`, `_draft_menu`, `_edit`, `_nav`, `_page`, `_screen`, `app.gw.send_message`, `app.repo.now`, `app.repo.owner.broadcasts`, `state.clear`, `state.get_data`, `state.set_data`, `state.set_state`, `state.update_data`
-- [`broadcast_source`](../bot/handlers/owner_ops.py#L621) `router.message(OwnerInput.broadcast)`
+- [`broadcast_source`](../bot/handlers/owner_ops.py#L736) `router.message(OwnerInput.broadcast)`
   → `_draft_menu`, `_private_owner`, `app.gw.send_message`, `app.repo.owner.lock`, `message.answer`, `state.get_data`, `state.update_data`
-- [`broadcast_options`](../bot/handlers/owner_ops.py#L715) `router.message(OwnerInput.options, F.text)`
+- [`broadcast_options`](../bot/handlers/owner_ops.py#L830) `router.message(OwnerInput.options, F.text)`
   → `_draft_menu`, `_options`, `_private_owner`, `app.gw.send_message`, `app.repo.now`, `message.answer`, `state.get_data`, `state.set_state`, `state.update_data`
-- [`_settings`](../bot/handlers/owner_ops.py#L739)
+- [`_settings`](../bot/handlers/owner_ops.py#L854)
   → `_FLAGS.items`, `_button`, `_edit`, `_screen`, `app.repo.get_group`, `app.repo.owner.audit`, `app.repo.owner.lock`, `app.repo.register_group`, `app.repo.update_group`
 
 ## [bot/handlers/owner_panel.py](../bot/handlers/owner_panel.py)

@@ -68,7 +68,15 @@ async def test_creator_grant_forgery_revocation_and_expiry(world):
     await delegated_ban()
     assert not session.of(BanChatMember)
     assert (await app.repo.get_group(GROUP)).ads_enabled
+    await feed(_cb(USER, "oa:access"))
+    assert "Доступ к группам" in session.of(EditMessageText)[-1].rich_message.html
+    session.chats[GROUP] = ("supergroup", "Группа", None)
+    session.statuses[(GROUP, MAIN_ID)] = "administrator"
+    await feed(_cb(USER, f"oa:group:{GROUP}"))
+    assert "требуется согласие" in session.of(EditMessageText)[-1].text
     await feed(_cb(USER, f"oa:request:{GROUP}"))
+    await feed(_cb(USER, f"oa:group:{GROUP}"))
+    assert "ждёт решения создателя" in session.of(EditMessageText)[-1].text
     req = next(call for call in reversed(session.of(SendMessage)) if call.chat_id == GROUP)
     assert req.ephemeral_message_parameters.receiver_user_id == ADMIN
     button = data(req, "Разрешить")
@@ -78,7 +86,7 @@ async def test_creator_grant_forgery_revocation_and_expiry(world):
     assert (await app.repo.owner.access(GROUP)).status == "pending"
     await feed(_cb(ADMIN, button, GROUP, "supergroup"))
     assert (await app.repo.owner.access(GROUP)).status == "active"
-    rev = data(session.of(SendMessage)[-1], "Отозвать")
+    rev = data(next(call for call in reversed(session.of(SendMessage)) if call.chat_id == GROUP), "Отозвать")
     await feed(_cb(USER, f"oa:flag:{GROUP}:ads.off"))
     assert not (await app.repo.get_group(GROUP)).ads_enabled
     await delegated_ban()
@@ -241,7 +249,7 @@ async def test_temporary_admin_rights_are_bounded_and_revoked(world, monkeypatch
     await feed(_cb(USER, f"oa:request:{GROUP}"))
     request = next(call for call in reversed(session.of(SendMessage)) if call.chat_id == GROUP)
     await feed(_cb(ADMIN, data(request, "Разрешить"), GROUP, "supergroup"))
-    revoke = data(session.of(SendMessage)[-1], "Отозвать")
+    revoke = data(next(call for call in reversed(session.of(SendMessage)) if call.chat_id == GROUP), "Отозвать")
     await feed(_cb(USER, f"oa:promote:{GROUP}"))
     confirmation = data(session.of(EditMessageText)[-1], "Подтвердить")
     await feed(_cb(USER, confirmation))
@@ -253,3 +261,30 @@ async def test_temporary_admin_rights_are_bounded_and_revoked(world, monkeypatch
     assert not any(getattr(demoted, name) for name in PromoteChatMember.model_fields if name.startswith("can_"))
     grant = await app.repo.owner.access(GROUP)
     assert not grant.admin_issued and grant.status == "revoked"
+
+
+async def test_luna_wizard_amount_term_and_confirmation(world):
+    session, app, feed, message = world
+    configure(app)
+    await app.repo.mark_started(ADMIN, "Алекс", "alex")
+    await feed(message(USER, USER, "/a"))
+    await feed(_cb(USER, "oa:luna"))
+    await feed(message(USER, USER, "@alex"))
+    card = session.of(SendMessage)[-1]
+    await feed(_cb(USER, data(card, "Выдать Luna")))
+    await feed(message(USER, USER, "100"))
+    term = session.of(SendMessage)[-1]
+    await feed(_cb(USER, data(term, "7 дней")))
+    confirm = data(session.of(EditMessageText)[-1], "Подтвердить")
+    assert await app.repo.luna_balance(ADMIN) == 0
+    await feed(_cb(USER, confirm))
+    await feed(_cb(USER, confirm))
+    assert await app.repo.luna_balance(ADMIN) == 100
+    await feed(_cb(USER, "oa:lunaop:take:" + str(ADMIN)))
+    await feed(message(USER, USER, "15"))
+    current = session.of(SendMessage)[-1]
+    await feed(_cb(USER, data(term, "7 дней")))
+    assert await app.repo.luna_balance(ADMIN) == 100
+    await feed(_cb(USER, data(current, "Без срока")))
+    await feed(_cb(USER, data(session.of(EditMessageText)[-1], "Подтвердить")))
+    assert await app.repo.luna_balance(ADMIN) == 85

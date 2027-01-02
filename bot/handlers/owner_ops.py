@@ -19,7 +19,7 @@ from ..models import OwnerBroadcast
 from ..rich import esc
 from ..services import owner_access as access
 from ..services import owner_broadcasts as broadcasts
-from ..services.moderation import parse, parse_duration
+from ..services.moderation import parse
 
 router = Router(name="owner_ops")
 SAFE_MODERATION = frozenset({"mute", "unmute", "ban", "unban", "warn", "unwarn", "del", "kick"})
@@ -28,6 +28,9 @@ SAFE_MODERATION = frozenset({"mute", "unmute", "ban", "unban", "warn", "unwarn",
 class OwnerInput(StatesGroup):
     query = State()
     luna = State()
+    luna_amount = State()
+    luna_term = State()
+    luna_days = State()
     broadcast = State()
     options = State()
 
@@ -56,7 +59,7 @@ def _home():
         [
             [_button("Luna", "luna"), _button("Рассылки", "mail")],
             [_button("Мультиботы", "bots:0"), _button("Группы", "groups:0")],
-            [_button("Пользователи", "users:0")],
+            [_button("Пользователи", "users:0"), _button("Доступ к группам", "access")],
         ]
     )
 
@@ -101,8 +104,10 @@ async def panel_button(cb: CallbackQuery, state: FSMContext, app: AppContext, bo
         or cb.message.chat.id != uid
         or cb.from_user.is_bot
         or not access.is_panel_owner(app, uid, bot.id)
-        or not app.owner_confirm.get((uid, "session"))
     ):
+        return
+    if not app.owner_confirm.get((uid, "session")):
+        await cb.answer("Откройте панель командой /a.", show_alert=True)
         return
     await cb.answer()
     _, section, *args = (cb.data or "").split(":")
@@ -116,21 +121,46 @@ async def panel_button(cb: CallbackQuery, state: FSMContext, app: AppContext, bo
     elif section == "home":
         await state.clear()
         await _edit(app, cb, "<h4>Панель владельца Bina</h4>", _home())
+    elif section == "access":
+        await state.set_state(None)
+        await _edit(
+            app,
+            cb,
+            (
+                "<h4>Доступ к группам</h4>"
+                "<p>Если вы создатель, настройки открываются сразу. Для чужой группы выберите «Запросить доступ». "
+                "Создатель получит кнопку подтверждения на 24 часа.</p>"
+            ),
+            _screen([[_button("Выбрать группу", "groups:0"), _button("Найти по ID", "search:groups")]]),
+        )
     elif section == "luna":
         await state.set_state(OwnerInput.luna)
         await _edit(
             app,
             cb,
-            (
-                "<h4>Luna</h4><p>Баланс, история или изменение кошелька.</p>"
-                "<p><code>@username</code> или <code>12345</code><br>"
-                "<code>@username +100</code> · выдать<br><code>12345 -50</code> · забрать<br>"
-                "<code>@username +100 7д</code> · выдача на срок</p>"
-            ),
-            _screen([]),
+            "<h4>Luna</h4><p>Введите ID пользователя или его @username.</p>",
+            _screen([[_button("Выбрать пользователя", "users:0")]]),
         )
     elif section == "user" and args and (target := _id(args[0])) > 0:
-        await _edit(app, cb, await _wallet(app, bot.id, target), _screen([[_button("Luna", "luna")]], "users:0"))
+        await state.set_state(None)
+        await _edit(app, cb, await _wallet(app, bot.id, target), _wallet_buttons(target, "users:0"))
+    elif section == "lunaop" and len(args) == 2 and args[0] in ("give", "take") and (target := _id(args[1])) > 0:
+        await state.update_data(luna_draft={"target": target, "sign": 1 if args[0] == "give" else -1})
+        await state.set_state(OwnerInput.luna_amount)
+        title = "Сколько Luna выдать?" if args[0] == "give" else "Сколько Luna списать?"
+        await _edit(app, cb, title + " Введите число.", _screen([], f"user:{target}"))
+    elif section == "lunaterm" and len(args) == 2:
+        async with app.repo.owner.lock(uid):
+            draft = (await state.get_data()).get("luna_draft", {})
+            if await state.get_state() != OwnerInput.luna_term.state or draft.get("nonce") != args[0]:
+                return
+            if args[1] == "custom":
+                await state.set_state(OwnerInput.luna_days)
+                await _edit(
+                    app, cb, "На сколько дней? Введите число от 1 до 366.", _screen([], f"user:{draft['target']}")
+                )
+            elif args[1] in ("0", "1", "7", "30"):
+                await _luna_confirm(app, state, uid, draft, int(args[1]), cb)
     elif section == "bots":
         await state.set_state(None)
         page = _page(args[0]) if args else 0
@@ -224,43 +254,95 @@ async def _wallet(app: AppContext, bot_id: int, target: int) -> str:
     )
 
 
+def _wallet_buttons(uid: int, back: str = "luna"):
+    return _screen(
+        [[_button("Выдать Luna", f"lunaop:give:{uid}"), _button("Списать Luna", f"lunaop:take:{uid}")]], back
+    )
+
+
 @router.message(OwnerInput.luna, F.text)
 async def luna_input(message: Message, app: AppContext, bot: Bot, state: FSMContext) -> None:
     if not _private_owner(message, app, bot):
         return
-    parts = (message.text or "").split(maxsplit=2)
-    if not parts:
-        return
-    target = _id(parts[0])
-    if not target and parts[0].startswith("@"):
-        candidates = await app.repo.owner.directory(parts[0], size=2)
+    value = (message.text or "").strip()
+    target = _id(value)
+    if not target and value.startswith("@") and not any(ch.isspace() for ch in value):
+        candidates = await app.repo.owner.directory(value, size=2)
         target = candidates[0].uid if len(candidates) == 1 else 0
     if target <= 0:
-        await message.answer("Укажите ID или однозначный @username из базы.")
+        await message.answer("Введите только ID или один @username из базы.")
         return
-    if len(parts) == 1:
-        await app.gw.send_message(message.chat.id, await _wallet(app, bot.id, target), _screen([]))
+    await state.set_state(None)
+    await app.gw.send_message(message.chat.id, await _wallet(app, bot.id, target), _wallet_buttons(target))
+
+
+@router.message(OwnerInput.luna_amount, F.text)
+async def luna_amount(message: Message, app: AppContext, bot: Bot, state: FSMContext) -> None:
+    if not _private_owner(message, app, bot):
         return
-    raw = parts[1]
-    amount = _id(raw.removeprefix("+"))
-    seconds = 0
-    if len(parts) == 3:
-        units = parts[2].split()
-        duration, used = parse_duration(units, bare_hours=False)
-        if not duration or used != len(units) or not 1 <= duration <= 366 * 86400:
-            await message.answer("Пример срока · 7д")
+    uid = message.chat.id
+    async with app.repo.owner.lock(uid):
+        if await state.get_state() != OwnerInput.luna_amount.state:
             return
-        seconds = duration
-    if raw[:1] not in ("+", "-") or not 1 <= abs(amount) <= 1_000_000_000:
-        await message.answer("Укажите количество со знаком, например +100 или -50.")
+        amount = _id((message.text or "").strip())
+        if not 1 <= amount <= 1_000_000_000:
+            await message.answer("Введите целое число от 1 до 1 000 000 000.")
+            return
+        draft = (await state.get_data()).get("luna_draft")
+        if not draft:
+            return
+        nonce = secrets.token_hex(8)
+        await state.update_data(luna_draft={**draft, "amount": amount * draft["sign"], "nonce": nonce})
+        await state.set_state(OwnerInput.luna_term)
+        await app.gw.send_message(
+            uid,
+            "На какой срок?",
+            _screen(
+                [
+                    [_button("Без срока", f"lunaterm:{nonce}:0")],
+                    [
+                        _button("1 день", f"lunaterm:{nonce}:1"),
+                        _button("7 дней", f"lunaterm:{nonce}:7"),
+                        _button("30 дней", f"lunaterm:{nonce}:30"),
+                    ],
+                    [_button("Другой срок", f"lunaterm:{nonce}:custom")],
+                ],
+                f"user:{draft['target']}",
+            ),
+        )
+
+
+@router.message(OwnerInput.luna_days, F.text)
+async def luna_days(message: Message, app: AppContext, bot: Bot, state: FSMContext) -> None:
+    if not _private_owner(message, app, bot):
         return
-    await state.clear()
-    await app.gw.send_message(
-        message.chat.id,
-        f"ID <code>{target}</code> · <b>{amount:+d} Luna</b>"
-        + (f" до {broadcasts.when_string(app.repo.now() + seconds)} (Екатеринбург)" if seconds else ""),
-        _confirmation(app, message.chat.id, "luna", (target, amount, seconds)),
-    )
+    uid = message.chat.id
+    async with app.repo.owner.lock(uid):
+        if await state.get_state() != OwnerInput.luna_days.state:
+            return
+        days = _id((message.text or "").strip())
+        if not 1 <= days <= 366:
+            await message.answer("Введите число дней от 1 до 366.")
+            return
+        draft = (await state.get_data()).get("luna_draft")
+        if draft:
+            await _luna_confirm(app, state, uid, draft, days)
+
+
+async def _luna_confirm(
+    app: AppContext, state: FSMContext, uid: int, draft: dict, days: int, cb: CallbackQuery | None = None
+) -> None:
+    target, amount = draft["target"], draft["amount"]
+    await state.set_state(None)
+    await state.update_data(luna_draft=None)
+    action = "Выдать" if amount > 0 else "Списать"
+    term = f" · на {days} дн." if days else " · без срока"
+    body = f"{action} <b>{abs(amount)} Luna</b>{term}\nПользователь <code>{target}</code>"
+    markup = _confirmation(app, uid, "luna", (target, amount, days * 86400))
+    if cb:
+        await _edit(app, cb, body, markup)
+    else:
+        await app.gw.send_message(uid, body, markup)
 
 
 async def _multibot(app: AppContext, cb: CallbackQuery, bid: int) -> None:
@@ -296,12 +378,31 @@ async def _group(app: AppContext, cb: CallbackQuery, bot: Bot, gid: int) -> None
         await _edit(app, cb, "Бота нет в группе.", _screen([], "groups:0"))
         return
     creator = await access.allowed(app, gid, cb.from_user.id, bot.id)
-    buttons = [[_button("Выйти из группы", f"leave:{gid}")]]
+    row = await app.repo.owner.access(gid)
+    mine = row if row and row.owner_id == cb.from_user.id else None
+    status = "требуется согласие создателя"
+    waiting = False
+    if creator == cb.from_user.id:
+        status = "вы создатель"
+    elif creator and mine:
+        status = f"разрешён до {broadcasts.when_string(mine.until)} (Екатеринбург)"
+    elif mine:
+        if mine.status == "pending" and mine.until > app.repo.now():
+            status, waiting = "ждёт решения создателя", True
+        elif mine.status == "rejected":
+            status = "запрос отклонён"
+        elif mine.status == "revoked":
+            status = "отозван"
+        elif mine.until <= app.repo.now():
+            status = "срок истёк"
+
+    buttons = [[_button("Обновить", f"group:{gid}")]]
     if creator:
         buttons.append([_button("Настройки", f"config:{gid}"), _button("Выдать админку", f"promote:{gid}")])
         buttons.append([kb._btn("Защита и наказания", callback_data=f"ow:o:{gid}")])
-    else:
-        buttons.append([_button("Запросить доступ", f"request:{gid}")])
+        buttons.append([_button("Выйти из группы", f"leave:{gid}")])
+    elif not waiting:
+        buttons.insert(0, [_button("Запросить доступ", f"request:{gid}")])
     visible = {
         "can_delete_messages": "удаление",
         "can_restrict_members": "ограничения",
@@ -314,7 +415,7 @@ async def _group(app: AppContext, cb: CallbackQuery, bot: Bot, gid: int) -> None
         app,
         cb,
         f"<b>{esc(chat.title or str(gid))}</b>\nID <code>{gid}</code> · участников {count}\n"
-        f"Права бота · {grants or 'обычный участник'}\nДоступ · {'есть' if creator else 'требуется согласие'}",
+        f"Права бота · {grants or 'обычный участник'}\nДоступ · {status}",
         _screen(buttons, "groups:0"),
     )
 
@@ -346,7 +447,12 @@ async def _request(app: AppContext, cb: CallbackQuery, bot: Bot, gid: int) -> No
             await _edit(app, cb, "Telegram не доставил запрос создателю.", _screen([], f"group:{gid}"))
             return
         await app.repo.owner.audit(gid, cb.from_user.id, creator, "Запрос временного доступа")
-    await _edit(app, cb, "Запрос отправлен создателю.", _screen([], f"group:{gid}"))
+    await _edit(
+        app,
+        cb,
+        "Запрос отправлен создателю. Сообщу в личке, когда он ответит.",
+        _screen([[_button("Проверить статус", f"group:{gid}")]], "groups:0"),
+    )
 
 
 @router.callback_query(F.data.regexp(r"^ga:(active|rejected|revoked):[0-9a-f]{24}$"))
@@ -381,6 +487,15 @@ async def creator_answer(cb: CallbackQuery, app: AppContext, bot: Bot) -> None:
             await app.gw.send_ephemeral(gid, creator, result, markup)
     if action == "revoked":
         await access.cleanup_admins(app, bot)
+    try:
+        await app.gw.send_message(
+            app.panel_owner_id,
+            f"Доступ к группе <code>{gid}</code>\n{result}",
+            _screen([[_button("Открыть группу", f"group:{gid}")]], "groups:0"),
+        )
+    except (TelegramAPIError, OSError):
+        # Решение уже сохранено. Статус можно обновить через карточку группы.
+        pass
 
 
 @router.message(Command("bina_access"), F.chat.type.in_(("group", "supergroup")))
