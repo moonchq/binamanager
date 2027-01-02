@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 
 from aiogram.methods import (
@@ -87,6 +88,54 @@ async def test_brief_help_with_full_guide_button(world):
     assert "https://telegra.ph/Spravka-test" in urls
 
 
+async def test_full_help_stays_available_without_telegraph(world):
+    session, _app, feed, message = world
+    await feed(message(USER, USER, "/help"))
+    sent = session.of(SendRichMessage)[-1]
+    full = next(b for row in sent.reply_markup.inline_keyboard for b in row if b.text == "Полная справка")
+    assert full.callback_data == "help:menu"
+    await feed(_cb(USER, full.callback_data))
+    edited = session.of(EditMessageText)[-1]
+    assert "Разделы справки" in edited.rich_message.html
+    assert {b.callback_data for row in edited.reply_markup.inline_keyboard for b in row} >= {
+        f"hs:{section.key}" for section in SECTIONS
+    }
+    await feed(message(GROUP, USER, "/help"))
+    assert "?start=help_full" in session.of(SendMessage)[-1].text
+    await feed(message(USER, USER, "/start help_full"))
+    assert "Разделы справки" in session.of(SendRichMessage)[-1].rich_message.html
+
+
+async def test_multibot_help_uses_main_bot_for_inline_search(world):
+    session, app, feed, message = world
+    app.main_bot_username = "CentralBinaBot"
+    app.help_url = "https://telegra.ph/Spravka-test"
+    search_url = "https://t.me/CentralBinaBot?start=help_inline"
+
+    await feed(message(USER, USER, "/help"))
+    buttons = {b.text: b for row in session.of(SendRichMessage)[-1].reply_markup.inline_keyboard for b in row}
+    assert buttons["Полная справка"].url == app.help_url
+    assert buttons["Поиск в любом чате"].url == search_url
+    assert buttons["Поиск в любом чате"].switch_inline_query_current_chat is None
+
+    await feed(message(USER, USER, "помощь как подключить"))
+    buttons = {b.text: b for row in session.of(SendRichMessage)[-1].reply_markup.inline_keyboard for b in row}
+    assert buttons["Новый поиск"].url == search_url
+    await feed(message(GROUP, USER, "/help"))
+    assert "@CentralBinaBot мут" in session.of(SendMessage)[-1].text
+
+
+async def test_main_bot_inline_search_link_opens_chat_picker(world):
+    session, app, feed, message = world
+    app.main_bot_username = app.bot_username
+    await feed(message(USER, USER, "/start help_inline"))
+    sent = session.of(SendMessage)[-1]
+    button = sent.reply_markup.inline_keyboard[0][0]
+    assert f"@{app.bot_username}" in sent.text
+    assert button.switch_inline_query == ""
+    assert button.switch_inline_query_current_chat is None
+
+
 async def test_help_search_variants(world):
     session, _app, feed, message = world
     for query, title in (("помощь мут", "Мут"), ("/help бан", "Бан"), ("?реклама", "Реклама (бета)")):
@@ -128,6 +177,7 @@ async def test_group_help_is_short(world):
 def test_telegraph_page_has_contents_with_anchors():
     content = build_content("testbot", SECTIONS)
     flat = str(content)
+    assert len(json.dumps(content, ensure_ascii=False, separators=(",", ":")).encode()) < 64_000
     assert f"#{anchor('Реклама')}" in flat and "Содержание" in flat
     assert to_nodes("a <b>b</b> <code>c</code>") == [
         "a ",

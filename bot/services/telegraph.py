@@ -3,7 +3,7 @@
 
 Страница создаётся при первом запуске и обновляется только при изменении
 текста справки (хэш хранится в БД). Один запрос без повторов: если Telegraph
-недоступен, бот работает дальше, а кнопка полной справки просто не показывается."""
+недоступен, бот открывает полную справку по разделам в Telegram."""
 
 from __future__ import annotations
 
@@ -99,7 +99,6 @@ def build_content(bot_username: str, sections: Sequence[Section]) -> list:
                         "tag": "li",
                         "children": [
                             {"tag": "a", "attrs": {"href": f"#{anchor(s.title)}"}, "children": [s.title]},
-                            f" — {s.summary}",
                         ],
                     }
                     for s in items

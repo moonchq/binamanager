@@ -287,11 +287,19 @@ def help_menu() -> str:
     )
 
 
+def help_inline_prompt(bot_username: str) -> str:
+    return (
+        f"{ce.LIST} Выберите чат и введите запрос после <code>@{esc(bot_username)}</code>.\nНапример, <code>мут</code>."
+    )
+
+
 def help_group(bot_username: str, guide_url: str | None) -> str:
-    text = f"{ce.INFO} Подсказка по команде: <code>мут?</code>\nПоиск по справке: <code>@{esc(bot_username)} мут</code>"
-    if guide_url:
-        text += f'\n<a href="{esc(guide_url)}">Полная справка</a>'
-    return text
+    url = guide_url or f"https://t.me/{bot_username}?start=help_full"
+    return (
+        f"{ce.INFO} Подсказка по команде: <code>мут?</code>\n"
+        f"Поиск по справке: <code>@{esc(bot_username)} мут</code>\n"
+        f'<a href="{esc(url)}">Полная справка</a>'
+    )
 
 
 HELP_PAGE_SIZE = 3

@@ -264,6 +264,7 @@ async def main() -> None:
             dev_id=None,
         )
         personal.main_bot_username = app.main_bot_username
+        personal.help_url = app.help_url
         personal.stars = app.stars
         personal.duels = app.duels
         return personal

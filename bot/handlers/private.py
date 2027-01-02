@@ -127,6 +127,16 @@ async def start(message: Message, command: CommandObject, app: AppContext, state
     if payload == "help":
         await help_cmd(message, app, state)
         return
+    if payload == "help_full" and message.chat.type == "private":
+        await app.gw.send_message(user_id, texts.help_menu(), kb.help_sections_kb(help_docs.SECTIONS))
+        return
+    if payload == "help_inline" and message.chat.type == "private":
+        await app.gw.send_message(
+            user_id,
+            texts.help_inline_prompt(app.help_bot_username),
+            kb.help_inline_kb(app.bot_username, app.help_bot_username),
+        )
+        return
     if (gid := _group_id_from(payload, "a_")) is not None:
         # /settings в группе ведёт сюда: панель только для тех, кто может настраивать.
         if await can_configure(app, gid, user_id):
@@ -184,7 +194,7 @@ async def help_cmd(message: Message, app: AppContext, state: FSMContext) -> None
     await app.gw.send_message(
         message.chat.id,
         texts.help_private(app.bot_username, app.help_url),
-        kb.help_links(app.help_url, app.bot_username),
+        kb.help_links(app.help_url, app.bot_username, app.help_bot_username),
     )
 
 
@@ -208,7 +218,7 @@ async def help_home_cb(cb, app: AppContext) -> None:
         cb.message.chat.id,
         cb.message.message_id,
         texts.help_private(app.bot_username, app.help_url),
-        kb.help_links(app.help_url, app.bot_username),
+        kb.help_links(app.help_url, app.bot_username, app.help_bot_username),
     )
     await cb.answer()
 
@@ -272,7 +282,7 @@ async def help_page_cb(cb, app: AppContext) -> None:
         cb.message.chat.id,
         cb.message.message_id,
         texts.help_results(query, found, page=page),
-        kb.help_results_kb(page, pages),
+        kb.help_results_kb(page, pages, app.bot_username, app.help_bot_username),
     )
     await cb.answer()
 
@@ -376,7 +386,7 @@ async def help_search(message: Message, app: AppContext) -> None:
     page, pages = texts.help_page_meta(len(found), 0)
     _remember_help_query(app.gw.bot_id, message.chat.id, message.from_user.id, query)
     if message.chat.type == "private":
-        markup = kb.help_results_kb(page, pages)
+        markup = kb.help_results_kb(page, pages, app.bot_username, app.help_bot_username)
     else:
         markup = kb._kb([[kb._btn("Помощь в личке", ce.INFO, url=f"https://t.me/{app.bot_username}?start=help")]])
     await app.gw.send_message(message.chat.id, texts.help_results(query, found, page=page), markup)

@@ -108,6 +108,10 @@ class AppContext:
     def bot_username(self) -> str:
         return self.gw.bot_username
 
+    @property
+    def help_bot_username(self) -> str:
+        return self.main_bot_username or self.bot_username
+
 
 def build_context(
     repo: Repository,

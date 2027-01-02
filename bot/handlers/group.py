@@ -128,7 +128,7 @@ async def group_help(message: Message, app: AppContext) -> None:
         return
     if message.from_user is None or message.sender_chat is not None:
         return
-    await app.gw.send_message(message.chat.id, texts.help_group(app.bot_username, app.help_url))
+    await app.gw.send_message(message.chat.id, texts.help_group(app.help_bot_username, app.help_url))
 
 
 @router.message()

@@ -737,19 +737,36 @@ def prefixes(group: Group) -> InlineKeyboardMarkup:
     return _kb([*rows, [_back_to(gid, "settings")]])
 
 
-def help_links(guide_url: str | None, bot_username: str) -> InlineKeyboardMarkup | None:
-    """Кнопки под справкой: полная статья, интерактивные разделы, поиск."""
+def _help_search_button(label: str, bot_username: str, help_bot_username: str) -> Btn:
+    if help_bot_username and help_bot_username.lower() != bot_username.lower():
+        return _btn(label, ce.LIST, url=f"https://t.me/{help_bot_username}?start=help_inline")
+    return _btn(label, ce.LIST, switch_inline_query="")
+
+
+def help_links(guide_url: str | None, bot_username: str, help_bot_username: str = "") -> InlineKeyboardMarkup:
+    """Полная статья или встроенное оглавление и быстрый поиск."""
     rows = []
+    sections_label = "Полная справка"
     if guide_url:
         rows.append([_btn("Полная справка", ce.LIST, url=guide_url, style="primary")])
+        sections_label = "Разделы справки"
     rows.append(
         [
-            _btn("Разделы справки", ce.INFO, callback_data="help:menu"),
-            _btn("Поиск в любом чате", ce.LIST, switch_inline_query_current_chat=""),
+            _btn(sections_label, ce.INFO, callback_data="help:menu"),
+            _help_search_button("Поиск в любом чате", bot_username, help_bot_username),
         ]
     )
     rows.append([_btn("Меню", ce.BACK, callback_data="home:show")])
     return _kb(rows)
+
+
+def help_inline_kb(bot_username: str, help_bot_username: str) -> InlineKeyboardMarkup:
+    return _kb(
+        [
+            [_help_search_button("Выбрать чат", bot_username, help_bot_username)],
+            [_btn("К справке", ce.BACK, callback_data="help:home")],
+        ]
+    )
 
 
 def help_sections_kb(sections, back: str = "help:home") -> InlineKeyboardMarkup:
@@ -784,7 +801,7 @@ def help_section_kb(prev_key: str | None = None, next_key: str | None = None) ->
     return _kb(rows)
 
 
-def help_results_kb(page: int, pages: int) -> InlineKeyboardMarkup:
+def help_results_kb(page: int, pages: int, bot_username: str = "", help_bot_username: str = "") -> InlineKeyboardMarkup:
     """Пагинация результатов поиска по справке."""
     nav = []
     if page > 0:
@@ -795,7 +812,7 @@ def help_results_kb(page: int, pages: int) -> InlineKeyboardMarkup:
     rows.append(
         [
             _btn("Разделы справки", ce.INFO, callback_data="help:menu"),
-            _btn("Новый поиск", ce.LIST, switch_inline_query_current_chat=""),
+            _help_search_button("Новый поиск", bot_username, help_bot_username),
         ]
     )
     rows.append([_btn("К справке", ce.BACK, callback_data="help:home")])

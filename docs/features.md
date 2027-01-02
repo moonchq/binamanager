@@ -495,60 +495,60 @@
 - [`_back_to_panel`](../bot/handlers/private.py#L70)
   → `app.tidy.anchor`, `app.tidy.transient`, `state.clear`, `state.get_state`
 - [`start`](../bot/handlers/private.py#L84) `router.message(CommandStart())`
-  → `_group_id_from`, `_start_captcha`, `_welcome`, `app.gw.send_message`, `app.repo.get_group`, `app.repo.list_resources`, `app.repo.mark_started`, `app.tidy.anchor`, `can_configure`, `owns_group`, `state.clear`, `texts.welcome_group`
-- [`_welcome`](../bot/handlers/private.py#L150)
+  → `_group_id_from`, `_start_captcha`, `_welcome`, `app.gw.send_message`, `app.repo.get_group`, `app.repo.list_resources`, `app.repo.mark_started`, `app.tidy.anchor`, `can_configure`, `kb.help_inline_kb`, `kb.help_sections_kb`, `owns_group`, `state.clear`, `texts.help_inline_prompt`, `texts.help_menu`, `texts.welcome_group`
+- [`_welcome`](../bot/handlers/private.py#L160)
   → `app.gw.send_message`, `app.tidy.reset`, `texts.welcome_generic`
-- [`_start_captcha`](../bot/handlers/private.py#L157)
+- [`_start_captcha`](../bot/handlers/private.py#L167)
   → `app.captcha.issue`, `app.gw.send_message`, `app.repo.get_flood_state`, `app.repo.get_group`, `app.tidy.anchor`, `owns_group`
-- [`cancel`](../bot/handlers/private.py#L170) `router.message(F.text.func(kb.menu_text(kb.BTN_CANCEL)))` `router.message(Command('cancel'))`
+- [`cancel`](../bot/handlers/private.py#L180) `router.message(F.text.func(kb.menu_text(kb.BTN_CANCEL)))` `router.message(Command('cancel'))`
   → `app.tidy.anchor`, `app.tidy.transient`, `kb.menu_text`, `state.clear`, `state.get_state`
-- [`help_cmd`](../bot/handlers/private.py#L182) `router.message(F.text.func(kb.menu_text(kb.BTN_HELP)))` `router.message(Command('help', 'помощь'), F.text.func(lambda t: len(t.split()) == 1))`
+- [`help_cmd`](../bot/handlers/private.py#L192) `router.message(F.text.func(kb.menu_text(kb.BTN_HELP)))` `router.message(Command('help', 'помощь'), F.text.func(lambda t: len(t.split()) == 1))`
   → `app.gw.send_message`, `kb.help_links`, `kb.menu_text`, `state.clear`, `texts.help_private`
-- [`help_home_cb`](../bot/handlers/private.py#L203) `router.callback_query(F.data == 'help:home')`
+- [`help_home_cb`](../bot/handlers/private.py#L213) `router.callback_query(F.data == 'help:home')`
   → `app.gw.edit_message`, `kb.help_links`, `texts.help_private`
-- [`help_menu_cb`](../bot/handlers/private.py#L217) `router.callback_query(F.data == 'help:menu')`
+- [`help_menu_cb`](../bot/handlers/private.py#L227) `router.callback_query(F.data == 'help:menu')`
   → `app.gw.edit_message`, `kb.help_sections_kb`, `texts.help_menu`
-- [`help_section_cb`](../bot/handlers/private.py#L231) `router.callback_query(F.data.startswith('hs:'))`
+- [`help_section_cb`](../bot/handlers/private.py#L241) `router.callback_query(F.data.startswith('hs:'))`
   → `app.gw.edit_message`, `kb.help_section_kb`, `texts.help_section`
-- [`help_page_cb`](../bot/handlers/private.py#L254) `router.callback_query(F.data.startswith('help:page:'))`
+- [`help_page_cb`](../bot/handlers/private.py#L264) `router.callback_query(F.data.startswith('help:page:'))`
   → `_HELP_QUERIES.get`, `app.gw.edit_message`, `kb.help_results_kb`, `texts.help_page_meta`, `texts.help_results`
-- [`home_button`](../bot/handlers/private.py#L281) `router.callback_query(F.data == 'home:show')`
+- [`home_button`](../bot/handlers/private.py#L291) `router.callback_query(F.data == 'home:show')`
   → `app.gw.delete_message`, `app.gw.send_message`, `state.clear`, `texts.welcome_generic`
-- [`buy_luna`](../bot/handlers/private.py#L299) `router.message(Command('buy'))` `router.message(F.text.func(kb.menu_text(kb.BTN_BUY)))`
+- [`buy_luna`](../bot/handlers/private.py#L309) `router.message(Command('buy'))` `router.message(F.text.func(kb.menu_text(kb.BTN_BUY)))`
   → `app.gw.send_message`, `app.repo.luna_balance`, `app.repo.mark_started`, `kb.luna_menu`, `kb.menu_text`, `state.clear`, `texts.luna_home`
-- [`command_hint`](../bot/handlers/private.py#L347) `router.message(F.text.func(_hint_query))`
+- [`command_hint`](../bot/handlers/private.py#L357) `router.message(F.text.func(_hint_query))`
   → `app.gw.send_message`, `kb._btn`, `kb._kb`
-- [`help_search`](../bot/handlers/private.py#L361) `router.message(F.text.func(_search_query))`
+- [`help_search`](../bot/handlers/private.py#L371) `router.message(F.text.func(_search_query))`
   → `_remember_help_query`, `_search_query`, `app.gw.send_message`, `kb._btn`, `kb._kb`, `kb.help_results_kb`, `texts.help_page_meta`, `texts.help_results`
-- [`my_groups`](../bot/handlers/private.py#L387) `router.message(F.text.func(kb.menu_text(kb.BTN_GROUPS)))` `router.message(Command('setup'))`
+- [`my_groups`](../bot/handlers/private.py#L397) `router.message(F.text.func(kb.menu_text(kb.BTN_GROUPS)))` `router.message(Command('setup'))`
   → `app.gw.send_message`, `app.repo.mark_started`, `app.tidy.anchor`, `kb.connect_group`, `kb.groups`, `kb.menu_text`, `kb.to_groups`, `state.clear`, `state.update_data`
-- [`status`](../bot/handlers/private.py#L415) `router.message(F.text.func(kb.menu_text(kb.BTN_STATUS)))` `router.message(Command('status'))`
+- [`status`](../bot/handlers/private.py#L425) `router.message(F.text.func(kb.menu_text(kb.BTN_STATUS)))` `router.message(Command('status'))`
   → `app.gw.send_message`, `app.tidy.anchor`, `kb.back`, `kb.connect_group`, `kb.menu_text`, `state.clear`
-- [`chat_shared`](../bot/handlers/private.py#L429) `router.message(F.chat_shared)`
+- [`chat_shared`](../bot/handlers/private.py#L439) `router.message(F.chat_shared)`
   → `_add_resource`, `_set_journal`, `app.gw.send_message`, `app.perms.bot_rights`, `app.perms.is_admin`, `app.repo.get_group`, `app.tidy.transient`, `can_configure`, `is_group_owner`, `state.clear`, `state.get_state`, `texts.error`, `texts.setup_done`
-- [`users_shared`](../bot/handlers/private.py#L478) `router.message(F.users_shared)`
+- [`users_shared`](../bot/handlers/private.py#L488) `router.message(F.users_shared)`
   → `_back_to_panel`, `_target_group`, `app.repo.add_trusted`, `app.tidy.transient`, `state.get_state`, `texts.added_trusted`
-- [`_target_group`](../bot/handlers/private.py#L499)
+- [`_target_group`](../bot/handlers/private.py#L509)
   → `app.repo.get_group`, `app.repo.owner.audit`, `app.tidy.anchor`, `app.tidy.transient`, `can_configure`, `owns_group`, `state.clear`, `state.get_data`, `state.get_state`
-- [`_set_journal`](../bot/handlers/private.py#L528)
+- [`_set_journal`](../bot/handlers/private.py#L538)
   → `_back_to_panel`, `_target_group`, `app.gw.send_message`, `app.repo.get_group`, `app.repo.update_group`, `app.tidy.transient`, `require_group`, `texts.error`, `texts.journal_test`
-- [`_add_resource`](../bot/handlers/private.py#L542)
+- [`_add_resource`](../bot/handlers/private.py#L552)
   → `_back_to_panel`, `_target_group`, `app.repo.add_resource`, `app.tidy.transient`, `texts.added_resource`, `texts.error`
-- [`input_resource`](../bot/handlers/private.py#L559) `router.message(PanelInput.resource)`
+- [`input_resource`](../bot/handlers/private.py#L569) `router.message(PanelInput.resource)`
   → `_add_resource`, `app.tidy.transient`, `texts.error`
-- [`input_adallow`](../bot/handlers/private.py#L569) `router.message(PanelInput.adallow)`
+- [`input_adallow`](../bot/handlers/private.py#L579) `router.message(PanelInput.adallow)`
   → `_target_group`, `app.gw.send_message`, `app.perms.is_admin`, `app.repo.get_group`, `app.repo.update_group`, `app.tidy.transient`, `kb.panel_ads`, `require_group`, `state.clear`, `texts.ads_view`
-- [`input_trusted`](../bot/handlers/private.py#L594) `router.message(PanelInput.trusted)`
+- [`input_trusted`](../bot/handlers/private.py#L604) `router.message(PanelInput.trusted)`
   → `_back_to_panel`, `_target_group`, `app.repo.add_trusted`, `app.tidy.transient`, `message.text.strip`, `message.text.strip().isdecimal`, `texts.added_trusted`, `texts.error`
-- [`input_captcha`](../bot/handlers/private.py#L646) `router.message(PanelInput.captcha)`
+- [`input_captcha`](../bot/handlers/private.py#L656) `router.message(PanelInput.captcha)`
   → `_back_to_panel`, `_target_group`, `_two_ints`, `app.repo.get_group`, `app.repo.update_group`, `app.tidy.transient`, `require_group`, `texts.error`
-- [`input_mute`](../bot/handlers/private.py#L661) `router.message(PanelInput.mute)`
+- [`input_mute`](../bot/handlers/private.py#L671) `router.message(PanelInput.mute)`
   → `_back_to_panel`, `_target_group`, `_two_ints`, `app.repo.get_group`, `app.repo.update_group`, `app.tidy.transient`, `require_group`, `texts.error`
-- [`catalog`](../bot/handlers/private.py#L694) `router.callback_query(F.data.regexp('^(catalog|command|aliases):'))`
+- [`catalog`](../bot/handlers/private.py#L704) `router.callback_query(F.data.regexp('^(catalog|command|aliases):'))`
   → `app.gw.edit_message`, `kb._btn`, `kb._kb`
-- [`help_category`](../bot/handlers/private.py#L745) `router.callback_query(F.data.startswith('category:'))`
+- [`help_category`](../bot/handlers/private.py#L755) `router.callback_query(F.data.startswith('category:'))`
   → `app.gw.edit_message`, `kb._btn`, `kb._kb`
-- [`serialize_owner_dialog`](../bot/handlers/private.py#L763)
+- [`serialize_owner_dialog`](../bot/handlers/private.py#L773)
   → `app.repo.owner.lock`, `state.get_data`
 
 ## [bot/handlers/punishment_panel.py](../bot/handlers/punishment_panel.py)

@@ -374,6 +374,10 @@ async def run() -> str:
     c.section("Личка с ботом")
     await c.say("Начало", USER, "/start", chat=USER)
     await c.say("Справка", USER, "/help", chat=USER)
+    await c.say("Поиск по справке в любом чате", USER, "/start help_inline", chat=USER)
+    guide_url, app.help_url = app.help_url, None
+    await c.say("Справка без Telegraph", USER, "/help", chat=USER)
+    app.help_url = guide_url
     await c.say("Поиск по справке", USER, "помощь мут", chat=USER)
     await c.say("Подсказка по команде", USER, "бан?", chat=USER)
     await c.say("Мои группы — панель настроек", ADMIN, "/setup", chat=ADMIN)
