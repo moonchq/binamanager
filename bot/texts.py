@@ -2248,11 +2248,29 @@ def bot_panel(bot, groups: int, price: int, *, now: int | None = None) -> str:
     )
 
 
+def bot_groups_view(username: str, groups, total: int) -> str:
+    heading = f"<h4>Группы @{esc(username)} · {total}</h4>"
+    if not groups:
+        return heading + "<p>Пока нет известных групп.</p>"
+    items = "".join(
+        f"<li>{esc(group.group_title[:140])} · <code>{group.telegram_group_id}</code></li>" for group in groups
+    )
+    return heading + f"<ul>{items}</ul><footer>По последним данным Telegram.</footer>"
+
+
+def bot_subscription_reminder(username: str, days: int) -> str:
+    remaining = {3: "Осталось 3 дня", 2: "Осталось 2 дня", 1: "Остался 1 день"}[days]
+    return (
+        f"{ce.CLOCK} <b>@{esc(username)}</b> · {remaining} до конца подписки.\n"
+        "Продлите её в разделе «Мультибот». После окончания бот приостановится, настройки сохранятся."
+    )
+
+
 def bot_delete_ask(bot) -> str:
     return (
         f"<h4>{ce.TRASH} Удалить бота @{esc(bot.bot_username)}?</h4>"
-        "<p>Бот будет остановлен и удалён из Bina. Его группы перестанут защищаться. "
-        "Оплаченная подписка этого бота не переносится.</p>"
+        "<p>Бот остановится. Bina удалит его настройки и данные групп, которыми он управлял. "
+        "Оставшийся срок подписки сгорит.</p>"
     )
 
 

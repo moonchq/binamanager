@@ -407,6 +407,13 @@ async def run() -> str:
         c.out.append(quote(plain(body)) + "\n")
         if markup:
             c.out.append(quote("Кнопки: " + buttons(markup)) + "\n")
+    c.section("Группы и напоминания персонального бота")
+    personal = await repo.create_personal_bot(KOLYA, "fixture", "Пример", "ExampleBot", "fixture", info.id)
+    await repo.add_bot_group(personal.id, GROUP, GROUP, "Моя группа")
+    await c.press("Группы персонального бота", KOLYA, f"mb:groups:{personal.id}:0", chat=KOLYA)
+    for days in (3, 2, 1):
+        c.out.append(quote(plain(texts.bot_subscription_reminder(info.username, days))) + "\n")
+    await repo.delete_personal_bot(personal.id, KOLYA)
     c.section("Владелец Bina")
     await c.say("Закрытая панель", OWNER, "/a", chat=OWNER)
     c.section("Luna — покупка за Telegram Stars", "Luna покупается только в личке с ботом.")

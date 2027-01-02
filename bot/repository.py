@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable
 
 from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -242,7 +243,8 @@ class Repository:
             (MentionOptOut, MentionOptOut.group_id),
             (MentionExclusion, MentionExclusion.group_id),
             (MentionLog, MentionLog.group_id),
-            (BotGroup, BotGroup.group_id),
+            (PunishmentSetting, PunishmentSetting.group_id),
+            (PunishmentHistory, PunishmentHistory.group_id),
         )
 
     async def migrate_group(self, old_id: int, new_id: int) -> None:
@@ -251,15 +253,23 @@ class Repository:
             await self.duels.remove_group(s, old_id)
             for model, col in self._group_columns():
                 await s.execute(update(model).where(col == old_id).values({col.key: new_id}))
+            new_links = select(BotGroup.bot_id).where(BotGroup.group_id == new_id)
+            await s.execute(delete(BotGroup).where(BotGroup.group_id == old_id, BotGroup.bot_id.in_(new_links)))
+            await s.execute(
+                update(BotGroup).where(BotGroup.group_id == old_id).values(group_id=new_id, telegram_group_id=new_id)
+            )
         self._invalidate_all()
 
     async def delete_group(self, chat_id: int) -> None:
         """Удалить группу и все её данные: настройки, ресурсы, ранги, списки, историю."""
         async with self._sm() as s, s.begin():
-            await self.duels.remove_group(s, chat_id)
-            for model, col in self._group_columns():
-                await s.execute(delete(model).where(col == chat_id))
+            await self._delete_group_data(s, chat_id)
         self._invalidate_all()
+
+    async def _delete_group_data(self, session, chat_id: int) -> None:
+        await self.duels.remove_group(session, chat_id)
+        for model, col in self._group_columns():
+            await session.execute(delete(model).where(col == chat_id))
 
     # ---------- браки ----------
     @staticmethod
@@ -2109,6 +2119,7 @@ class Repository:
             if wallet is None:
                 raise InsufficientFunds()
             row.subscription_until = max(row.subscription_until, now) + plan.days * DAY if plan.days else None
+            row.subscription_reminder_days = None
             row.updated_at = now
             s.add(
                 BotTransaction(
@@ -2132,6 +2143,45 @@ class Repository:
                 )
             )
             return row
+
+    async def due_subscription_reminders(self, now: int) -> list[tuple[int, int]]:
+        expires = PersonalBot.subscription_until
+        last = PersonalBot.subscription_reminder_days
+        async with self._sm() as s:
+            rows = await s.execute(
+                select(PersonalBot.id, expires)
+                .where(expires > now, expires <= now + 3 * DAY, or_(last.is_(None), expires - now <= (last - 1) * DAY))
+                .order_by(expires, PersonalBot.id)
+                .limit(100)
+            )
+            return [(bot_id, until) for bot_id, until in rows]
+
+    async def claim_subscription_reminder(self, bot_id: int, until: int, days: int) -> PersonalBot | None:
+        last = PersonalBot.subscription_reminder_days
+        now = self.now()
+        if not (days - 1) * DAY < until - now <= days * DAY:
+            return None
+        async with self._sm() as s, s.begin():
+            return await s.scalar(
+                update(PersonalBot)
+                .where(
+                    PersonalBot.id == bot_id, PersonalBot.subscription_until == until, or_(last.is_(None), last > days)
+                )
+                .values(subscription_reminder_days=days)
+                .returning(PersonalBot)
+            )
+
+    async def retry_subscription_reminder(self, bot_id: int, until: int, days: int) -> None:
+        async with self._sm() as s, s.begin():
+            await s.execute(
+                update(PersonalBot)
+                .where(
+                    PersonalBot.id == bot_id,
+                    PersonalBot.subscription_until == until,
+                    PersonalBot.subscription_reminder_days == days,
+                )
+                .values(subscription_reminder_days=days + 1)
+            )
 
     async def get_personal_bot(self, bot_id: int) -> PersonalBot | None:
         async with self._sm() as s:
@@ -2191,10 +2241,22 @@ class Repository:
             await s.execute(update(PersonalBot).where(PersonalBot.id == bot_id).values(**fields))
         return await self.get_personal_bot(bot_id)
 
-    async def delete_personal_bot(self, bot_id: int) -> bool:
+    async def delete_personal_bot(self, bot_id: int, owner_id: int) -> bool:
         async with self._sm() as s, s.begin():
-            result = await s.execute(delete(PersonalBot).where(PersonalBot.id == bot_id))
-        return (result.rowcount or 0) > 0
+            telegram_id = await s.scalar(
+                delete(PersonalBot)
+                .where(PersonalBot.id == bot_id, PersonalBot.owner_id == owner_id)
+                .returning(PersonalBot.telegram_bot_id)
+            )
+            if telegram_id is None:
+                return False
+            await s.execute(delete(BotGroup).where(BotGroup.bot_id == bot_id))
+            await s.execute(delete(BotError).where(BotError.bot_id == bot_id))
+            chats = await s.scalars(select(Group.chat_id).where(Group.owner_bot_id == telegram_id).with_for_update())
+            for chat_id in chats:
+                await self._delete_group_data(s, chat_id)
+        self._invalidate_all()
+        return True
 
     async def set_bot_runtime(
         self,
@@ -2245,11 +2307,6 @@ class Repository:
         async with self._sm() as s:
             return int(await s.scalar(select(func.count()).select_from(BotError).where(BotError.bot_id == bot_id)) or 0)
 
-    async def delete_bot_errors(self, bot_id: int) -> int:
-        async with self._sm() as s, s.begin():
-            result = await s.execute(delete(BotError).where(BotError.bot_id == bot_id))
-        return int(result.rowcount or 0)
-
     async def count_bot_groups(self, bot_id: int) -> int:
         async with self._sm() as s:
             return int(await s.scalar(select(func.count()).select_from(BotGroup).where(BotGroup.bot_id == bot_id)) or 0)
@@ -2263,30 +2320,26 @@ class Repository:
         group_title: str,
         settings: str | None = None,
     ) -> BotGroup | None:
-        """None — уже добавлен."""
         async with self._sm() as s, s.begin():
-            exists = await s.scalar(select(BotGroup.id).where(BotGroup.bot_id == bot_id, BotGroup.group_id == group_id))
-            if exists:
-                return None
-            bg = BotGroup(
+            insert = postgresql.insert if s.get_bind().dialect.name == "postgresql" else sqlite.insert
+            stmt = insert(BotGroup).values(
                 bot_id=bot_id,
                 group_id=group_id,
                 telegram_group_id=telegram_group_id,
-                group_title=group_title,
+                group_title=group_title[:255],
                 settings=settings,
             )
-            s.add(bg)
-        return bg
+            return await s.scalar(
+                stmt.on_conflict_do_update(
+                    index_elements=[BotGroup.bot_id, BotGroup.group_id],
+                    set_={"group_title": stmt.excluded.group_title},
+                ).returning(BotGroup)
+            )
 
     async def remove_bot_group(self, bot_id: int, group_id: int) -> bool:
         async with self._sm() as s, s.begin():
             result = await s.execute(delete(BotGroup).where(BotGroup.bot_id == bot_id, BotGroup.group_id == group_id))
         return (result.rowcount or 0) > 0
-
-    async def delete_bot_groups(self, bot_id: int) -> int:
-        async with self._sm() as s, s.begin():
-            result = await s.execute(delete(BotGroup).where(BotGroup.bot_id == bot_id))
-        return int(result.rowcount or 0)
 
     async def get_bot_group(self, bot_id: int, group_id: int) -> BotGroup | None:
         async with self._sm() as s:
@@ -2297,9 +2350,11 @@ class Repository:
                 )
             )
 
-    async def list_bot_groups(self, bot_id: int) -> list[BotGroup]:
+    async def list_bot_groups(self, bot_id: int, offset: int = 0, limit: int | None = None) -> list[BotGroup]:
         async with self._sm() as s:
-            rows = await s.scalars(select(BotGroup).where(BotGroup.bot_id == bot_id))
+            rows = await s.scalars(
+                select(BotGroup).where(BotGroup.bot_id == bot_id).order_by(BotGroup.id).offset(offset).limit(limit)
+            )
             return list(rows)
 
     async def list_bot_groups_by_group(self, group_id: int) -> list[BotGroup]:

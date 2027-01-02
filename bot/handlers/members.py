@@ -15,7 +15,7 @@ from .. import keyboards, texts
 from ..context import AppContext
 from ..services.permissions import missing_group_rights
 from ..telegram_gateway import member_info_from
-from .common import ask_owner_to_connect, connect_group, is_group_owner, owns_group
+from .common import ask_owner_to_connect, connect_group, is_group_owner, is_main_bot, owns_group
 
 log = logging.getLogger(__name__)
 router = Router(name="members")
@@ -68,6 +68,12 @@ async def on_my_chat_member(event: ChatMemberUpdated, app: AppContext) -> None:
         await app.repo.owner.track_chat(app.panel_bot_id, chat_id, event.chat.title or str(chat_id), info.is_member)
     app.perms.invalidate(chat_id, app.gw.bot_id)
     group = await app.repo.get_group(chat_id)
+    personal = None if is_main_bot(app) else await app.repo.get_personal_bot_by_telegram_id(app.gw.bot_id)
+    if personal is not None:
+        if info.is_member:
+            await app.repo.add_bot_group(personal.id, chat_id, chat_id, event.chat.title or str(chat_id))
+        elif group is None or not owns_group(app, group):
+            await app.repo.remove_bot_group(personal.id, chat_id)
 
     if group is not None and not owns_group(app, group):
         return
@@ -108,6 +114,9 @@ async def on_my_chat_member(event: ChatMemberUpdated, app: AppContext) -> None:
             if app.panel_bot_id == event.new_chat_member.user.id:
                 await app.repo.owner.track_chat(app.panel_bot_id, new_id, group.title, True)
             log.info("Миграция группы %s → %s (при выходе бота)", chat_id, new_id)
+            return
+        if personal is not None:
+            await app.repo.remove_bot_group(personal.id, chat_id)
             return
         await app.repo.delete_group(chat_id)
         log.warning("Бота удалили из группы %s — данные группы удалены", chat_id)

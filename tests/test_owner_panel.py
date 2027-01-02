@@ -213,3 +213,21 @@ async def test_personal_bot_has_no_owner_admin_menu(world):
     await feed(message(USER, USER, "/admin"))
     rich = [m for m in session.of(SendRichMessage) if m.chat_id == USER]
     assert all("Владелец бота" not in m.rich_message.html for m in rich)
+
+
+async def test_personal_bot_group_list_is_private_and_paginated(world):
+    from .test_buttons import _cb as callback
+
+    session, app, feed, _ = world
+    bot = await app.repo.create_personal_bot(USER, "test", "Personal", "personal_bot", "opaque", 404)
+    for i in range(6):
+        await app.repo.add_bot_group(bot.id, -1000 - i, -1000 - i, f"Room <{i}>")
+
+    await feed(callback(ADMIN, f"mb:groups:{bot.id}:0"))
+    assert not session.of(EditMessageText)
+    await feed(_cb(f"mb:groups:{bot.id}:0"))
+    first = session.of(EditMessageText)[-1]
+    assert "Room &lt;0&gt;" in first.rich_message.html and "Room &lt;5&gt;" not in first.rich_message.html
+    next_page = first.reply_markup.inline_keyboard[0][-1].callback_data
+    await feed(_cb(next_page))
+    assert "Room &lt;5&gt;" in session.of(EditMessageText)[-1].rich_message.html

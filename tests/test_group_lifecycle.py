@@ -136,3 +136,21 @@ async def test_basic_group_upgrade_moves_data_instead_of_deleting(world):
     await feed(_bot_removed(old, chat_type="group"))
     assert await app.repo.get_group(old) is None
     assert (await app.repo.get_group(new)).title == "Обычная"
+
+
+async def test_personal_bot_tracks_membership_without_deleting_group_settings(world):
+    _, app, feed, _ = world
+    app.main_bot_id = BOT_ID + 1
+    bot = await app.repo.create_personal_bot(USER, "test", "Personal", "personal_bot", "opaque", BOT_ID)
+    await app.repo.update_group(GROUP, owner_bot_id=BOT_ID, rules_text="Сохранить правила")
+    await feed(_bot_added(GROUP, ADMIN))
+    await feed(_bot_added(GROUP2, HELPER))
+    assert {row.group_id for row in await app.repo.list_bot_groups(bot.id)} == {GROUP, GROUP2}
+
+    await feed(_bot_removed(GROUP))
+    assert [row.group_id for row in await app.repo.list_bot_groups(bot.id)] == [GROUP2]
+    assert (await app.repo.get_group(GROUP)).rules_text == "Сохранить правила"
+
+    await feed(_bot_added(GROUP, ADMIN))
+    assert {row.group_id for row in await app.repo.list_bot_groups(bot.id)} == {GROUP, GROUP2}
+    assert (await app.repo.get_group(GROUP)).rules_text == "Сохранить правила"

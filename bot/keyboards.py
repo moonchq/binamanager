@@ -1052,7 +1052,7 @@ def bot_retoken_confirm_kb(bot_id: int, nonce: str) -> InlineKeyboardMarkup:
 
 
 def bot_panel_kb(bot) -> InlineKeyboardMarkup:
-    """Панель бота: 5 основных кнопок. Управление токеном — в «Настройках»."""
+    """Панель бота. Управление токеном — в «Настройках»."""
     bot_id = bot.id if hasattr(bot, "id") else int(bot)
     plans = (
         [[_btn("Продлить подписку", ce.CLOCK, callback_data=f"mb:plans:{bot_id}")]]
@@ -1069,10 +1069,24 @@ def bot_panel_kb(bot) -> InlineKeyboardMarkup:
                 _btn("Статистика", ce.GAUGE, callback_data=f"mb:stat:{bot_id}"),
                 _btn("Журнал ошибок", ce.WARN, callback_data=f"mb:err:{bot_id}"),
             ],
+            [_btn("Группы", ce.LIST, callback_data=f"mb:groups:{bot_id}:0")],
             *plans,
             [_btn("Назад", ce.BACK, callback_data="mb:home")],
         ]
     )
+
+
+def bot_groups_kb(bot_id: int, page: int, pages: int) -> InlineKeyboardMarkup:
+    rows = []
+    if pages > 1:
+        row = [_btn(f"{page + 1}/{pages}", callback_data=f"mb:groups:{bot_id}:{page}")]
+        if page > 0:
+            row.insert(0, _btn("‹", callback_data=f"mb:groups:{bot_id}:{page - 1}"))
+        if page + 1 < pages:
+            row.append(_btn("›", callback_data=f"mb:groups:{bot_id}:{page + 1}"))
+        rows.append(row)
+    rows.append([_btn("Назад", ce.BACK, callback_data=f"mb:b:{bot_id}")])
+    return _kb(rows)
 
 
 def bot_settings_kb(bot) -> InlineKeyboardMarkup:

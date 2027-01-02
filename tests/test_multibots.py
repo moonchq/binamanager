@@ -100,6 +100,52 @@ async def test_expired_bot_renewal_starts_from_now_and_checks_balance(env, fake_
     assert renewed.subscription_until == now + 30 * DAY
 
 
+async def test_subscription_reminders_retry_once_per_day_and_reset_after_renewal(
+    env, fake_validate, secret_app, monkeypatch
+):
+    await _fund(env)
+    repo = env.app.repo
+    await repo.mark_started(OWNER)
+    created = await create_personal_bot(env.app, OWNER, TOKEN)
+    lifetime = await _make_manager_row(env, secret_app, TOKEN2, telegram_id=202)
+    assert lifetime.subscription_until is None
+    row = await repo.get_personal_bot(created.bot_id)
+    now = row.subscription_until - 3 * DAY - 1
+    monkeypatch.setattr(repo, "now", lambda: now)
+    notifications = []
+    failed = False
+
+    async def notify(owner, message):
+        nonlocal failed
+        if not failed:
+            failed = True
+            raise OSError("Temporary failure")
+        notifications.append((owner, message))
+
+    first = MultiBotManager(repo, env.app.cipher, lambda _: None, lambda: None, notify=notify)
+    second = MultiBotManager(repo, env.app.cipher, lambda _: None, lambda: None, notify=notify)
+    await first.remind_subscriptions()
+    assert not notifications
+    now += 1
+    with pytest.raises(OSError):
+        await first.remind_subscriptions()
+
+    for days in (3, 2, 1):
+        await asyncio.gather(first.remind_subscriptions(), second.remind_subscriptions())
+        assert len(notifications) == 4 - days
+        owner_id, text = notifications[-1]
+        assert owner_id == OWNER and "@first_bot" in text
+        assert {3: "3 дня", 2: "2 дня", 1: "1 день"}[days] in text
+        now += DAY
+    await second.remind_subscriptions()
+    assert len(notifications) == 3
+
+    renewed = await repo.renew_personal_bot(OWNER, row.id, "m1", "reminder-reset")
+    now = renewed.subscription_until - 3 * DAY
+    await second.remind_subscriptions()
+    assert len(notifications) == 4 and "3 дня" in notifications[-1][1]
+
+
 async def test_same_token_is_not_charged_twice(env, fake_validate, secret_app):
     await _fund(env)
     first = await create_personal_bot(env.app, OWNER, TOKEN)
@@ -369,7 +415,12 @@ async def test_delete_frees_owned_groups_and_keeps_foreign(env, fake_validate, s
     own_group, foreign_group = -1007001, -1007002
     await env.app.repo.register_group(own_group, "Own", owner_bot_id=101)
     await env.app.repo.register_group(foreign_group, "Foreign", owner_bot_id=777)
+    other = await _make_manager_row(env, secret_app, TOKEN2, telegram_id=777)
     await env.app.repo.add_bot_group(bot_id, own_group, own_group, "Own")
+    await env.app.repo.add_bot_group(bot_id, foreign_group, foreign_group, "Foreign")
+    await env.app.repo.add_bot_group(other.id, own_group, own_group, "Own")
+    await env.app.repo.upsert_punishment_setting(own_group, "ad", "delete_only")
+    await env.app.repo.upsert_punishment_setting(foreign_group, "ad", "warn")
     await env.app.repo.add_bot_error(bot_id, "test error")
 
     ok, _ = await delete_personal_bot(env.app, OWNER, bot_id)
@@ -379,17 +430,20 @@ async def test_delete_frees_owned_groups_and_keeps_foreign(env, fake_validate, s
     assert await env.app.repo.get_group(foreign_group) is not None
     assert await env.app.repo.list_bot_groups(bot_id) == []
     assert await env.app.repo.count_bot_errors(bot_id) == 0
+    assert await env.app.repo.get_punishment_setting(own_group, "ad") is None
+    assert (await env.app.repo.get_punishment_setting(foreign_group, "ad")).action == "warn"
+    assert (await env.app.repo.list_bot_groups(other.id))[0].group_id == own_group
 
 
 # ---------- рантайм: запуск, остановка, восстановление, повторы ----------
-async def _make_manager_row(env, secret_app, token=TOKEN):
+async def _make_manager_row(env, secret_app, token=TOKEN, telegram_id=101):
     return await env.app.repo.create_personal_bot(
         owner_id=OWNER,
         bot_token_hash=env.app.cipher.fingerprint(token),
         bot_name="First",
         bot_username="first_bot",
         encrypted_token=env.app.cipher.encrypt(token),
-        telegram_bot_id=101,
+        telegram_bot_id=telegram_id,
     )
 
 
@@ -492,8 +546,13 @@ async def test_manager_start_stop_double_start_and_restore(env, secret_app, fake
     )
     await restored.start_all()
     assert restored.running_ids() == [row.id] and len(instances) == 1
+    await env.app.repo.register_group(GROUP, "Own", owner_bot_id=101)
+    await env.app.repo.update_group(GROUP, rules_text="Правила тестовой группы")
+    await env.app.repo.add_bot_group(row.id, GROUP, GROUP, "Own")
     monkeypatch.setattr(env.app.repo, "now", lambda: row.subscription_until)
     await restored.expire_subscriptions()
+    assert (await env.app.repo.get_group(GROUP)).rules_text == "Правила тестовой группы"
+    assert (await env.app.repo.list_bot_groups(row.id))[0].group_id == GROUP
     assert restored.running_ids() == [] and instances[0].session.closed
     assert (await env.app.repo.get_personal_bot(row.id)).is_active
     assert not await restored.start_by_id(row.id)

@@ -556,6 +556,7 @@ class PersonalBot(Base):
     # Активен ли бот
     # NULL — бессрочный тариф или подключение, оплаченное до введения тарифов.
     subscription_until: Mapped[int | None] = mapped_column(BigInteger)
+    subscription_reminder_days: Mapped[int | None] = mapped_column(Integer)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     # Описание бота
     description: Mapped[str | None] = mapped_column(String(512), nullable=True)

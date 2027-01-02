@@ -48,9 +48,10 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from .. import texts
 from ..telegram_gateway import AiogramGateway, RateLimitMiddleware
-from .bot_plans import EXPIRED, entitled
+from .bot_plans import DAY, EXPIRED, entitled
 
 log = logging.getLogger(__name__)
+REMINDER_RETRY_ERRORS = (TelegramNetworkError, TelegramServerError, TelegramRetryAfter, OSError)
 
 _TOKEN_RE = re.compile(r"\d{5,}:[A-Za-z0-9_-]{10,}")
 MAX_RUNNING_DEFAULT = 50
@@ -198,12 +199,30 @@ class MultiBotManager:
             if row:
                 await self._notify(row.owner_id, f"@{row.bot_username}: {EXPIRED}")
 
+    async def remind_subscriptions(self) -> None:
+        now = self.repo.now()
+        for bot_id, until in await self.repo.due_subscription_reminders(now):
+            days = (until - now + DAY - 1) // DAY
+            bot = await self.repo.claim_subscription_reminder(bot_id, until, days)
+            if bot is not None:
+                try:
+                    await self._notify(
+                        bot.owner_id, texts.bot_subscription_reminder(bot.bot_username, days), retry_transient=True
+                    )
+                except REMINDER_RETRY_ERRORS:
+                    await self.repo.retry_subscription_reminder(bot_id, until, days)
+                    raise
+
     async def watch_subscriptions(self) -> None:
+        next_reminder_check = 0.0
         while True:
             try:
                 await self.expire_subscriptions()
+                if time.monotonic() >= next_reminder_check:
+                    next_reminder_check = time.monotonic() + 60
+                    await self.remind_subscriptions()
             except (SQLAlchemyError, TelegramAPIError, OSError) as exc:
-                log.warning("event=multibot_expiry_failed error_code=%s", type(exc).__name__)
+                log.warning("event=multibot_subscription_check_failed error_code=%s", type(exc).__name__)
             await asyncio.sleep(10)
 
     async def start_all(self) -> None:
@@ -629,7 +648,7 @@ class MultiBotManager:
             await self._record_error(bot_id, "running", err)
             return False, f"{texts.MB_RT_PROFILE_FAILED}{err}"
 
-    async def _notify(self, owner_id: int, text: str) -> None:
+    async def _notify(self, owner_id: int, text: str, *, retry_transient: bool = False) -> None:
         if self._notify_fn is None:
             log.info("Уведомление владельцу %s: %s", owner_id, text)
             return
@@ -642,5 +661,9 @@ class MultiBotManager:
             return
         try:
             await self._notify_fn(owner_id, text)
+        except REMINDER_RETRY_ERRORS as exc:
+            if retry_transient:
+                raise
+            log.info("Не удалось уведомить владельца %s: %s", owner_id, type(exc).__name__)
         except Exception as e:  # noqa: BLE001
             log.info("Не удалось уведомить владельца %s: %s", owner_id, type(e).__name__)

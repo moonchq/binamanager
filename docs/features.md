@@ -149,8 +149,8 @@
 - [`on_chat_member`](../bot/handlers/members.py#L25) `router.chat_member()`
   → `_track_ban`, `app.perms.invalidate`, `app.perms.member`, `app.repo.end_marriage`, `app.repo.get_group`, `app.repo.groups_for_resource`, `app.repo.marriage_of`, `app.repo.owner.creator_changed`, `app.repo.owner.lock`, `app.subs.invalidate`, `owns_group`
 - [`on_my_chat_member`](../bot/handlers/members.py#L60) `router.my_chat_member()`
-  → `app.gw.migrated_to`, `app.gw.send_message`, `app.perms.invalidate`, `app.repo.delete_group`, `app.repo.get_group`, `app.repo.migrate_group`, `app.repo.owner.track_chat`, `app.repo.remember_bot_adder`, `app.repo.update_group`, `is_group_owner`, `owns_group`, `texts.rights_alert`, `texts.setup_done`
-- [`_track_ban`](../bot/handlers/members.py#L121)
+  → `app.gw.migrated_to`, `app.gw.send_message`, `app.perms.invalidate`, `app.repo.add_bot_group`, `app.repo.delete_group`, `app.repo.get_group`, `app.repo.get_personal_bot_by_telegram_id`, `app.repo.migrate_group`, `app.repo.owner.track_chat`, `app.repo.remember_bot_adder`, `app.repo.remove_bot_group`, `app.repo.update_group`, `is_group_owner`, `is_main_bot`, `owns_group`, `texts.rights_alert`, `texts.setup_done`
+- [`_track_ban`](../bot/handlers/members.py#L130)
   → `_muted`, `app.repo.add_ban`, `app.repo.add_mute`, `app.repo.forget_member`, `app.repo.note_member`, `app.repo.remember_username`, `app.repo.remove_ban`, `app.repo.remove_mute`
 
 ## [bot/handlers/mention_all.py](../bot/handlers/mention_all.py)
@@ -291,21 +291,23 @@
   → `_authorized`, `_edit`, `_owned_bot`, `app.multibots.get_profile`, `kb.bot_profile_kb`, `texts.bot_profile_view`
 - [`mb_profile_apply`](../bot/handlers/multibots.py#L625) `router.callback_query(F.data.startswith('mb:profapply:'))`
   → `_authorized`, `_edit`, `_owned_bot`, `app.multibots.apply_profile`, `app.multibots.get_profile`, `kb.bot_profile_kb`, `texts.MB_DEFAULT_DESCRIPTION.format`, `texts.MB_SHORT_DESCRIPTION.format`, `texts.bot_profile_view`
-- [`mb_stats`](../bot/handlers/multibots.py#L643) `router.callback_query(F.data.startswith('mb:stat:'))`
+- [`mb_groups`](../bot/handlers/multibots.py#L643) `router.callback_query(F.data.regexp('^mb:groups:[0-9]{1,10}:[0-9]{1,8}$'))`
+  → `_authorized`, `_edit`, `_int_part`, `_owned_bot`, `app.repo.count_bot_groups`, `app.repo.list_bot_groups`, `kb.bot_groups_kb`, `texts.bot_groups_view`
+- [`mb_stats`](../bot/handlers/multibots.py#L655) `router.callback_query(F.data.startswith('mb:stat:'))`
   → `_authorized`, `_edit`, `_owned_bot`, `app.repo.count_bot_errors`, `app.repo.count_bot_groups`, `kb.bot_stats_kb`, `texts.bot_stats_view`
-- [`mb_errors`](../bot/handlers/multibots.py#L656) `router.callback_query(F.data.startswith('mb:err:'))`
+- [`mb_errors`](../bot/handlers/multibots.py#L668) `router.callback_query(F.data.startswith('mb:err:'))`
   → `_authorized`, `_edit`, `_owned_bot`, `app.repo.list_bot_errors`, `kb.bot_errors_kb`, `texts.bot_errors_view`
-- [`mb_delete_ask`](../bot/handlers/multibots.py#L668) `router.callback_query(F.data.startswith('mb:da:'))`
+- [`mb_delete_ask`](../bot/handlers/multibots.py#L680) `router.callback_query(F.data.startswith('mb:da:'))`
   → `_authorized`, `_edit`, `_owned_bot`, `app.confirmations.set`, `kb.bot_delete_kb`, `texts.bot_delete_ask`
-- [`mb_delete`](../bot/handlers/multibots.py#L681) `router.callback_query(F.data.startswith('mb:d:'))`
+- [`mb_delete`](../bot/handlers/multibots.py#L693) `router.callback_query(F.data.startswith('mb:d:'))`
   → `_authorized`, `_edit`, `_home_data`, `_owned_bot`, `app.confirmations.consume`, `state.clear`, `texts.bot_deleted`
-- [`personal_token`](../bot/handlers/multibots.py#L707) `router.message(F.chat.type == 'private', PersonalToken())`
+- [`personal_token`](../bot/handlers/multibots.py#L719) `router.message(F.chat.type == 'private', PersonalToken())`
   → `_redirect`, `app.gw.delete_message`, `app.gw.send_message`
-- [`mb_renew_plans`](../bot/handlers/multibots.py#L718) `router.callback_query(F.data.regexp('^mb:plans:[0-9]{1,10}$'))`
+- [`mb_renew_plans`](../bot/handlers/multibots.py#L730) `router.callback_query(F.data.regexp('^mb:plans:[0-9]{1,10}$'))`
   → `_authorized`, `_owned_bot`, `_show_plans`
-- [`mb_renew_quote`](../bot/handlers/multibots.py#L729) `router.callback_query(F.data.regexp('^mb:renew:[0-9]{1,10}:[a-z0-9]+$'))`
+- [`mb_renew_quote`](../bot/handlers/multibots.py#L741) `router.callback_query(F.data.regexp('^mb:renew:[0-9]{1,10}:[a-z0-9]+$'))`
   → `_authorized`, `_edit`, `_owned_bot`, `app.confirmations.set`, `app.repo.luna_balance`, `kb._btn`, `kb._kb`, `texts.mb_need_balance`
-- [`mb_renew_pay`](../bot/handlers/multibots.py#L758) `router.callback_query(F.data.regexp('^mb:renewpay:[0-9]{1,10}:[A-Za-z0-9_-]{12}$'))`
+- [`mb_renew_pay`](../bot/handlers/multibots.py#L770) `router.callback_query(F.data.regexp('^mb:renewpay:[0-9]{1,10}:[A-Za-z0-9_-]{12}$'))`
   → `_authorized`, `_edit`, `_owned_bot`, `app.confirmations.consume`, `app.confirmations.get`, `app.multibots.refresh_subscription`, `app.repo.count_bot_groups`, `app.repo.get_personal_bot`, `app.repo.now`, `app.repo.renew_personal_bot`, `kb.bot_panel_kb`, `texts.bot_panel`
 
 ## [bot/handlers/owner_ops.py](../bot/handlers/owner_ops.py)

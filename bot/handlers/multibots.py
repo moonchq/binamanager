@@ -639,6 +639,18 @@ async def mb_profile_apply(cb: CallbackQuery, app: AppContext) -> None:
     await _edit(cb, app, texts.bot_profile_view(bot, profile), kb.bot_profile_kb(bot.id))
 
 
+@router.callback_query(F.data.regexp(r"^mb:groups:[0-9]{1,10}:[0-9]{1,8}$"))
+async def mb_groups(cb: CallbackQuery, app: AppContext) -> None:
+    if not await _authorized(cb, app) or (bot := await _owned_bot(cb, app)) is None:
+        return
+    total = await app.repo.count_bot_groups(bot.id)
+    pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
+    page = min(_int_part(cb, 3) or 0, pages - 1)
+    groups = await app.repo.list_bot_groups(bot.id, offset=page * PAGE_SIZE, limit=PAGE_SIZE)
+    await _edit(cb, app, texts.bot_groups_view(bot.bot_username, groups, total), kb.bot_groups_kb(bot.id, page, pages))
+    await cb.answer()
+
+
 @router.callback_query(F.data.startswith("mb:stat:"))
 async def mb_stats(cb: CallbackQuery, app: AppContext) -> None:
     if not await _authorized(cb, app):

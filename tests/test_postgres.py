@@ -166,5 +166,12 @@ async def test_transfer(tmp_path, monkeypatch):
         assert sum(row is not None for row in renewals) == 1
         assert (await repo.get_personal_bot(subscribed.id)).subscription_until == now + 60 * 86400
         assert await repo.luna_balance(42) == 108
+        now = subscribed.subscription_until + 27 * 86400
+        assert await repo.due_subscription_reminders(now) == [(subscribed.id, now + 3 * 86400)]
+        reminders = await asyncio.gather(
+            *(repo.claim_subscription_reminder(subscribed.id, now + 3 * 86400, 3) for _ in range(3))
+        )
+        assert sum(row is not None for row in reminders) == 1
+        assert await repo.due_subscription_reminders(now) == []
     finally:
         await engine.dispose()

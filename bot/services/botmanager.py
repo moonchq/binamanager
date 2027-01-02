@@ -209,15 +209,8 @@ async def delete_personal_bot(app, owner_id: int, bot_id: int) -> tuple[bool, st
             await app.multibots.stop_by_id(bot_id)
         except Exception as exc:  # noqa: BLE001
             log.warning("event=secondary_operation_failed error_code=%s", type(exc).__name__)
-    await app.repo.delete_personal_bot(bot_id)
-    await app.repo.delete_bot_groups(bot_id)
-    await app.repo.delete_bot_errors(bot_id)
-    # Группы, которыми управлял только удалённый бот, освобождаем: иначе их
-    # owner_bot_id навсегда указывал бы на несуществующего бота и ни основной,
-    # ни новый персональный бот не смог бы подключить их заново.
-    for group in await app.repo.list_groups():
-        if group.owner_bot_id == bot.telegram_bot_id:
-            await app.repo.delete_group(group.chat_id)
+    if not await app.repo.delete_personal_bot(bot_id, owner_id):
+        return False, texts.BOT_NOT_FOUND
     log.info("Персональный бот %s удалён владельцем %s", bot_id, owner_id)
     return True, texts.BOT_DELETED
 
