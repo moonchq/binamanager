@@ -745,11 +745,11 @@ def _help_search_button(label: str, bot_username: str, help_bot_username: str) -
 
 def help_links(guide_url: str | None, bot_username: str, help_bot_username: str = "") -> InlineKeyboardMarkup:
     """Полная статья или встроенное оглавление и быстрый поиск."""
-    rows = []
+    rows = [[_btn("Быстрый поиск", ce.LIST, callback_data="help:search")]]
     sections_label = "Полная справка"
     if guide_url:
         rows.append([_btn("Полная справка", ce.LIST, url=guide_url, style="primary")])
-        sections_label = "Разделы справки"
+        sections_label = "Содержание"
     rows.append(
         [
             _btn(sections_label, ce.INFO, callback_data="help:menu"),
@@ -769,9 +769,13 @@ def help_inline_kb(bot_username: str, help_bot_username: str) -> InlineKeyboardM
     )
 
 
+def help_search_kb() -> InlineKeyboardMarkup:
+    return _kb([[_btn("Содержание", ce.BACK, callback_data="help:menu")]])
+
+
 def help_sections_kb(sections, back: str = "help:home") -> InlineKeyboardMarkup:
     """Интерактивный список разделов справки (по два в строке)."""
-    rows = []
+    rows = [[_btn("Быстрый поиск", ce.LIST, callback_data="help:search")]]
     current = []
     for section in sections:
         current.append(_btn(section.title[:32], ce.INFO, callback_data=f"hs:{section.key}"))
@@ -801,21 +805,25 @@ def help_section_kb(prev_key: str | None = None, next_key: str | None = None) ->
     return _kb(rows)
 
 
-def help_results_kb(page: int, pages: int, bot_username: str = "", help_bot_username: str = "") -> InlineKeyboardMarkup:
+def help_results_kb(
+    page: int, pages: int, bot_username: str = "", help_bot_username: str = "", *, sections=()
+) -> InlineKeyboardMarkup:
     """Пагинация результатов поиска по справке."""
     nav = []
     if page > 0:
         nav.append(_btn("Назад", ce.BACK, callback_data=f"help:page:{page - 1}"))
     if page + 1 < pages:
         nav.append(_btn("Далее", ce.NEXT, callback_data=f"help:page:{page + 1}"))
-    rows = [nav] if nav else []
+    rows = [[_btn(section.title[:32], callback_data=f"hs:{section.key}")] for section in sections]
+    if nav:
+        rows.append(nav)
     rows.append(
         [
-            _btn("Разделы справки", ce.INFO, callback_data="help:menu"),
+            _btn("Содержание", ce.INFO, callback_data="help:menu"),
             _help_search_button("Новый поиск", bot_username, help_bot_username),
         ]
     )
-    rows.append([_btn("К справке", ce.BACK, callback_data="help:home")])
+    rows.append([_btn("Искать по слову", ce.LIST, callback_data="help:search")])
     return _kb(rows)
 
 

@@ -143,6 +143,23 @@ async def test_help_search_variants(world):
         assert f"<h4>{title}</h4>" in session.of(SendRichMessage)[-1].rich_message.html, query
 
 
+async def test_help_quick_search_opens_a_matching_section(world):
+    session, _app, feed, message = world
+    await feed(_cb(USER, "help:menu"))
+    keyboard = session.of(EditMessageText)[-1].reply_markup.inline_keyboard
+    assert keyboard[0][0].callback_data == "help:search"
+    await feed(_cb(USER, keyboard[0][0].callback_data))
+    await feed(message(USER, USER, "как подключить"))
+    keyboard = session.of(SendRichMessage)[-1].reply_markup.inline_keyboard
+    start = next(button for row in keyboard for button in row if button.callback_data == "hs:start")
+    await feed(_cb(USER, start.callback_data))
+    assert "Быстрый старт" in session.of(EditMessageText)[-1].rich_message.html
+
+    await feed(message(USER, USER, "/start help_search"))
+    await feed(message(USER, USER, "мут"))
+    assert "<h4>Мут</h4>" in session.of(SendRichMessage)[-1].rich_message.html
+
+
 async def test_search_ranking():
     assert search("мут")[0].key == "mute"
     assert search("как подключить")[0].key == "start"
@@ -177,6 +194,9 @@ async def test_group_help_is_short(world):
 def test_telegraph_page_has_contents_with_anchors():
     content = build_content("testbot", SECTIONS)
     flat = str(content)
+    assert content[0] == {"tag": "h3", "children": ["Содержание"]}
+    assert content[1]["children"][0]["attrs"]["href"] == "https://t.me/testbot?start=help_search"
+    assert all(f"#{anchor(section.title)}" in flat for section in SECTIONS)
     assert len(json.dumps(content, ensure_ascii=False, separators=(",", ":")).encode()) < 64_000
     assert f"#{anchor('Реклама')}" in flat and "Содержание" in flat
     assert to_nodes("a <b>b</b> <code>c</code>") == [

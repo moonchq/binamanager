@@ -39,6 +39,10 @@ router = Router(name="private")
 router.message.filter(F.chat.type == "private")
 
 
+class HelpInput(StatesGroup):
+    query = State()
+
+
 class PanelInput(StatesGroup):
     resource = State()
     trusted = State()
@@ -129,6 +133,12 @@ async def start(message: Message, command: CommandObject, app: AppContext, state
         return
     if payload == "help_full" and message.chat.type == "private":
         await app.gw.send_message(user_id, texts.help_menu(), kb.help_sections_kb(help_docs.SECTIONS))
+        return
+    if payload == "help_search" and message.chat.type == "private":
+        await state.set_state(HelpInput.query)
+        await app.gw.send_message(
+            user_id, "Введите команду или тему, например «мут» или «оплата».", kb.help_search_kb()
+        )
         return
     if payload == "help_inline" and message.chat.type == "private":
         await app.gw.send_message(
@@ -224,15 +234,33 @@ async def help_home_cb(cb, app: AppContext) -> None:
 
 
 @router.callback_query(F.data == "help:menu")
-async def help_menu_cb(cb, app: AppContext) -> None:
+async def help_menu_cb(cb, app: AppContext, state: FSMContext) -> None:
     if cb.message is None or cb.message.chat.type != "private":
         await cb.answer(texts.HELP_ONLY_PRIVATE, show_alert=True)
         return
+    if await state.get_state() == HelpInput.query.state:
+        await state.clear()
     await app.gw.edit_message(
         cb.message.chat.id,
         cb.message.message_id,
         texts.help_menu(),
         kb.help_sections_kb(help_docs.SECTIONS),
+    )
+    await cb.answer()
+
+
+@router.callback_query(F.data == "help:search")
+async def help_search_prompt(cb, app: AppContext, state: FSMContext) -> None:
+    if cb.message is None or cb.message.chat.type != "private":
+        await cb.answer(texts.HELP_ONLY_PRIVATE, show_alert=True)
+        return
+    await state.clear()
+    await state.set_state(HelpInput.query)
+    await app.gw.edit_message(
+        cb.message.chat.id,
+        cb.message.message_id,
+        "Введите команду или тему, например «мут» или «оплата».",
+        kb.help_search_kb(),
     )
     await cb.answer()
 
@@ -282,7 +310,13 @@ async def help_page_cb(cb, app: AppContext) -> None:
         cb.message.chat.id,
         cb.message.message_id,
         texts.help_results(query, found, page=page),
-        kb.help_results_kb(page, pages, app.bot_username, app.help_bot_username),
+        kb.help_results_kb(
+            page,
+            pages,
+            app.bot_username,
+            app.help_bot_username,
+            sections=found[page * texts.HELP_PAGE_SIZE : (page + 1) * texts.HELP_PAGE_SIZE],
+        ),
     )
     await cb.answer()
 
@@ -369,9 +403,13 @@ async def command_hint(message: Message, app: AppContext) -> None:
 
 @router.message(F.text.func(_search_query))
 async def help_search(message: Message, app: AppContext) -> None:
+    await _send_help_results(message, app, _search_query(message.text) or "")
+
+
+async def _send_help_results(message: Message, app: AppContext, query: str) -> None:
     if message.from_user is None:
         return
-    query = (_search_query(message.text) or "")[:160]
+    query = query[:160]
     found = help_docs.search_all(query)
     direct = commands.find(query)
     if direct and not direct.owner_only and message.chat.type == "private":
@@ -386,10 +424,23 @@ async def help_search(message: Message, app: AppContext) -> None:
     page, pages = texts.help_page_meta(len(found), 0)
     _remember_help_query(app.gw.bot_id, message.chat.id, message.from_user.id, query)
     if message.chat.type == "private":
-        markup = kb.help_results_kb(page, pages, app.bot_username, app.help_bot_username)
+        markup = kb.help_results_kb(
+            page,
+            pages,
+            app.bot_username,
+            app.help_bot_username,
+            sections=found[page * texts.HELP_PAGE_SIZE : (page + 1) * texts.HELP_PAGE_SIZE],
+        )
     else:
         markup = kb._kb([[kb._btn("Помощь в личке", ce.INFO, url=f"https://t.me/{app.bot_username}?start=help")]])
     await app.gw.send_message(message.chat.id, texts.help_results(query, found, page=page), markup)
+
+
+@router.message(HelpInput.query, F.text)
+async def help_search_input(message: Message, app: AppContext, state: FSMContext) -> None:
+    await state.clear()
+    query = _search_query(message.text) or (message.text or "").strip()
+    await _send_help_results(message, app, query)
 
 
 @router.message(F.text.func(kb.menu_text(kb.BTN_GROUPS)))

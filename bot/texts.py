@@ -279,7 +279,7 @@ def help_private(bot_username: str, guide_url: str | None = None) -> str:
 
 def help_menu() -> str:
     return (
-        f"<h3>{ce.INFO} Разделы справки</h3>"
+        f"<h3>{ce.INFO} Содержание · Разделы справки</h3>"
         "<p>Выберите тему. В каждом разделе — что делает функция, как писать команду, "
         "примеры, ограничения и кто может её использовать.</p>"
         "<footer>Для поиска напишите: <code>помощь мут</code>, <code>/help реклама</code> "
@@ -362,7 +362,7 @@ def help_results(query: str, sections, page: int = 0, page_size: int = HELP_PAGE
     if pages > 1:
         out += f"<footer>Страница {page + 1} из {pages}. Листайте кнопками ниже.</footer>"
     else:
-        out += "<footer>Чтобы открыть другой раздел, нажмите «Разделы справки».</footer>"
+        out += "<footer>Чтобы открыть другой раздел, нажмите «Содержание».</footer>"
     return out
 
 

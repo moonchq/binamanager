@@ -71,23 +71,17 @@ def build_content(bot_username: str, sections: Sequence[Section]) -> list:
     groups: dict[str, list[Section]] = {}
     for s in sections:
         groups.setdefault(s.group, []).append(s)
+    search_url = f"https://t.me/{bot_username}?start=help_search"
     content: list = [
+        {"tag": "h3", "children": ["Содержание"]},
         {
             "tag": "p",
             "children": [
-                (
-                    "Bina проверяет обязательную подписку, защищает группу от флуда, рекламы и мата, "
-                    "даёт администраторам команды модерации и помогает подключить мультиботов. Найти нужное: "
-                ),
-                {"tag": "code", "children": ["Ctrl+F"]},
-                " на странице, ",
-                {"tag": "code", "children": ["помощь мут"]},
-                " в личке с ботом или ",
-                {"tag": "code", "children": [f"@{bot_username} мут"]},
-                " в любом чате.",
+                {"tag": "a", "attrs": {"href": search_url}, "children": ["Быстрый поиск по справке"]},
+                " · ",
+                {"tag": "a", "attrs": {"href": "#Команды-и-алиасы"}, "children": ["Все команды и алиасы"]},
             ],
         },
-        {"tag": "h3", "children": ["Содержание"]},
     ]
     for name, items in groups.items():
         content.append({"tag": "p", "children": [{"tag": "b", "children": [name]}]})
@@ -109,14 +103,15 @@ def build_content(bot_username: str, sections: Sequence[Section]) -> list:
         content.append({"tag": "hr"})
         content.append({"tag": "h3", "children": [name]})
         for s in items:
-            # Алиасы уже вынесены в указатель. Для команд оставляем синтаксис и первый пример.
+            # Полный перечень алиасов находится в общем указателе.
             lines = (
-                s.items
-                if not s.actions
-                else (*s.notes, *[v for v in s.items if v.startswith("Пример:")][:1], s.items[-1])
+                s.items if not s.actions else (*s.notes, *[v for v in s.items if v.startswith("Пример:")], s.items[-1])
             )
             content.append({"tag": "h4", "children": [s.title]})
             content.append({"tag": "ul", "children": [{"tag": "li", "children": to_nodes(i)} for i in lines]})
+        content.append(
+            {"tag": "p", "children": [{"tag": "a", "attrs": {"href": "#Содержание"}, "children": ["↑ Содержание"]}]}
+        )
     content.append({"tag": "hr"})
     content.append(
         {
@@ -128,9 +123,10 @@ def build_content(bot_username: str, sections: Sequence[Section]) -> list:
         }
     )
     content.append({"tag": "h4", "children": ["Команды и алиасы"]})
+    content.append({"tag": "p", "children": ["После команды перечислены её алиасы."]})
     for spec in PUBLIC:
-        names = ", ".join((spec.name, *spec.aliases))
-        content.append({"tag": "p", "children": [f"/{names} — {spec.description}"]})
+        aliases = f" · {', '.join(spec.aliases)}" if spec.aliases else ""
+        content.append({"tag": "p", "children": [f"/{spec.name}{aliases}"]})
     return content
 
 

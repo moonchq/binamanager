@@ -378,6 +378,9 @@ async def run() -> str:
     guide_url, app.help_url = app.help_url, None
     await c.say("Справка без Telegraph", USER, "/help", chat=USER)
     app.help_url = guide_url
+    await c.press("Содержание справки", USER, "help:menu", chat=USER)
+    await c.press("Быстрый поиск", USER, "help:search", chat=USER)
+    await c.say("Поиск из содержания", USER, "как подключить", chat=USER)
     await c.say("Поиск по справке", USER, "помощь мут", chat=USER)
     await c.say("Подсказка по команде", USER, "бан?", chat=USER)
     await c.say("Мои группы — панель настроек", ADMIN, "/setup", chat=ADMIN)
