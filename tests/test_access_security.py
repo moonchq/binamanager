@@ -58,8 +58,12 @@ async def test_private_dev_commands_and_callbacks_closed_for_non_dev(world, tmp_
         )
         assert not is_developer(app, user_id)
 
-    # Разработчик с пустым OWNER_IDS всё равно имеет доступ.
+    # DEV_ID не открывает /a. Нужен отдельный OWNER_ID и соответствующий бот.
     app.perms.owner_ids = frozenset()
+    await feed(_cb(OWNER, "ow:home"))
+    assert not session.of(EditMessageText)
+    app.panel_owner_id, app.panel_bot_id = OWNER, 123456
+    await feed(message(OWNER, OWNER, "/a"))
     await feed(_cb(OWNER, "ow:home"))
     assert session.of(EditMessageText)[-1].chat_id == OWNER
 

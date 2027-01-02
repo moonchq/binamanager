@@ -224,7 +224,17 @@ async def me_button(cb: CallbackQuery, app: AppContext) -> None:
         await _show_card(app, chat_id, mid, gid, uid)
         await cb.answer()
         return
-    note, invite = await _apply(app, gid, cb, parts[2])
+    if app.panel_owner_id:
+        from ..services.owner_access import allowed
+
+        async with app.repo.owner.lock(gid):
+            creator = await allowed(app, gid, uid, cb.bot.id) if cb.bot else None
+            if not creator:
+                return
+            await app.repo.owner.audit(gid, uid, creator, f"Самообслуживание · {parts[2]}")
+            note, invite = await _apply(app, gid, cb, parts[2])
+    else:
+        note, invite = await _apply(app, gid, cb, parts[2])
     await _show_card(app, chat_id, mid, gid, uid, invite)
     await cb.answer(note)
 
@@ -297,7 +307,6 @@ def _admin_kb() -> InlineKeyboardMarkup:
                 b(texts.ADMIN_BTN_REFRESH, ce.GAUGE, callback_data="ad:menu"),
                 b(texts.ADMIN_BTN_BACKUP, ce.LIST, callback_data="ad:backup"),
             ],
-            [b(texts.ADMIN_BTN_DEV, ce.SHIELD, callback_data="ow:home")],
         ]
     )
 

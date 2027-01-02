@@ -14,7 +14,7 @@ from bot.services.punishments import parse_levels
 from bot.services.secretbox import TokenCipher
 
 from .conftest import OWNER
-from .test_e2e import GROUP, USER
+from .test_e2e import ADMIN, GROUP, USER
 from .test_e2e import world as _world
 
 world = _world
@@ -35,11 +35,13 @@ def _cb(data: str) -> dict:
 async def test_owner_panel_home_and_group_toggle(world):
     session, app, feed, message = world
     app.dev_id = USER
+    app.panel_owner_id, app.panel_bot_id = USER, 123456
+    session.statuses[(GROUP, ADMIN)] = "administrator"
     session.statuses[(GROUP, USER)] = "creator"
 
     await feed(message(USER, USER, "/a"))
     rich = [m for m in session.of(SendRichMessage) if m.chat_id == USER]
-    assert rich and "Панель создателя" in rich[-1].rich_message.html
+    assert rich and "Панель владельца Bina" in rich[-1].rich_message.html
 
     await feed(_cb("ow:g"))
     edits = session.of(EditMessageText)
@@ -58,8 +60,11 @@ async def test_owner_panel_home_and_group_toggle(world):
 async def test_owner_panel_punishment_editor_saves_levels(world):
     session, app, feed, _message = world
     app.dev_id = USER
+    app.panel_owner_id, app.panel_bot_id = USER, 123456
+    session.statuses[(GROUP, ADMIN)] = "administrator"
     session.statuses[(GROUP, USER)] = "creator"
 
+    await feed(_message(USER, USER, "/a"))
     await feed(_cb(f"ow:p:{GROUP}"))
     assert session.of(EditMessageText)
     await feed(_cb(f"ow:k:{GROUP}:mat"))
@@ -95,6 +100,8 @@ async def test_non_owner_sees_regular_flow(world):
 async def test_owner_groups_list_shows_who_added_bot(world):
     session, app, feed, message = world
     app.dev_id = USER
+    app.panel_owner_id, app.panel_bot_id = USER, 123456
+    session.statuses[(GROUP, ADMIN)] = "administrator"
     session.statuses[(GROUP, USER)] = "creator"
     await app.repo.update_group(GROUP, added_by=USER, added_by_name="Иван")
 
@@ -139,6 +146,7 @@ async def test_main_creator_gets_panel_in_personal_bot(world):
     """Панель разработчика нельзя открыть из контекста персонального бота."""
     session, app, feed, message = world
     app.dev_id = USER  # совпадает с DEV_ID, но контекст персонального бота
+    app.panel_owner_id, app.panel_bot_id = USER, 123457
     app.main_bot_id = app.gw.bot_id + 1
     assert await app.repo.luna_credit(USER, 500, "test")
 
@@ -159,6 +167,7 @@ async def test_personal_bot_buyer_has_no_creator_panel(world):
     """Покупатель персонального бота не входит в OWNER_IDS и панель не видит."""
     session, app, feed, message = world
     app.dev_id = OWNER
+    app.panel_owner_id, app.panel_bot_id = USER, 123457
     app.main_bot_id = app.gw.bot_id + 1
     await feed(message(USER, USER, "/a"))
     rich = [m for m in session.of(SendRichMessage) if m.chat_id == USER]
@@ -175,6 +184,7 @@ async def test_personal_bot_buyer_has_no_creator_panel(world):
 async def test_personal_bot_has_no_owner_admin_menu(world):
     session, app, feed, message = world
     app.dev_id = USER
+    app.panel_owner_id, app.panel_bot_id = USER, 123457
     app.main_bot_id = app.gw.bot_id + 1
 
     await feed(message(USER, USER, "/admin"))

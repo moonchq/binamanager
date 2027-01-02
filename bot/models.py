@@ -2,7 +2,18 @@
 
 from __future__ import annotations
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -628,3 +639,75 @@ class BotTransaction(Base):
     # Дополнительные данные (JSON). Атрибут назван meta: metadata занято SQLAlchemy.
     meta: Mapped[str | None] = mapped_column("metadata", Text, nullable=True)
     created_at: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class OwnerChat(Base):
+    __tablename__ = "owner_chats"
+
+    bot_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    title: Mapped[str] = mapped_column(String(255))
+
+
+class OwnerAccess(Base):
+    __tablename__ = "owner_access"
+
+    token: Mapped[str] = mapped_column(String(24), primary_key=True)
+    chat_id: Mapped[int] = mapped_column(BigInteger, unique=True)
+    owner_id: Mapped[int] = mapped_column(BigInteger)
+    creator_id: Mapped[int] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(String(12))
+    until: Mapped[int] = mapped_column(BigInteger)
+    admin_issued: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class OwnerAudit(Base):
+    __tablename__ = "owner_audit"
+    __table_args__ = (Index("ix_owner_audit_chat", "chat_id", "id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    chat_id: Mapped[int] = mapped_column(BigInteger)
+    actor_id: Mapped[int] = mapped_column(BigInteger)
+    creator_id: Mapped[int] = mapped_column(BigInteger)
+    action: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class OwnerBroadcast(Base):
+    __tablename__ = "owner_broadcasts"
+    __table_args__ = (Index("ix_owner_broadcast_due", "status", "due_at"),)
+
+    id: Mapped[str] = mapped_column(String(24), primary_key=True)
+    owner_id: Mapped[int] = mapped_column(BigInteger)
+    bot_id: Mapped[int] = mapped_column(BigInteger)
+    audience: Mapped[str] = mapped_column(String(8))
+    source_ids: Mapped[list[int]] = mapped_column(JSON)
+    buttons: Mapped[list[list[str]]] = mapped_column(JSON)
+    due_at: Mapped[int] = mapped_column(BigInteger)
+    repeat_seconds: Mapped[int] = mapped_column(Integer)
+    delete_seconds: Mapped[int] = mapped_column(Integer)
+    pin: Mapped[bool] = mapped_column(Boolean)
+    status: Mapped[str] = mapped_column(String(12))
+    cycle: Mapped[int] = mapped_column(Integer)
+
+
+class OwnerDelivery(Base):
+    __tablename__ = "owner_deliveries"
+    __table_args__ = (Index("ix_owner_delivery_due", "status", "delete_at"),)
+
+    broadcast_id: Mapped[str] = mapped_column(String(24), primary_key=True)
+    cycle: Mapped[int] = mapped_column(Integer, primary_key=True)
+    chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    status: Mapped[str] = mapped_column(String(12))
+    message_ids: Mapped[list[int]] = mapped_column(JSON)
+    delete_at: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class TimedLuna(Base):
+    __tablename__ = "owner_timed_luna"
+
+    id: Mapped[str] = mapped_column(String(24), primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger)
+    amount: Mapped[int] = mapped_column(BigInteger)
+    due_at: Mapped[int] = mapped_column(BigInteger, index=True)
+    done: Mapped[bool] = mapped_column(Boolean, default=False)

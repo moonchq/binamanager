@@ -7,13 +7,11 @@
 
 ## [bot/handlers/admin_menu.py](../bot/handlers/admin_menu.py)
 
-- [`developer_entry`](../bot/handlers/admin_menu.py#L30) `router.message(Command('a'))`
-  → `app.tidy.transient`, `is_developer`
-- [`open_admin_menu`](../bot/handlers/admin_menu.py#L54) `router.message(Command('settings'))` `router.message(F.text.func(_a_filter))`
+- [`open_admin_menu`](../bot/handlers/admin_menu.py#L40) `router.message(Command('settings'))` `router.message(F.text.func(_a_filter))`
   → `_from_group`, `_from_private`
-- [`_from_group`](../bot/handlers/admin_menu.py#L65)
+- [`_from_group`](../bot/handlers/admin_menu.py#L51)
   → `app.gw.send_ephemeral`, `app.repo.get_group`, `app.tidy.transient`, `can_configure`, `kb.open_group_panel`, `texts.A_OPEN_PANEL`
-- [`_from_private`](../bot/handlers/admin_menu.py#L86)
+- [`_from_private`](../bot/handlers/admin_menu.py#L72)
   → `app.gw.send_message`, `app.tidy.anchor`, `kb.connect_group`, `kb.groups`, `texts.choose_group`
 
 ## [bot/handlers/captcha.py](../bot/handlers/captcha.py)
@@ -35,14 +33,14 @@
 ## [bot/handlers/commands.py](../bot/handlers/commands.py)
 
 - [`normalize`](../bot/handlers/commands.py#L33)
-  → `_welcome`, `app.gw.send_message`, `app.repo.get_group`, `owns_group`
-- [`show_id`](../bot/handlers/commands.py#L162) `router.message(Command('id'))`
+  → `_welcome`, `app.gw.send_message`, `app.repo.get_group`, `is_panel_owner`, `owns_group`
+- [`show_id`](../bot/handlers/commands.py#L168) `router.message(Command('id'))`
   → `app.gw.send_message`
-- [`shortcut`](../bot/handlers/commands.py#L170) `router.message(F.chat.type.in_({'group', 'supergroup'}), Command('info', 'trustlist', 'stopall', *PANELS))`
+- [`shortcut`](../bot/handlers/commands.py#L176) `router.message(F.chat.type.in_({'group', 'supergroup'}), Command('info', 'trustlist', 'stopall', *PANELS))`
   → `app.gw.send_ephemeral`, `app.member_actions.set`, `app.mentions.initiator`, `app.mentions.stop`, `app.ranks.allowed`, `app.ranks.of`, `app.ranks.required`, `app.repo.active_warns`, `app.repo.get_group`, `app.repo.now`, `app.repo.trusted_ids`, `can_act_on`, `can_configure`, `kb._btn`, `kb._kb`, `owns_group`
-- [`check_subscription`](../bot/handlers/commands.py#L222) `router.callback_query(F.data == 'sub:check')`
+- [`check_subscription`](../bot/handlers/commands.py#L228) `router.callback_query(F.data == 'sub:check')`
   → `app.gw.get_member`, `app.repo.get_group`, `app.repo.list_resources`, `app.subs.invalidate`, `owns_group`
-- [`member_action`](../bot/handlers/commands.py#L253) `router.callback_query(F.data.startswith('member:'))`
+- [`member_action`](../bot/handlers/commands.py#L259) `router.callback_query(F.data.startswith('member:'))`
   → `app.gw.edit_message`, `app.gw.send_ephemeral`, `app.member_actions.get`, `app.member_actions.pop`, `app.member_actions.set`, `app.ranks.of`, `app.ranks.required`, `app.repo.get_group`, `can_act_on`, `kb._btn`, `kb._kb`, `owns_group`
 
 ## [bot/handlers/common.py](../bot/handlers/common.py)
@@ -149,10 +147,10 @@
 ## [bot/handlers/members.py](../bot/handlers/members.py)
 
 - [`on_chat_member`](../bot/handlers/members.py#L25) `router.chat_member()`
-  → `_track_ban`, `app.perms.invalidate`, `app.perms.member`, `app.repo.end_marriage`, `app.repo.get_group`, `app.repo.groups_for_resource`, `app.repo.marriage_of`, `app.subs.invalidate`, `owns_group`
-- [`on_my_chat_member`](../bot/handlers/members.py#L57) `router.my_chat_member()`
-  → `app.gw.migrated_to`, `app.gw.send_message`, `app.perms.invalidate`, `app.repo.delete_group`, `app.repo.get_group`, `app.repo.migrate_group`, `app.repo.remember_bot_adder`, `app.repo.update_group`, `is_group_owner`, `owns_group`, `texts.rights_alert`, `texts.setup_done`
-- [`_track_ban`](../bot/handlers/members.py#L114)
+  → `_track_ban`, `app.perms.invalidate`, `app.perms.member`, `app.repo.end_marriage`, `app.repo.get_group`, `app.repo.groups_for_resource`, `app.repo.marriage_of`, `app.repo.owner.creator_changed`, `app.repo.owner.lock`, `app.subs.invalidate`, `owns_group`
+- [`on_my_chat_member`](../bot/handlers/members.py#L60) `router.my_chat_member()`
+  → `app.gw.migrated_to`, `app.gw.send_message`, `app.perms.invalidate`, `app.repo.delete_group`, `app.repo.get_group`, `app.repo.migrate_group`, `app.repo.owner.track_chat`, `app.repo.remember_bot_adder`, `app.repo.update_group`, `is_group_owner`, `owns_group`, `texts.rights_alert`, `texts.setup_done`
+- [`_track_ban`](../bot/handlers/members.py#L121)
   → `_muted`, `app.repo.add_ban`, `app.repo.add_mute`, `app.repo.forget_member`, `app.repo.note_member`, `app.repo.remember_username`, `app.repo.remove_ban`, `app.repo.remove_mute`
 
 ## [bot/handlers/mention_all.py](../bot/handlers/mention_all.py)
@@ -296,92 +294,133 @@
 - [`mb_delete`](../bot/handlers/multibots.py#L586) `router.callback_query(F.data.startswith('mb:d:'))`
   → `_authorized`, `_edit`, `_home_data`, `_owned_bot`, `app.confirmations.consume`, `state.clear`, `texts.bot_deleted`
 
+## [bot/handlers/owner_ops.py](../bot/handlers/owner_ops.py)
+
+`OwnerInput` · query, luna, broadcast, options
+
+- [`open_panel`](../bot/handlers/owner_ops.py#L65) `router.message(Command('a'))`
+  → `_home`, `_private_owner`, `app.gw.send_message`, `app.owner_confirm.set`, `state.clear`
+- [`panel_button`](../bot/handlers/owner_ops.py#L96) `router.callback_query(F.data.startswith('oa:'))`
+  → `_button`, `_confirmation`, `_edit`, `_execute`, `_group`, `_home`, `_id`, `_listing`, `_mail_button`, `_multibot`, `_nav`, `_page`, `_request`, `_screen`, `_settings`, `_wallet`, `app.owner_confirm.consume`, `app.owner_confirm.get`, `app.repo.list_all_personal_bots`, `state.clear`, `state.set_state`, `state.update_data`
+- [`_edit`](../bot/handlers/owner_ops.py#L173)
+  → `app.gw.edit_message`
+- [`_listing`](../bot/handlers/owner_ops.py#L178)
+  → `_button`, `_edit`, `_nav`, `_screen`, `app.repo.owner.chats`, `app.repo.owner.directory`, `state.get_data`
+- [`search_input`](../bot/handlers/owner_ops.py#L196) `router.message(OwnerInput.query, F.text)`
+  → `_button`, `_private_owner`, `_screen`, `app.gw.send_message`, `state.get_data`, `state.set_state`, `state.update_data`
+- [`_wallet`](../bot/handlers/owner_ops.py#L208)
+  → `app.repo.luna_balance`, `app.repo.luna_history`, `app.repo.owner.directory`, `app.repo.owner.user_groups`
+- [`luna_input`](../bot/handlers/owner_ops.py#L228) `router.message(OwnerInput.luna, F.text)`
+  → `_confirmation`, `_id`, `_private_owner`, `_screen`, `_wallet`, `app.gw.send_message`, `app.repo.now`, `app.repo.owner.directory`, `message.answer`, `state.clear`
+- [`_multibot`](../bot/handlers/owner_ops.py#L266)
+  → `_button`, `_edit`, `_screen`, `app.multibots.is_running`, `app.repo.get_personal_bot`, `kb._btn`
+- [`_group`](../bot/handlers/owner_ops.py#L287)
+  → `_button`, `_edit`, `_screen`, `kb._btn`
+- [`_request`](../bot/handlers/owner_ops.py#L322)
+  → `_edit`, `_screen`, `app.gw.send_ephemeral`, `app.gw.send_message`, `app.repo.owner.audit`, `app.repo.owner.change_access`, `app.repo.owner.lock`, `app.repo.owner.request`, `kb._btn`, `kb._kb`
+- [`creator_answer`](../bot/handlers/owner_ops.py#L353) `router.callback_query(F.data.regexp('^ga:(active|rejected|revoked):[0-9a-f]{24}$'))`
+  → `app.gw.edit_message`, `app.gw.send_ephemeral`, `app.repo.owner.access_token`, `app.repo.owner.change_access`, `app.repo.owner.lock`, `kb._btn`, `kb._kb`
+- [`access_overview`](../bot/handlers/owner_ops.py#L387) `router.message(Command('bina_access'), F.chat.type.in_(('group', 'supergroup')))`
+  → `_page`, `app.gw.send_ephemeral`, `app.repo.now`, `app.repo.owner.access`, `app.repo.owner.audit_rows`, `kb._btn`, `kb._kb`
+- [`delegated`](../bot/handlers/owner_ops.py#L414)
+  → `app.repo.get_group`, `app.repo.owner.audit`, `app.repo.owner.lock`
+- [`_execute`](../bot/handlers/owner_ops.py#L441)
+  → `_id`, `_wallet`, `app.multibots.start_by_id`, `app.multibots.stop_by_id`, `app.repo.delete_group`, `app.repo.get_group`, `app.repo.get_personal_bot`, `app.repo.owner.access`, `app.repo.owner.add_broadcast`, `app.repo.owner.audit`, `app.repo.owner.broadcast`, `app.repo.owner.broadcast_totals`, `app.repo.owner.cancel_broadcast`, `app.repo.owner.lock`, `app.repo.owner.luna`, `app.repo.owner.track_chat`, `app.repo.update_personal_bot`
+- [`_mail_button`](../bot/handlers/owner_ops.py#L513)
+  → `_button`, `_confirmation`, `_draft_menu`, `_edit`, `_nav`, `_page`, `_screen`, `app.gw.send_message`, `app.repo.now`, `app.repo.owner.broadcasts`, `state.clear`, `state.get_data`, `state.set_data`, `state.set_state`, `state.update_data`
+- [`broadcast_source`](../bot/handlers/owner_ops.py#L621) `router.message(OwnerInput.broadcast)`
+  → `_draft_menu`, `_private_owner`, `app.gw.send_message`, `app.repo.owner.lock`, `message.answer`, `state.get_data`, `state.update_data`
+- [`broadcast_options`](../bot/handlers/owner_ops.py#L715) `router.message(OwnerInput.options, F.text)`
+  → `_draft_menu`, `_options`, `_private_owner`, `app.gw.send_message`, `app.repo.now`, `message.answer`, `state.get_data`, `state.set_state`, `state.update_data`
+- [`_settings`](../bot/handlers/owner_ops.py#L739)
+  → `_FLAGS.items`, `_button`, `_edit`, `_screen`, `app.repo.get_group`, `app.repo.owner.audit`, `app.repo.owner.lock`, `app.repo.register_group`, `app.repo.update_group`
+
 ## [bot/handlers/owner_panel.py](../bot/handlers/owner_panel.py)
 
 `OwnerSearch` · query
 
-- [`_authorized`](../bot/handlers/owner_panel.py#L54)
-  → `is_developer`
-- [`_edit`](../bot/handlers/owner_panel.py#L69)
+- [`_authorized`](../bot/handlers/owner_panel.py#L45)
+  → `app.owner_confirm.get`, `is_panel_owner`
+- [`_edit`](../bot/handlers/owner_panel.py#L58)
   → `app.gw.edit_message`
-- [`_groups`](../bot/handlers/owner_panel.py#L76)
+- [`_groups`](../bot/handlers/owner_panel.py#L65)
   → `app.repo.list_groups`, `owns_group`
-- [`can_configure`](../bot/handlers/owner_panel.py#L80)
+- [`can_configure`](../bot/handlers/owner_panel.py#L69)
   → `app.repo.get_group`, `owns_group`
-- [`_home_data`](../bot/handlers/owner_panel.py#L90)
+- [`_home_data`](../bot/handlers/owner_panel.py#L76)
   → `_groups`, `app.repo.bot_stats`, `app.repo.list_all_personal_bots`, `app.repo.luna_balance`, `app.repo.now`, `is_main_bot`
-- [`open_owner_hub`](../bot/handlers/owner_panel.py#L101)
+- [`open_owner_hub`](../bot/handlers/owner_panel.py#L87)
   → `_home_data`, `app.gw.send_message`, `kb.owner_home_kb`, `texts.owner_home`
-- [`_render_home`](../bot/handlers/owner_panel.py#L110)
+- [`_render_home`](../bot/handlers/owner_panel.py#L96)
   → `_edit`, `_home_data`, `kb.owner_home_kb`, `texts.owner_home`
-- [`_render_groups`](../bot/handlers/owner_panel.py#L120)
+- [`_render_groups`](../bot/handlers/owner_panel.py#L106)
   → `_edit`, `_groups`, `kb.owner_groups_kb`, `texts.owner_groups_list`
-- [`_render_group`](../bot/handlers/owner_panel.py#L126)
+- [`_render_group`](../bot/handlers/owner_panel.py#L112)
   → `_edit`, `app.repo.count_trusted`, `app.repo.get_group`, `app.repo.list_bot_groups_by_group`, `can_configure`, `kb.owner_group_kb`, `texts.owner_group_hub`
-- [`_render_section`](../bot/handlers/owner_panel.py#L140)
+- [`_render_section`](../bot/handlers/owner_panel.py#L126)
   → `_edit`, `_groups`, `kb.owner_section_kb`, `texts.owner_section_prompt`
-- [`_render_punish_groups`](../bot/handlers/owner_panel.py#L152)
+- [`_render_punish_groups`](../bot/handlers/owner_panel.py#L138)
   → `_edit`, `_groups`, `kb.owner_punish_kb`, `texts.owner_groups_list`, `texts.owner_punish_groups_prompt`
-- [`_rules`](../bot/handlers/owner_panel.py#L160)
+- [`_rules`](../bot/handlers/owner_panel.py#L146)
   → `app.repo.get_punishment_setting`
-- [`_render_punish`](../bot/handlers/owner_panel.py#L174)
+- [`_render_punish`](../bot/handlers/owner_panel.py#L160)
   → `_edit`, `_rules`, `_summary`, `app.repo.get_group`, `can_configure`, `kb.punish_kinds_kb`, `require_group`, `texts.owner_punish_overview`
-- [`_render_kind`](../bot/handlers/owner_panel.py#L190)
+- [`_render_kind`](../bot/handlers/owner_panel.py#L176)
   → `_edit`, `_reset_text`, `_rules`, `app.repo.get_group`, `can_configure`, `kb.punish_kind_kb`, `require_group`, `texts.owner_punish_kind`
-- [`_render_level`](../bot/handlers/owner_panel.py#L212)
+- [`_render_level`](../bot/handlers/owner_panel.py#L198)
   → `_edit`, `_rules`, `app.repo.get_group`, `can_configure`, `kb.punish_level_kb`, `require_group`, `texts.owner_punish_level`
-- [`_save_level`](../bot/handlers/owner_panel.py#L228)
+- [`_save_level`](../bot/handlers/owner_panel.py#L214)
   → `app.repo.get_punishment_setting`, `app.repo.upsert_punishment_setting`
-- [`ow_home`](../bot/handlers/owner_panel.py#L261) `router.callback_query(F.data == 'ow:home')`
+- [`ow_home`](../bot/handlers/owner_panel.py#L247) `router.callback_query(F.data == 'ow:home')`
   → `_authorized`, `_render_home`, `state.clear`
-- [`ow_groups`](../bot/handlers/owner_panel.py#L271) `router.callback_query(F.data == 'ow:g')` `router.callback_query(F.data.startswith('ow:g:'))`
+- [`ow_groups`](../bot/handlers/owner_panel.py#L257) `router.callback_query(F.data == 'ow:g')` `router.callback_query(F.data.startswith('ow:g:'))`
   → `_authorized`, `_render_groups`, `state.clear`
-- [`ow_group`](../bot/handlers/owner_panel.py#L290) `router.callback_query(F.data.startswith('ow:o:'))`
+- [`ow_group`](../bot/handlers/owner_panel.py#L276) `router.callback_query(F.data.startswith('ow:o:'))`
   → `_authorized`, `_render_group`, `state.clear`
-- [`ow_section`](../bot/handlers/owner_panel.py#L303) `router.callback_query(F.data.startswith('ow:sec:'))`
+- [`ow_section`](../bot/handlers/owner_panel.py#L289) `router.callback_query(F.data.startswith('ow:sec:'))`
   → `_authorized`, `_render_section`
-- [`ow_toggle`](../bot/handlers/owner_panel.py#L318) `router.callback_query(F.data.startswith('ow:t:'))`
+- [`ow_toggle`](../bot/handlers/owner_panel.py#L304) `router.callback_query(F.data.startswith('ow:t:'))`
   → `_authorized`, `_render_group`, `app.perms.is_admin`, `app.repo.get_group`, `app.repo.update_group`, `can_configure`, `texts.toggle_full`
-- [`ow_punish`](../bot/handlers/owner_panel.py#L351) `router.callback_query(F.data == 'ow:punish')`
+- [`ow_punish`](../bot/handlers/owner_panel.py#L337) `router.callback_query(F.data == 'ow:punish')`
   → `_authorized`, `_render_punish_groups`, `state.clear`
-- [`ow_punish_group`](../bot/handlers/owner_panel.py#L360) `router.callback_query(F.data.startswith('ow:p:'))`
+- [`ow_punish_group`](../bot/handlers/owner_panel.py#L346) `router.callback_query(F.data.startswith('ow:p:'))`
   → `_authorized`, `_render_punish`
-- [`ow_kind`](../bot/handlers/owner_panel.py#L372) `router.callback_query(F.data.startswith('ow:k:'))`
+- [`ow_kind`](../bot/handlers/owner_panel.py#L358) `router.callback_query(F.data.startswith('ow:k:'))`
   → `_authorized`, `_render_kind`
-- [`ow_level`](../bot/handlers/owner_panel.py#L384) `router.callback_query(F.data.startswith('ow:e:'))`
+- [`ow_level`](../bot/handlers/owner_panel.py#L370) `router.callback_query(F.data.startswith('ow:e:'))`
   → `_authorized`, `_render_level`
-- [`ow_level_action`](../bot/handlers/owner_panel.py#L396) `router.callback_query(F.data.startswith('ow:la:'))`
+- [`ow_level_action`](../bot/handlers/owner_panel.py#L382) `router.callback_query(F.data.startswith('ow:la:'))`
   → `_authorized`, `_render_level`, `_save_level`, `can_configure`, `kb.LEVEL_CODE_ACTIONS.get`, `texts.owner_punish_saved`
-- [`ow_level_mute`](../bot/handlers/owner_panel.py#L421) `router.callback_query(F.data.startswith('ow:lm:'))`
+- [`ow_level_mute`](../bot/handlers/owner_panel.py#L407) `router.callback_query(F.data.startswith('ow:lm:'))`
   → `_authorized`, `_render_level`, `_save_level`, `can_configure`, `texts.owner_mute_saved`
-- [`ow_level_ban`](../bot/handlers/owner_panel.py#L445) `router.callback_query(F.data.startswith('ow:lb:'))`
+- [`ow_level_ban`](../bot/handlers/owner_panel.py#L431) `router.callback_query(F.data.startswith('ow:lb:'))`
   → `_authorized`, `_render_level`, `_save_level`, `can_configure`
-- [`ow_level_warn_limit`](../bot/handlers/owner_panel.py#L469) `router.callback_query(F.data.startswith('ow:lw:'))`
+- [`ow_level_warn_limit`](../bot/handlers/owner_panel.py#L455) `router.callback_query(F.data.startswith('ow:lw:'))`
   → `_authorized`, `_render_level`, `_save_level`, `can_configure`
-- [`ow_reset`](../bot/handlers/owner_panel.py#L493) `router.callback_query(F.data.startswith('ow:rs:'))`
+- [`ow_reset`](../bot/handlers/owner_panel.py#L479) `router.callback_query(F.data.startswith('ow:rs:'))`
   → `_authorized`, `_render_kind`, `app.repo.get_punishment_setting`, `app.repo.upsert_punishment_setting`, `can_configure`
-- [`ow_trusted_groups`](../bot/handlers/owner_panel.py#L528) `router.callback_query(F.data == 'ow:trusted')`
+- [`ow_trusted_groups`](../bot/handlers/owner_panel.py#L514) `router.callback_query(F.data == 'ow:trusted')`
   → `_authorized`, `_edit`, `_groups`, `kb.owner_pick_group_kb`, `texts.owner_trusted_prompt`
-- [`ow_journal_groups`](../bot/handlers/owner_panel.py#L537) `router.callback_query(F.data == 'ow:journal')`
+- [`ow_journal_groups`](../bot/handlers/owner_panel.py#L523) `router.callback_query(F.data == 'ow:journal')`
   → `_authorized`, `_edit`, `_groups`, `kb.owner_pick_group_kb`, `texts.owner_journal_prompt`
-- [`ow_trusted`](../bot/handlers/owner_panel.py#L546) `router.callback_query(F.data.startswith('ow:tr:'))`
+- [`ow_trusted`](../bot/handlers/owner_panel.py#L532) `router.callback_query(F.data.startswith('ow:tr:'))`
   → `_authorized`, `_edit`, `app.gw.send_message`, `app.tidy.junk`, `can_configure`, `kb.back`, `kb.pick_trusted`, `state.set_state`, `state.update_data`
-- [`ow_journal`](../bot/handlers/owner_panel.py#L568) `router.callback_query(F.data.startswith('ow:jl:'))`
+- [`ow_journal`](../bot/handlers/owner_panel.py#L554) `router.callback_query(F.data.startswith('ow:jl:'))`
   → `_authorized`, `_edit`, `app.gw.send_message`, `app.repo.get_group`, `app.tidy.junk`, `can_configure`, `kb.journal`, `kb.pick_log`, `require_group`, `state.set_state`, `state.update_data`, `texts.journal_view`
-- [`ow_economy`](../bot/handlers/owner_panel.py#L589) `router.callback_query(F.data == 'ow:eco')`
+- [`ow_economy`](../bot/handlers/owner_panel.py#L575) `router.callback_query(F.data == 'ow:eco')`
   → `_authorized`, `_edit`, `app.repo.list_bot_transactions`, `app.repo.luna_balance`, `kb.owner_economy_kb`, `texts.economy_view`
-- [`ow_settings`](../bot/handlers/owner_panel.py#L601) `router.callback_query(F.data == 'ow:set')`
+- [`ow_settings`](../bot/handlers/owner_panel.py#L587) `router.callback_query(F.data == 'ow:set')`
   → `_authorized`, `_edit`, `_memory_mb`, `app.db_path.exists`, `app.db_path.stat`, `app.repo.bot_stats`, `app.repo.now`, `is_main_bot`, `kb.owner_settings_kb`, `texts.owner_stats`
-- [`_render_users`](../bot/handlers/owner_panel.py#L639)
+- [`_render_users`](../bot/handlers/owner_panel.py#L625)
   → `_edit`, `_users_markup`, `app.repo.count_bot_users`, `app.repo.list_bot_users`, `state.get_data`, `texts.owner_users_view`
-- [`ow_users`](../bot/handlers/owner_panel.py#L650) `router.callback_query(F.data == 'ow:users')` `router.callback_query(F.data.startswith('ow:users:'))`
+- [`ow_users`](../bot/handlers/owner_panel.py#L636) `router.callback_query(F.data == 'ow:users')` `router.callback_query(F.data.startswith('ow:users:'))`
   → `_authorized`, `_edit`, `_render_users`, `kb._btn`, `kb._kb`, `state.clear`, `state.set_state`, `state.update_data`
-- [`owner_user_search`](../bot/handlers/owner_panel.py#L681) `router.message(OwnerSearch.query, F.chat.type == 'private')`
-  → `_users_markup`, `app.gw.send_message`, `app.repo.count_bot_users`, `app.repo.list_bot_users`, `app.tidy.transient`, `is_developer`, `state.clear`, `state.update_data`, `texts.owner_search_results`
-- [`ow_user_detail`](../bot/handlers/owner_panel.py#L702) `router.callback_query(F.data.startswith('ow:usr:'))`
+- [`owner_user_search`](../bot/handlers/owner_panel.py#L667) `router.message(OwnerSearch.query, F.chat.type == 'private')`
+  → `_users_markup`, `app.gw.send_message`, `app.owner_confirm.get`, `app.repo.count_bot_users`, `app.repo.list_bot_users`, `is_panel_owner`, `state.clear`, `state.update_data`, `texts.owner_search_results`
+- [`ow_user_detail`](../bot/handlers/owner_panel.py#L694) `router.callback_query(F.data.startswith('ow:usr:'))`
   → `_authorized`, `_edit`, `app.repo.get_group`, `app.repo.list_bot_users`, `app.repo.luna_balance`, `app.repo.user_group_count`, `app.repo.user_punishment_history`, `kb._btn`, `kb._kb`, `texts.owner_user_detail`
-- [`owner_word`](../bot/handlers/owner_panel.py#L755) `router.message(F.chat.type == 'private', F.text.func(lambda t: isinstance(t, str) and t.strip().lower() in {texts.OWNER_WORD, texts.OWNER_WORD_ALT}))`
-  → `app.tidy.transient`, `is_developer`
+- [`audit_owner_group_changes`](../bot/handlers/owner_panel.py#L743)
+  → `_authorized`, `app.repo.owner.audit`, `app.repo.owner.lock`
 
 ## [bot/handlers/panel.py](../bot/handlers/panel.py)
 
@@ -468,25 +507,27 @@
 - [`users_shared`](../bot/handlers/private.py#L473) `router.message(F.users_shared)`
   → `_back_to_panel`, `_target_group`, `app.repo.add_trusted`, `app.tidy.transient`, `state.get_state`, `texts.added_trusted`
 - [`_target_group`](../bot/handlers/private.py#L494)
-  → `app.tidy.anchor`, `app.tidy.transient`, `can_configure`, `state.clear`, `state.get_data`, `state.get_state`
-- [`_set_journal`](../bot/handlers/private.py#L510)
+  → `app.repo.get_group`, `app.repo.owner.audit`, `app.tidy.anchor`, `app.tidy.transient`, `can_configure`, `owns_group`, `state.clear`, `state.get_data`, `state.get_state`
+- [`_set_journal`](../bot/handlers/private.py#L523)
   → `_back_to_panel`, `_target_group`, `app.gw.send_message`, `app.repo.get_group`, `app.repo.update_group`, `app.tidy.transient`, `require_group`, `texts.error`, `texts.journal_test`
-- [`_add_resource`](../bot/handlers/private.py#L524)
+- [`_add_resource`](../bot/handlers/private.py#L537)
   → `_back_to_panel`, `_target_group`, `app.repo.add_resource`, `app.tidy.transient`, `texts.added_resource`, `texts.error`
-- [`input_resource`](../bot/handlers/private.py#L541) `router.message(PanelInput.resource)`
+- [`input_resource`](../bot/handlers/private.py#L554) `router.message(PanelInput.resource)`
   → `_add_resource`, `app.tidy.transient`, `texts.error`
-- [`input_adallow`](../bot/handlers/private.py#L551) `router.message(PanelInput.adallow)`
+- [`input_adallow`](../bot/handlers/private.py#L564) `router.message(PanelInput.adallow)`
   → `_target_group`, `app.gw.send_message`, `app.perms.is_admin`, `app.repo.get_group`, `app.repo.update_group`, `app.tidy.transient`, `kb.panel_ads`, `require_group`, `state.clear`, `texts.ads_view`
-- [`input_trusted`](../bot/handlers/private.py#L576) `router.message(PanelInput.trusted)`
+- [`input_trusted`](../bot/handlers/private.py#L589) `router.message(PanelInput.trusted)`
   → `_back_to_panel`, `_target_group`, `app.repo.add_trusted`, `app.tidy.transient`, `message.text.strip`, `message.text.strip().isdecimal`, `texts.added_trusted`, `texts.error`
-- [`input_captcha`](../bot/handlers/private.py#L628) `router.message(PanelInput.captcha)`
+- [`input_captcha`](../bot/handlers/private.py#L641) `router.message(PanelInput.captcha)`
   → `_back_to_panel`, `_target_group`, `_two_ints`, `app.repo.get_group`, `app.repo.update_group`, `app.tidy.transient`, `require_group`, `texts.error`
-- [`input_mute`](../bot/handlers/private.py#L643) `router.message(PanelInput.mute)`
+- [`input_mute`](../bot/handlers/private.py#L656) `router.message(PanelInput.mute)`
   → `_back_to_panel`, `_target_group`, `_two_ints`, `app.repo.get_group`, `app.repo.update_group`, `app.tidy.transient`, `require_group`, `texts.error`
-- [`catalog`](../bot/handlers/private.py#L676) `router.callback_query(F.data.regexp('^(catalog|command|aliases):'))`
+- [`catalog`](../bot/handlers/private.py#L689) `router.callback_query(F.data.regexp('^(catalog|command|aliases):'))`
   → `app.gw.edit_message`, `kb._btn`, `kb._kb`
-- [`help_category`](../bot/handlers/private.py#L727) `router.callback_query(F.data.startswith('category:'))`
+- [`help_category`](../bot/handlers/private.py#L740) `router.callback_query(F.data.startswith('category:'))`
   → `app.gw.edit_message`, `kb._btn`, `kb._kb`
+- [`serialize_owner_dialog`](../bot/handlers/private.py#L758)
+  → `app.repo.owner.lock`, `state.get_data`
 
 ## [bot/handlers/punishment_panel.py](../bot/handlers/punishment_panel.py)
 
@@ -523,14 +564,14 @@
 - [`me`](../bot/handlers/selfcare.py#L185) `router.message(F.chat.type == 'private', Command('me', 'profile'))` `router.message(F.chat.type == 'private', F.text.func(lambda t: isinstance(t, str) and t.strip().lower() in ME_WORDS | {'мой профиль'}))`
   → `_show_me`
 - [`me_button`](../bot/handlers/selfcare.py#L191) `router.callback_query(F.data == 'me')` `router.callback_query(F.data.startswith('me:'))`
-  → `_apply`, `_groups_kb`, `_show_card`, `_show_me`, `app.gw.edit_message`, `app.repo.get_group`, `app.repo.list_groups`, `is_developer`, `kb.me_back`, `owns_group`, `texts.me_help`, `texts.self_groups`
-- [`_apply`](../bot/handlers/selfcare.py#L232)
+  → `_apply`, `_groups_kb`, `_show_card`, `_show_me`, `app.gw.edit_message`, `app.repo.get_group`, `app.repo.list_groups`, `app.repo.owner.audit`, `app.repo.owner.lock`, `is_developer`, `kb.me_back`, `owns_group`, `texts.me_help`, `texts.self_groups`
+- [`_apply`](../bot/handlers/selfcare.py#L242)
   → `app.flood.reset`, `app.gw.create_invite`, `app.gw.unban`, `app.gw.unrestrict`, `app.journal.write`, `app.ranks.of`, `app.repo.add_trusted`, `app.repo.clear_warns`, `app.repo.get_group`, `app.repo.now`, `app.repo.remove_ban`, `app.repo.remove_mute`, `app.repo.remove_trusted`, `app.repo.set_flood_state`, `app.repo.set_rank`, `require_group`, `texts.invite_return`, `texts.log_entry`, `texts.self_rank_done`, `texts.self_rank_line`
-- [`_admin_text`](../bot/handlers/selfcare.py#L314)
+- [`_admin_text`](../bot/handlers/selfcare.py#L323)
   → `_memory_mb`, `app.db_path.exists`, `app.db_path.stat`, `app.repo.bot_stats`, `app.repo.now`, `texts.admin_menu`
-- [`admin_menu`](../bot/handlers/selfcare.py#L324) `router.message(OwnerDM(), Command('admin'))` `router.message(OwnerDM(), F.text.func(kb.menu_text(kb.BTN_ADMIN)))` `router.message(OwnerDM(), F.text.func(lambda t: isinstance(t, str) and t.strip().lower() in ADMIN_WORDS))`
+- [`admin_menu`](../bot/handlers/selfcare.py#L333) `router.message(OwnerDM(), Command('admin'))` `router.message(OwnerDM(), F.text.func(kb.menu_text(kb.BTN_ADMIN)))` `router.message(OwnerDM(), F.text.func(lambda t: isinstance(t, str) and t.strip().lower() in ADMIN_WORDS))`
   → `_admin_kb`, `_admin_text`, `app.gw.send_message`, `kb.menu_text`
-- [`admin_button`](../bot/handlers/selfcare.py#L329) `router.callback_query(F.data.startswith('ad:'))`
+- [`admin_button`](../bot/handlers/selfcare.py#L338) `router.callback_query(F.data.startswith('ad:'))`
   → `_admin_kb`, `_admin_text`, `app.db_path.exists`, `app.gw.edit_message`, `is_developer`
 
 ## [bot/handlers/service.py](../bot/handlers/service.py)

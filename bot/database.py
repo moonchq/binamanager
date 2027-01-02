@@ -50,6 +50,7 @@ async def create_engine(url: str) -> AsyncEngine:
 
     @event.listens_for(engine.sync_engine, "connect")
     def _pragmas(dbapi_conn, _record):  # pragma: no cover - простая настройка
+        dbapi_conn.create_function("owner_casefold", 1, lambda value: value.casefold() if value else None)
         cur = dbapi_conn.cursor()
         cur.execute("PRAGMA journal_mode=WAL")  # чтение не ждёт записи
         cur.execute("PRAGMA synchronous=NORMAL")  # в WAL безопасно и намного быстрее FULL

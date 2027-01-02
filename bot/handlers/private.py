@@ -495,7 +495,20 @@ async def _target_group(message: Message, app: AppContext, state: FSMContext) ->
     """ID группы из состояния, если пользователю всё ещё доступны её настройки."""
     if message.from_user is None:
         return None
-    gid = (await state.get_data()).get("group_id")
+    data = await state.get_data()
+    gid = data.get("group_id")
+    if gid is not None and data.get("owner_delegated"):
+        from ..services.owner_access import allowed
+
+        creator = await allowed(app, gid, message.from_user.id, message.bot.id) if message.bot else None
+        group = await app.repo.get_group(gid)
+        if not creator or not group or not owns_group(app, group):
+            await state.clear()
+            return None
+        await app.repo.owner.audit(
+            gid, message.from_user.id, creator, f"Ввод настройки · сообщение {message.message_id}"
+        )
+        return gid
     if gid is None or not await can_configure(app, gid, message.from_user.id):
         picker = await state.get_state() in PICKER_STATES
         await state.clear()
@@ -740,3 +753,18 @@ async def help_category(cb, app: AppContext):
         cb.message.chat.id, cb.message.message_id, f"<h4>{commands.CATEGORIES[key]}</h4>" + body, kb._kb(rows)
     )
     await cb.answer()
+
+
+async def serialize_owner_dialog(handler, event, data):
+    state = data.get("state")
+    app = data.get("app")
+    if state is not None and app is not None:
+        values = await state.get_data()
+        gid = values.get("group_id")
+        if values.get("owner_delegated") and isinstance(gid, int):
+            async with app.repo.owner.lock(gid):
+                return await handler(event, data)
+    return await handler(event, data)
+
+
+router.message.middleware(serialize_owner_dialog)

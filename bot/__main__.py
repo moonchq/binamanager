@@ -36,6 +36,7 @@ from .handlers import (
     mention_all,
     moderation,
     multibots,
+    owner_ops,
     owner_panel,
     panel,
     perms,
@@ -119,6 +120,7 @@ def _module_routers():
         mention_all.router,
         moderation.router,
         admin_menu.router,
+        owner_ops.router,
         owner_panel.router,
         multibots.router,
         commands.router,
@@ -144,6 +146,8 @@ def _clone_routers():
     собственные наблюдатели и своё FSM-хранилище, а код обработчиков общий."""
     clones = []
     for module in _module_routers():
+        if module in (owner_ops.router, owner_panel.router):
+            continue
         router = module
         parent = router._parent_router
         router._parent_router = None
@@ -177,6 +181,8 @@ def build_dispatcher(clone_routers: bool = False) -> Dispatcher:
 
     @fallback.callback_query()
     async def stale_button(cb):
+        if (cb.data or "").startswith(("oa:", "ow:", "ga:")):
+            return
         await cb.answer("Этот экран устарел. Откройте меню заново.", show_alert=True)
 
     dp.include_router(fallback)
@@ -217,6 +223,7 @@ async def main() -> None:
     me = await bot.get_me()
     gw = AiogramGateway(bot, me.id, me.username or "")
     app = build_context(repo, gw, cfg.sub_cache_ttl, cfg.sub_negative_ttl, cfg.owner_ids, dev_id=cfg.dev_id)
+    app.panel_owner_id, app.panel_bot_id = cfg.owner_id, cfg.main_bot_id
     if cfg.openai_api_key:
         app.vision = VisionModerator(cfg.openai_api_key, cfg.vision_model, cfg.nsfw_threshold)
         app.guard.vision = app.vision
@@ -282,6 +289,9 @@ async def main() -> None:
     duel_timers = asyncio.create_task(
         app.duels.run(lambda bid: bot if bid == bot.id else lookup_personal(bid)), name="duel-timers"
     )
+    from .services import owner_broadcasts
+
+    owner_jobs = asyncio.create_task(owner_broadcasts.run(app, bot), name="owner-jobs")
     detective = asyncio.create_task(marriages.recover_detective_payments(repo), name="detective-refunds")
     try:
         # Обновления обрабатываются параллельно, но не больше POLL_CONCURRENCY
@@ -291,7 +301,8 @@ async def main() -> None:
         receipts.cancel()
         detective.cancel()
         duel_timers.cancel()
-        await asyncio.gather(receipts, detective, duel_timers, return_exceptions=True)
+        owner_jobs.cancel()
+        await asyncio.gather(receipts, detective, duel_timers, owner_jobs, return_exceptions=True)
         if app.multibots is not None:
             try:
                 await app.multibots.stop_all()

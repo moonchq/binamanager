@@ -25,6 +25,9 @@ router = Router(name="members")
 async def on_chat_member(event: ChatMemberUpdated, app: AppContext) -> None:
     chat_id = event.chat.id
     user_id = event.new_chat_member.user.id
+    if app.panel_bot_id == app.gw.bot_id and event.new_chat_member.status == "creator":
+        async with app.repo.owner.lock(chat_id):
+            await app.repo.owner.creator_changed(chat_id, user_id)
     # Повышение/понижение администратора в управляемой группе.
     group = await app.repo.get_group(chat_id)
     if group is not None and not owns_group(app, group):
@@ -61,6 +64,8 @@ async def on_my_chat_member(event: ChatMemberUpdated, app: AppContext) -> None:
     chat_id = event.chat.id
     info = member_info_from(event.new_chat_member)
     old = member_info_from(event.old_chat_member)
+    if app.panel_bot_id == event.new_chat_member.user.id:
+        await app.repo.owner.track_chat(app.panel_bot_id, chat_id, event.chat.title or str(chat_id), info.is_member)
     app.perms.invalidate(chat_id, app.gw.bot_id)
     group = await app.repo.get_group(chat_id)
 
@@ -100,6 +105,8 @@ async def on_my_chat_member(event: ChatMemberUpdated, app: AppContext) -> None:
         new_id = await app.gw.migrated_to(chat_id) if event.chat.type == "group" else None
         if new_id:
             await app.repo.migrate_group(chat_id, new_id)
+            if app.panel_bot_id == event.new_chat_member.user.id:
+                await app.repo.owner.track_chat(app.panel_bot_id, new_id, group.title, True)
             log.info("Миграция группы %s → %s (при выходе бота)", chat_id, new_id)
             return
         await app.repo.delete_group(chat_id)

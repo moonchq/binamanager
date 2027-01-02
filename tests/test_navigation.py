@@ -38,12 +38,11 @@ async def test_me_owner_sees_owner_tools(world):
     assert "me" in datas and "ad:menu" not in datas
 
 
-async def test_a_in_group_is_closed_and_settings_remains_available(world):
-    session, _app, feed, message = world
+async def test_a_in_group_is_silent_and_settings_remains_available(world):
+    session, app, feed, message = world
+    app.panel_owner_id, app.panel_bot_id = ADMIN, 123456
     await feed(message(GROUP, ADMIN, "/a"))
-    sent = [m for m in session.of(SendMessage) if m.ephemeral_message_parameters]
-    assert not sent
-    assert "Панель разработчика закрыта" in [m.text for m in session.of(SendMessage) if m.chat_id == GROUP][-1]
+    assert not session.of(SendMessage) and not session.of(SendRichMessage)
     await feed(message(GROUP, ADMIN, "/settings"))
     sent = [m for m in session.of(SendMessage) if m.ephemeral_message_parameters]
     assert sent and f"start=a_{GROUP}" in sent[-1].reply_markup.inline_keyboard[0][0].url
@@ -52,29 +51,29 @@ async def test_a_in_group_is_closed_and_settings_remains_available(world):
 async def test_a_in_group_denied_for_member(world):
     session, _app, feed, message = world
     await feed(message(GROUP, USER, "/a"))
-    assert not [m for m in session.of(SendMessage) if m.ephemeral_message_parameters]
-    assert "Панель разработчика закрыта" in [m.text for m in session.of(SendMessage) if m.chat_id == GROUP][-1]
+    assert not session.of(SendMessage) and not session.of(SendRichMessage)
 
 
-async def test_a_in_private_opens_single_group_panel(world):
+async def test_a_in_private_ignores_group_admin(world):
     session, _app, feed, message = world
     await feed(message(ADMIN, ADMIN, "/a"))
-    assert "только владельцу основного бота" in [m.text for m in session.of(SendMessage) if m.chat_id == ADMIN][-1]
+    assert not session.of(SendMessage) and not session.of(SendRichMessage)
 
 
-async def test_a_owner_only_by_dev_id_on_main_bot(world):
+async def test_a_owner_only_by_configured_ids(world):
     session, app, feed, message = world
     from .test_moderation import OWNER
 
-    app.perms.owner_ids = frozenset({OWNER, USER})  # OWNER_IDS не даёт доступ
+    app.perms.owner_ids = frozenset({OWNER, USER})
     app.dev_id = OWNER
     await feed(message(OWNER, OWNER, "/a"))
-    assert "Панель создателя" in session.of(SendRichMessage)[-1].rich_message.html
+    assert not session.of(SendRichMessage)
+    app.panel_owner_id, app.panel_bot_id = OWNER, 123456
     await feed(message(USER, USER, "/a"))
-    assert "только владельцу" in [m.text for m in session.of(SendMessage) if m.chat_id == USER][-1]
+    assert not session.of(SendMessage) and not session.of(SendRichMessage)
     app.perms.owner_ids = frozenset()
     await feed(message(OWNER, OWNER, "/a"))
-    assert "Панель создателя" in session.of(SendRichMessage)[-1].rich_message.html
+    assert "Панель владельца" in session.of(SendRichMessage)[-1].rich_message.html
 
 
 async def test_user_menu_sections_open_real_flows(world):
@@ -99,9 +98,11 @@ async def test_user_menu_sections_open_real_flows(world):
 
 
 async def test_developer_user_search_is_owner_only_and_shows_real_records(world):
-    session, app, feed, _message = world
+    session, app, feed, message = world
     from .test_moderation import OWNER
 
+    app.panel_owner_id, app.panel_bot_id = OWNER, 123456
+    await feed(message(OWNER, OWNER, "/a"))
     await app.repo.mark_started(USER, "Иван", "ivan_test")
 
     await feed(_cb(OWNER, "ow:users"))
@@ -115,16 +116,17 @@ async def test_developer_user_search_is_owner_only_and_shows_real_records(world)
     assert "@ivan_test" in detail.rich_message.html
     assert "Последние нарушения" in detail.rich_message.html
 
+    old = len(session.of(AnswerCallbackQuery))
     await feed(_cb(USER, "ow:users"))
-    assert any(
-        "только владельцу основного бота" in item.text for item in session.of(AnswerCallbackQuery) if item.show_alert
-    )
+    assert len(session.of(AnswerCallbackQuery)) == old
 
 
 async def test_developer_user_search_filters_by_username(world):
     session, app, feed, message = world
     from .test_moderation import OWNER
 
+    app.panel_owner_id, app.panel_bot_id = OWNER, 123456
+    await feed(message(OWNER, OWNER, "/a"))
     await app.repo.mark_started(USER, "Иван", "ivan_test")
     await feed(_cb(OWNER, "ow:users:search"))
     await feed(message(OWNER, OWNER, "ivan"))

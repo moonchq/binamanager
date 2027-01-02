@@ -16,7 +16,7 @@ from aiogram.types import Message
 from .. import keyboards as kb
 from .. import texts
 from ..context import AppContext
-from .common import admin_groups, can_configure, is_developer
+from .common import admin_groups, can_configure
 
 log = logging.getLogger(__name__)
 router = Router(name="admin_menu")
@@ -24,20 +24,6 @@ router = Router(name="admin_menu")
 from ..commands import aliases_of
 
 A_WORDS = {"settings", *aliases_of("settings")}
-
-
-@router.message(Command("a"))
-async def developer_entry(message: Message, app: AppContext) -> None:
-    """Закрытая панель: owner ID, личка, основной бот."""
-    if message.chat.type != "private" or message.from_user is None or not is_developer(app, message.from_user.id):
-        if message.chat.type == "private":
-            await app.tidy.transient(message.chat.id, texts.DEV_PANEL_ONLY_OWNER)
-        elif message.chat.type in ("group", "supergroup"):
-            await app.tidy.transient(message.chat.id, texts.DEV_PANEL_CLOSED_GROUP, delay=8)
-        return
-    from .owner_panel import open_owner_hub
-
-    await open_owner_hub(app, message.chat.id, message.from_user.id, message.from_user.full_name)
 
 
 def _a_filter(text: str) -> bool:

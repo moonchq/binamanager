@@ -46,6 +46,7 @@ from .models import (
     Wallet,
     Warn,
 )
+from .owner_store import OwnerStore
 from .services.moderation import WARN_DEFAULT
 
 Clock = Callable[[], float]
@@ -108,6 +109,7 @@ class Repository:
         self._sm = sessionmaker
         self._clock = clock
         self.duels = DuelStore(sessionmaker, lambda: self.now())
+        self.owner = OwnerStore(sessionmaker, lambda: self.now())
         self._groups: dict[int, Group | None] = {}
         self._resources: dict[int, list[Resource]] = {}
         self._resource_index: dict[int, set[int]] | None = None  # resource chat -> groups
@@ -605,7 +607,12 @@ class Repository:
             if q.isdigit():
                 stmt = stmt.where(BotUser.user_id == int(q))
             else:
-                stmt = stmt.where(func.lower(BotUser.username).contains(q))
+                stmt = stmt.where(
+                    or_(
+                        func.lower(BotUser.username).contains(q, autoescape=True),
+                        func.lower(BotUser.first_name).contains(q, autoescape=True),
+                    )
+                )
         stmt = stmt.order_by(BotUser.started_at.desc(), BotUser.user_id).offset(max(0, offset))
         if limit > 0:
             stmt = stmt.limit(limit)
@@ -619,7 +626,12 @@ class Repository:
             if q.isdigit():
                 stmt = stmt.where(BotUser.user_id == int(q))
             else:
-                stmt = stmt.where(func.lower(BotUser.username).contains(q))
+                stmt = stmt.where(
+                    or_(
+                        func.lower(BotUser.username).contains(q, autoescape=True),
+                        func.lower(BotUser.first_name).contains(q, autoescape=True),
+                    )
+                )
         async with self._sm() as s:
             return int(await s.scalar(stmt) or 0)
 

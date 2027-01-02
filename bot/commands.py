@@ -149,6 +149,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
         "group",
         category="automation",
     ),
+    CommandSpec("bina_access", (), "Журнал временного доступа", "group", owner_only=True),
     CommandSpec("a", (), "Панель создателя", "private", owner_only=True),
     CommandSpec("admin", ("админ",), "Админ-меню владельца", "private", owner_only=True),
     CommandSpec("backup", ("бэкап",), "Резервная копия базы", "private", owner_only=True),

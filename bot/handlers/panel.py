@@ -329,7 +329,7 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
             return
         if action == "adallow":
             await state.set_state(PanelInput.adallow)
-            await state.update_data(group_id=gid)
+            await state.update_data(group_id=gid, owner_delegated=False)
             await _edit(
                 cb,
                 app,
@@ -404,17 +404,17 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
         await _edit(cb, app, texts.DELETE_PROMPT, kb.delete_resources(gid, resources))
     elif action == "add":
         await state.set_state(PanelInput.resource)
-        await state.update_data(group_id=gid)
+        await state.update_data(group_id=gid, owner_delegated=False)
         await _edit(cb, app, texts.ASK_RESOURCE, kb.back(gid))
         app.tidy.junk(chat_id, await app.gw.send_message(chat_id, texts.PICK_RESOURCE, kb.pick_resource()))
     elif action == "trust":
         await state.set_state(PanelInput.trusted)
-        await state.update_data(group_id=gid)
+        await state.update_data(group_id=gid, owner_delegated=False)
         await _edit(cb, app, texts.ASK_TRUSTED, kb.back(gid))
         app.tidy.junk(chat_id, await app.gw.send_message(chat_id, texts.PICK_TRUSTED, kb.pick_trusted()))
     elif action == "cth":
         await state.set_state(PanelInput.captcha)
-        await state.update_data(group_id=gid)
+        await state.update_data(group_id=gid, owner_delegated=False)
         await _edit(cb, app, texts.ask_captcha(group), kb.captcha_presets(gid))
     elif action == "warns":
         await _edit(cb, app, texts.warns_view(group), kb.warn_presets(group))
@@ -422,12 +422,12 @@ async def panel_action(cb: CallbackQuery, app: AppContext, state: FSMContext) ->
         await _edit(cb, app, texts.ranks_view(group, await app.ranks.staff(gid), TITLES), kb.panel_back(gid, "people"))
     elif action == "log":
         await state.set_state(PanelInput.journal)
-        await state.update_data(group_id=gid)
+        await state.update_data(group_id=gid, owner_delegated=False)
         await _edit(cb, app, texts.journal_view(group), kb.journal(group))
         app.tidy.junk(chat_id, await app.gw.send_message(chat_id, texts.PICK_LOG, kb.pick_log()))
     elif action == "mute":
         await state.set_state(PanelInput.mute)
-        await state.update_data(group_id=gid)
+        await state.update_data(group_id=gid, owner_delegated=False)
         await _edit(cb, app, texts.ask_mute(group), kb.mute_presets(group))
     else:
         await cb.answer("Экран устарел. Откройте настройки заново.", show_alert=True)

@@ -138,7 +138,7 @@ async def test_admin_menu_with_stats(world):
     assert "Владелец бота" in html and "<tr><td>Групп подключено</td><td>1</td></tr>" in html
     assert "<tr><td>Рекламы удалено</td><td>1</td></tr>" in html
     datas = [b.callback_data for row in menu.reply_markup.inline_keyboard for b in row]
-    assert datas == ["ad:menu", "ad:backup", "ow:home"]
+    assert datas == ["ad:menu", "ad:backup"]
     # Чужой не откроет.
     await feed(_cb(USER, "ad:menu"))
     assert texts.SELF_ONLY_OWNER in [a.text for a in session.of(AnswerCallbackQuery) if a.show_alert]

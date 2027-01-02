@@ -1038,6 +1038,7 @@ def me_help(bot_username: str) -> str:
 
 # ---------- Luna ----------
 LUNA_LABEL = {
+    "owner_adjustment": "Операция владельца",
     "duel_stake": "Ставка в дуэли",
     "duel_win": "Приз в дуэли",
     "duel_refund": "Возврат ставки",

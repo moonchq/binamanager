@@ -1,13 +1,4 @@
-"""Панель создателя (/a): единый хаб управления ботом.
-
-Разделы: группы, антимат, анти-18+, антиспам, антиреклама, система наказаний,
-доверенные, журнал, мультиботы, экономика, настройки.
-
-Все кнопки выполняют реальные действия. Доступ к панели — только фиксированному
-DEV_ID основного бота (is_developer); OWNER_IDS, ранг группы и персональный
-мультибот доступа не дают. Действия с группой ограничены принадлежностью этой
-группы текущему боту.
-"""
+"""Дополнительные настройки групп в панели владельца Bina."""
 
 from __future__ import annotations
 
@@ -32,7 +23,7 @@ from ..services.punishments import (
     dump_levels,
     rules_from_setting,
 )
-from .common import is_developer, is_main_bot, owns_group, require_group
+from .common import is_main_bot, owns_group, require_group
 
 log = logging.getLogger(__name__)
 router = Router(name="owner_panel")
@@ -52,18 +43,16 @@ KINDS_ORDER = ("mat", "nsfw", "flood", "other")
 
 
 async def _authorized(cb: CallbackQuery, app: AppContext) -> bool:
-    if cb.message is None or cb.message.chat.type != "private":
-        await cb.answer(texts.DEV_PANEL_PRIVATE_ONLY, show_alert=True)
-        return False
-    # Устаревшие кнопки лестницы наказаний за рекламу.
-    parts = (cb.data or "").split(":")
-    if len(parts) >= 4 and parts[1] in {"k", "e", "la", "lm", "lb", "lw", "rs"} and parts[3] == "ad":
-        await cb.answer(texts.OWNER_UNKNOWN_KIND, show_alert=True)
-        return False
-    if not is_developer(app, cb.from_user.id):
-        await cb.answer(texts.DEV_PANEL_ONLY_OWNER, show_alert=True)
-        return False
-    return True
+    from ..services.owner_access import is_panel_owner
+
+    return bool(
+        cb.message
+        and cb.message.chat.type == "private"
+        and cb.message.chat.id == cb.from_user.id
+        and cb.bot
+        and is_panel_owner(app, cb.from_user.id, cb.bot.id)
+        and app.owner_confirm.get((cb.from_user.id, "session"))
+    )
 
 
 async def _edit(cb: CallbackQuery, app: AppContext, text: str, markup) -> None:
@@ -78,13 +67,10 @@ async def _groups(app: AppContext, user_id: int):
 
 
 async def can_configure(app: AppContext, gid: int, user_id: int) -> bool:
-    """В dev-панели group-rank не нужен: callback уже проверил owner ID.
+    from ..services.owner_access import allowed
 
-    Ограничиваемся принадлежностью группы текущему боту, чтобы даже владелец
-    не мог адресовать действие группе персонального/соседнего бота.
-    """
     group = await app.repo.get_group(gid)
-    return group is not None and owns_group(app, group)
+    return bool(group and owns_group(app, group) and await allowed(app, gid, user_id, app.panel_bot_id))
 
 
 async def _home_data(app: AppContext, user_id: int):
@@ -556,7 +542,7 @@ async def ow_trusted(cb: CallbackQuery, app: AppContext, state: FSMContext) -> N
         await cb.answer(texts.NOT_SETTINGS_SHORT, show_alert=True)
         return
     await state.set_state(PanelInput.trusted)
-    await state.update_data(group_id=gid)
+    await state.update_data(group_id=gid, owner_delegated=True)
     await _edit(cb, app, texts.ASK_TRUSTED, kb.back(gid))
     app.tidy.junk(
         cb.message.chat.id, await app.gw.send_message(cb.message.chat.id, texts.PICK_TRUSTED, kb.pick_trusted())
@@ -579,7 +565,7 @@ async def ow_journal(cb: CallbackQuery, app: AppContext, state: FSMContext) -> N
         return
     group = require_group(await app.repo.get_group(gid))
     await state.set_state(PanelInput.journal)
-    await state.update_data(group_id=gid)
+    await state.update_data(group_id=gid, owner_delegated=True)
     await _edit(cb, app, texts.journal_view(group), kb.journal(group))
     app.tidy.junk(cb.message.chat.id, await app.gw.send_message(cb.message.chat.id, texts.PICK_LOG, kb.pick_log()))
     await cb.answer()
@@ -681,9 +667,15 @@ async def ow_users(cb: CallbackQuery, app: AppContext, state: FSMContext) -> Non
 async def owner_user_search(message: Message, app: AppContext, state: FSMContext) -> None:
     if message.from_user is None:
         return
-    if not is_developer(app, message.from_user.id):
+    from ..services.owner_access import is_panel_owner
+
+    if (
+        not message.bot
+        or not is_panel_owner(app, message.from_user.id, message.bot.id)
+        or message.chat.id != message.from_user.id
+        or not app.owner_confirm.get((message.from_user.id, "session"))
+    ):
         await state.clear()
-        await app.tidy.transient(message.chat.id, texts.DEV_PANEL_ONLY_OWNER)
         return
     query = (message.text or "").strip()
     if not query or len(query) > 64:
@@ -748,14 +740,25 @@ async def ow_user_detail(cb: CallbackQuery, app: AppContext) -> None:
     await cb.answer()
 
 
-@router.message(
-    F.chat.type == "private",
-    F.text.func(lambda t: isinstance(t, str) and t.strip().lower() in {texts.OWNER_WORD, texts.OWNER_WORD_ALT}),
-)
-async def owner_word(message: Message, app: AppContext) -> None:
-    if message.from_user is None:
+async def audit_owner_group_changes(handler, event, data):
+    from ..services.owner_access import allowed
+
+    parts = (event.data or "").split(":")
+    if len(parts) < 3 or parts[1] not in {"t", "la", "lm", "lb", "lw", "rs", "tr", "jl"}:
+        return await handler(event, data)
+    app = data["app"]
+    if not await _authorized(event, app):
         return
-    if not is_developer(app, message.from_user.id):
-        await app.tidy.transient(message.chat.id, texts.DEV_PANEL_ONLY_OWNER)
+    try:
+        gid = int(parts[2])
+    except ValueError:
         return
-    await open_owner_hub(app, message.chat.id, message.from_user.id, message.from_user.full_name)
+    async with app.repo.owner.lock(gid):
+        creator = await allowed(app, gid, event.from_user.id, event.bot.id)
+        if not creator:
+            return
+        await app.repo.owner.audit(gid, event.from_user.id, creator, f"Действие панели · {parts[1]}")
+        return await handler(event, data)
+
+
+router.callback_query.middleware(audit_owner_group_changes)

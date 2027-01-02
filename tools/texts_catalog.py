@@ -312,6 +312,7 @@ async def run() -> str:
     engine = await create_engine(f"sqlite+aiosqlite:///{tmp / 'bot.db'}")
     repo = Repository(make_sessionmaker(engine))
     app = build_context(repo, AiogramGateway(bot, BOT_ID, "binaupbot"), dev_id=OWNER, owner_ids=frozenset({OWNER}))
+    app.panel_owner_id, app.panel_bot_id = OWNER, bot.id
     app.stars = StarPayments(repo, bot)
     app.help_url = "https://telegra.ph/Spravka-binaupbot-12-07"
     app.db_path = tmp / "bot.db"
@@ -404,7 +405,7 @@ async def run() -> str:
         c.out.append(quote(plain(body)) + "\n")
         if markup:
             c.out.append(quote("Кнопки: " + buttons(markup)) + "\n")
-    c.section("Разработчик")
+    c.section("Владелец Bina")
     await c.say("Закрытая панель", OWNER, "/a", chat=OWNER)
     c.section("Luna — покупка за Telegram Stars", "Luna покупается только в личке с ботом.")
     await c.press("Кнопка «Luna» в личном кабинете", USER, "luna:home", chat=USER)

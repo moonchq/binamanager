@@ -121,5 +121,36 @@ async def test_transfer(tmp_path, monkeypatch):
         assert [await repo.luna_balance(uid) for uid in (42, 43)] == [6, 15]
         assert await duels.stats(43) == (1, 0)
         assert await duels.stats(43, gid) == (1, 0)
+        from bot.models import OwnerBroadcast
+
+        await repo.owner.track_chat(42, gid, "Чат PostgreSQL", True)
+        assert (await repo.owner.chats(42, str(gid)))[0].title == "Чат PostgreSQL"
+        await repo.mark_started(42, "Анастасия", "owner_pg")
+        assert (await repo.owner.directory("@owner_pg"))[0].uid == 42
+        assert await repo.owner.luna(42, 4, 60, "pg-adjustment")
+        now += 60
+        await repo.owner.reverse_luna()
+        assert await repo.luna_balance(42) == 6
+        await repo.owner.add_broadcast(
+            OwnerBroadcast(
+                id="pg-broadcast",
+                owner_id=42,
+                bot_id=42,
+                audience="groups",
+                source_ids=[12],
+                buttons=[],
+                due_at=now,
+                repeat_seconds=0,
+                delete_seconds=0,
+                pin=False,
+                status="scheduled",
+                cycle=0,
+            )
+        )
+        pending = await repo.owner.next_broadcast(42, 42)
+        delivery = await repo.owner.claim_delivery(pending)
+        assert delivery.chat_id == gid
+        await repo.owner.delivery_result(delivery, "sent", [45], 0)
+        assert await repo.owner.complete_broadcast(pending) == {"sent": 1}
     finally:
         await engine.dispose()

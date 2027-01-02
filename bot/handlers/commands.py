@@ -49,6 +49,12 @@ async def normalize(handler, event: TelegramObject, data):
         or (not private and event.chat.type not in ("group", "supergroup"))
     ):
         return await handler(event, data)
+    if not private and event.text and text.lstrip().startswith(","):
+        from ..services.owner_access import is_panel_owner
+        from .owner_ops import delegated
+
+        if is_panel_owner(app, user.id, data["bot"].id):
+            return await delegated(event, app, data["bot"])
     match = commands.match(text, app.bot_username)
     if not match:
         if private:

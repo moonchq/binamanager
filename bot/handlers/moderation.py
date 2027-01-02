@@ -258,7 +258,7 @@ SELF_ACTIONS = frozenset({"unwarn", "promote", "demote", "trust", "untrust", "un
 
 # ---------- команды ----------
 @router.message(ModCommandFilter())
-async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None:
+async def moderation(message: Message, app: AppContext, cmd: ModCommand, *, delegated_rank: Rank | None = None) -> None:
     if message.from_user is None:
         return
     chat_id = message.chat.id
@@ -270,7 +270,7 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
             return
         raise SkipHandler()
     actor = message.from_user
-    rank = await app.ranks.of(chat_id, actor.id, fresh=True)
+    rank = delegated_rank if delegated_rank is not None else await app.ranks.of(chat_id, actor.id, fresh=True)
     action = cmd.action
 
     if cmd.hint:
@@ -301,7 +301,7 @@ async def moderation(message: Message, app: AppContext, cmd: ModCommand) -> None
         if rank == Rank.NONE:
             raise SkipHandler()
         return
-    if action in SELF_ACTIONS and rank < Rank.OWNER and is_developer(app, actor.id):
+    if action in SELF_ACTIONS and rank < Rank.OWNER and not app.panel_owner_id and is_developer(app, actor.id):
         # Владелец бота сам себе: снять варн, поменять ранг, доверие — без проверки ранга.
         own = await _resolve_target(app, message, cmd)
         if isinstance(own, tuple) and own[0] == actor.id:

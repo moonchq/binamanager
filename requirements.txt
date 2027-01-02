@@ -6,3 +6,6 @@ python-dotenv>=1.0
 uvloop>=0.21; sys_platform != "win32"
 asyncpg>=0.30,<1
 alembic>=1.15,<2
+
+# База часовых поясов для расписания рассылок.
+tzdata>=2024.1

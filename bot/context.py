@@ -51,6 +51,9 @@ class AppContext:
     mentions: MentionService = field(default=None)  # type: ignore[assignment]
     cipher: TokenCipher | None = None  # шифрование токенов персональных ботов
     stars: StarPayments | None = field(default=None, repr=False)
+    panel_owner_id: int = 0
+    panel_bot_id: int = 0
+    owner_confirm: TTLCache[tuple[str, tuple]] = field(default_factory=lambda: TTLCache(max_size=2000))
     main_bot_id: int | None = None  # ID основного бота (для изоляции групп)
     dev_id: int | None = None  # фиксированный ID разработчика (только основной бот)
     multibots: MultiBotManager | None = None  # services.multibots.MultiBotManager
