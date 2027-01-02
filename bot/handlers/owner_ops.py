@@ -583,6 +583,10 @@ async def _execute(app: AppContext, bot: Bot, uid: int, action: str, payload: tu
         row = await app.repo.get_personal_bot(bid) if bid > 0 else None
         if not row or not app.multibots:
             return "Персональный бот недоступен."
+        from ..services.bot_plans import EXPIRED, entitled
+
+        if action == "enable" and not entitled(row.subscription_until, app.repo.now()):
+            return EXPIRED
         await app.repo.update_personal_bot(bid, is_active=action == "enable")
         if action == "disable":
             await app.multibots.stop_by_id(bid)

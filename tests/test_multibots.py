@@ -1,4 +1,4 @@
-"""Мультиботы: оплата 310 Luna, повторные токены, возврат и изоляция групп."""
+"""Мультиботы: оплата подписок в Luna, повторные токены, возврат и изоляция групп."""
 
 from __future__ import annotations
 
@@ -8,7 +8,9 @@ import pytest
 
 from bot.handlers.common import owns_group
 from bot.models import Group
+from bot.repository import InsufficientFunds
 from bot.services import botmanager
+from bot.services.bot_plans import DAY
 from bot.services.botmanager import BOT_PRICE, BotInfo, create_personal_bot, delete_personal_bot, set_bot_active
 from bot.services.multibots import MultiBotManager
 from bot.services.secretbox import TokenCipher, token_hash
@@ -59,6 +61,43 @@ async def test_create_charges_once_and_stores_encrypted_token(env, fake_validate
     assert env.app.cipher.verify_fingerprint(TOKEN, bots[0].bot_token_hash)
     tx = await env.app.repo.list_bot_transactions(OWNER)
     assert tx and tx[0].status == "completed" and tx[0].amount == -BOT_PRICE
+
+
+async def test_subscription_renews_once_and_can_become_lifetime(env, fake_validate, secret_app, monkeypatch):
+    await _fund(env, amount=3000)
+    repo = env.app.repo
+    now = repo.now()
+    monkeypatch.setattr(repo, "now", lambda: now)
+    result = await create_personal_bot(env.app, OWNER, TOKEN, plan_code="m6")
+    assert result.ok
+    bot_id = result.bot_id
+    assert (await repo.get_personal_bot(bot_id)).subscription_until == now + 180 * DAY
+    assert await repo.renew_personal_bot(USER, bot_id, "y1", "wrong") is None
+    results = await asyncio.gather(*(repo.renew_personal_bot(OWNER, bot_id, "y1", "same") for _ in range(3)))
+    assert sum(row is not None for row in results) == 1
+    assert (await repo.get_personal_bot(bot_id)).subscription_until == now + 545 * DAY
+    assert await repo.luna_balance(OWNER) == 3000 - 449 - 799
+    renewed = await repo.renew_personal_bot(OWNER, bot_id, "life", "forever")
+    assert renewed.subscription_until is None
+    assert await repo.renew_personal_bot(OWNER, bot_id, "m1", "after-lifetime") is None
+    assert await repo.luna_balance(OWNER) == 253
+
+
+async def test_expired_bot_renewal_starts_from_now_and_checks_balance(env, fake_validate, secret_app, monkeypatch):
+    await _fund(env, amount=99)
+    repo = env.app.repo
+    initial = repo.now()
+    result = await create_personal_bot(env.app, OWNER, TOKEN, plan_code="m1")
+    bot_id = result.bot_id
+    now = initial + 31 * DAY
+    monkeypatch.setattr(repo, "now", lambda: now)
+    assert not (await set_bot_active(env.app, OWNER, bot_id, True))[0]
+    with pytest.raises(InsufficientFunds):
+        await repo.renew_personal_bot(OWNER, bot_id, "m1", "expired")
+    assert await repo.luna_balance(OWNER) == 0
+    await _fund(env, amount=99)
+    renewed = await repo.renew_personal_bot(OWNER, bot_id, "m1", "expired")
+    assert renewed.subscription_until == now + 30 * DAY
 
 
 async def test_same_token_is_not_charged_twice(env, fake_validate, secret_app):
@@ -259,7 +298,7 @@ async def test_change_token_validates_duplicates_main_and_rolls_back(env, fake_v
     # Владелец чужого бота не может менять токен.
     assert not (await botmanager.change_personal_bot_token(env.app, USER, bot_id, TOKEN))[0]
 
-    # Успешная замена: меняются шифртекст, отпечаток, username и Telegram ID.
+    # Новый токен должен принадлежать боту с той же подпиской.
     new_token = "555555555:NEW-secret-token-value_1234567890"
 
     async def with_new(value: str):
@@ -269,9 +308,18 @@ async def test_change_token_validates_duplicates_main_and_rolls_back(env, fake_v
 
     monkeypatch.setattr(botmanager, "validate_token", with_new)
     ok, msg = await botmanager.change_personal_bot_token(env.app, OWNER, bot_id, new_token)
+    assert not ok and "отдельную подписку" in msg
+
+    async def rotated(value: str):
+        if value == new_token:
+            return BotInfo(101, "first_bot_new", "First renamed"), ""
+        return await original_validate(value)
+
+    monkeypatch.setattr(botmanager, "validate_token", rotated)
+    ok, msg = await botmanager.change_personal_bot_token(env.app, OWNER, bot_id, new_token)
     assert ok and "заменён" in msg
     row = await env.app.repo.get_personal_bot(bot_id)
-    assert row.bot_username == "third_bot" and row.telegram_bot_id == 303
+    assert row.bot_username == "first_bot_new" and row.telegram_bot_id == 101
     assert env.app.cipher.decrypt(row.encrypted_token) == new_token
     assert row.bot_token_hash == env.app.cipher.fingerprint(new_token)
     assert new_token not in msg
@@ -287,7 +335,7 @@ async def test_failed_token_change_restores_old_secret(env, fake_validate, secre
 
     async def with_new(value: str):
         if value == new_token:
-            return BotInfo(303, "third_bot", "Third"), ""
+            return BotInfo(101, "first_bot_new", "First renamed"), ""
         return await original_validate(value)
 
     monkeypatch.setattr(botmanager, "validate_token", with_new)
@@ -345,12 +393,14 @@ async def _make_manager_row(env, secret_app, token=TOKEN):
     )
 
 
-async def test_manager_start_stop_double_start_and_restore(env, secret_app, monkeypatch):
+async def test_manager_start_stop_double_start_and_restore(env, secret_app, fake_validate, monkeypatch):
     from types import SimpleNamespace
 
     import bot.services.multibots as mb
 
-    row = await _make_manager_row(env, secret_app)
+    await _fund(env)
+    result = await create_personal_bot(env.app, OWNER, TOKEN)
+    row = await env.app.repo.get_personal_bot(result.bot_id)
     events: list[str] = []
     instances: list = []
 
@@ -442,8 +492,16 @@ async def test_manager_start_stop_double_start_and_restore(env, secret_app, monk
     )
     await restored.start_all()
     assert restored.running_ids() == [row.id] and len(instances) == 1
-    await restored.stop_all()
+    monkeypatch.setattr(env.app.repo, "now", lambda: row.subscription_until)
+    await restored.expire_subscriptions()
     assert restored.running_ids() == [] and instances[0].session.closed
+    assert (await env.app.repo.get_personal_bot(row.id)).is_active
+    assert not await restored.start_by_id(row.id)
+
+    await env.app.repo.renew_personal_bot(OWNER, row.id, "m1", "restart")
+    await restored.refresh_subscription(row.id)
+    assert restored.running_ids() == [row.id]
+    await restored.stop_all()
 
 
 async def test_manager_retries_transient_conflict_and_records_restart(env, secret_app, monkeypatch):

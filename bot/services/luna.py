@@ -18,7 +18,6 @@ DEFAULT_PACKS: tuple[tuple[int, int], ...] = (
 )
 MAX_PACK = 100_000
 CUSTOM_RATE = 2  # Luna за 1 Star
-BOT_PRICE = 310
 
 
 def parse_packs(raw: str | None) -> tuple[tuple[int, int], ...]:

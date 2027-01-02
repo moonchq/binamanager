@@ -1054,6 +1054,11 @@ def bot_retoken_confirm_kb(bot_id: int, nonce: str) -> InlineKeyboardMarkup:
 def bot_panel_kb(bot) -> InlineKeyboardMarkup:
     """Панель бота: 5 основных кнопок. Управление токеном — в «Настройках»."""
     bot_id = bot.id if hasattr(bot, "id") else int(bot)
+    plans = (
+        [[_btn("Продлить подписку", ce.CLOCK, callback_data=f"mb:plans:{bot_id}")]]
+        if getattr(bot, "subscription_until", None) is not None
+        else []
+    )
     return _kb(
         [
             [
@@ -1064,6 +1069,7 @@ def bot_panel_kb(bot) -> InlineKeyboardMarkup:
                 _btn("Статистика", ce.GAUGE, callback_data=f"mb:stat:{bot_id}"),
                 _btn("Журнал ошибок", ce.WARN, callback_data=f"mb:err:{bot_id}"),
             ],
+            *plans,
             [_btn("Назад", ce.BACK, callback_data="mb:home")],
         ]
     )

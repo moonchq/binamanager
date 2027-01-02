@@ -1,14 +1,4 @@
-"""Мультиботы: создание и управление персональными ботами.
-
-Поток создания: «Создать бота» → ссылка на @BotFather → отдельная кнопка
-«Добавить созданного бота» → токен (удаляется из чата) → getMe → подтверждение
-→ оплата 310 Luna → сохранение в зашифрованном виде → запуск.
-
-Панель владельца: список с поиском и пагинацией, статусы рантайма, персональная
-панель бота (настройки, профиль, статистика, журнал ошибок),
-смена токена, включение/выключение и удаление. Все действия ограничены owner_id;
-токены не пишутся в логи, сообщения и callback_data.
-"""
+"""Подключение и подписки персональных ботов через основной Bina."""
 
 from __future__ import annotations
 
@@ -19,16 +9,21 @@ import time
 
 from aiogram import F, Router
 from aiogram.exceptions import TelegramAPIError
-from aiogram.filters import Command, StateFilter
+from aiogram.filters import Command, Filter, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
+from sqlalchemy.exc import SQLAlchemyError
 
 from .. import keyboards as kb
 from .. import texts
 from ..context import AppContext
+from ..repository import InsufficientFunds
+from ..rich import esc
 from ..services import botmanager
+from ..services.bot_plans import PLANS, entitled
 from ..services.botmanager import BOT_PRICE, is_main_bot_token, validate_token
+from .common import is_main_bot
 
 log = logging.getLogger(__name__)
 router = Router(name="multibots")
@@ -49,9 +44,33 @@ def _private(cb: CallbackQuery) -> bool:
     return cb.message is not None and cb.message.chat.type == "private"
 
 
+def _main_link(app: AppContext):
+    if not app.main_bot_username:
+        return None
+    return kb.start_link(app.main_bot_username, "multibot", "Открыть основной Bina")
+
+
+async def _redirect(message: Message, app: AppContext, state: FSMContext) -> None:
+    await state.clear()
+    await app.gw.send_message(
+        message.chat.id,
+        "<h4>Мультиботы</h4><p>Подключайте ботов и отправляйте токены только в личке основного Bina.</p>",
+        _main_link(app),
+    )
+
+
 async def _authorized(cb: CallbackQuery, app: AppContext) -> bool:
     if not _private(cb):
         await cb.answer(texts.MB_PRIVATE_ONLY, show_alert=True)
+        return False
+    if not is_main_bot(app):
+        await _edit(
+            cb,
+            app,
+            "<h4>Мультиботы</h4><p>Управление подписками и токенами открывается в основном Bina.</p>",
+            _main_link(app),
+        )
+        await cb.answer()
         return False
     return True
 
@@ -129,6 +148,9 @@ async def _render_home(
 async def open_my_bots(message: Message, app: AppContext, state: FSMContext) -> None:
     if message.from_user is None:
         return
+    if not is_main_bot(app):
+        await _redirect(message, app, state)
+        return
     await state.clear()
     text, markup = await _home_data(app, message.from_user.id)
     await app.gw.send_message(message.chat.id, text, markup)
@@ -167,6 +189,9 @@ async def mb_search(cb: CallbackQuery, app: AppContext, state: FSMContext) -> No
 
 @router.message(StateFilter(BotFlow.search), F.chat.type == "private")
 async def mb_search_input(message: Message, app: AppContext, state: FSMContext) -> None:
+    if not is_main_bot(app):
+        await _redirect(message, app, state)
+        return
     if message.from_user is None:
         return
     text = (message.text or "").strip()
@@ -203,25 +228,74 @@ async def mb_new(cb: CallbackQuery, app: AppContext, state: FSMContext) -> None:
     await cb.answer()
 
 
+def _plan_menu(bot_id: int | None = None):
+    rows = [
+        [
+            kb._btn(
+                plan.title,
+                callback_data=(f"mb:plan:{plan.code}" if bot_id is None else f"mb:renew:{bot_id}:{plan.code}"),
+                style="success" if plan.code == "y1" else None,
+            )
+        ]
+        for plan in PLANS.values()
+    ]
+    rows.append([kb._btn("Назад", callback_data="mb:home" if bot_id is None else f"mb:b:{bot_id}")])
+    return kb._kb(rows)
+
+
+async def _show_plans(cb: CallbackQuery, app: AppContext, bot_id: int | None = None) -> None:
+    balance = await app.repo.luna_balance(cb.from_user.id)
+    await _edit(
+        cb,
+        app,
+        (
+            f"<h4>Подписка на одного бота</h4><p>Баланс · <b>{balance} Luna</b></p>"
+            "<p>Продление вручную. Бессрочный тариф действует, пока работает сервис.</p>"
+        ),
+        _plan_menu(bot_id),
+    )
+
+
 @router.callback_query(F.data == "mb:add")
 async def mb_add(cb: CallbackQuery, app: AppContext, state: FSMContext) -> None:
     if not await _authorized(cb, app):
         return
     await state.clear()
-    uid = cb.from_user.id
-    balance = await app.repo.luna_balance(uid)
-    if balance < BOT_PRICE:
-        await cb.answer(texts.mb_need_balance(BOT_PRICE, balance), show_alert=True)
+    await _show_plans(cb, app)
+    await cb.answer()
+
+
+@router.callback_query(F.data.regexp(r"^mb:plan:[a-z0-9]+$"))
+async def mb_plan(cb: CallbackQuery, app: AppContext, state: FSMContext) -> None:
+    if not await _authorized(cb, app):
         return
+    plan = PLANS.get((cb.data or "").rsplit(":", 1)[-1])
+    if not plan:
+        await cb.answer("Выберите доступный тариф.", show_alert=True)
+        return
+    balance = await app.repo.luna_balance(cb.from_user.id)
+    if balance < plan.price:
+        await cb.answer(texts.mb_need_balance(plan.price, balance), show_alert=True)
+        return
+    await state.clear()
+    await state.set_data({"plan_code": plan.code})
     await state.set_state(BotFlow.token)
-    await _edit(cb, app, texts.bot_token_wait(), kb.bot_cancel_kb("mb:home"))
+    await _edit(cb, app, f"<b>{plan.title}</b>\n" + texts.bot_token_wait(), kb.bot_cancel_kb("mb:add"))
     await cb.answer()
 
 
 @router.message(StateFilter(BotFlow.token), F.chat.type == "private")
 async def mb_token(message: Message, app: AppContext, state: FSMContext) -> None:
+    if not is_main_bot(app):
+        await _redirect(message, app, state)
+        return
     if message.from_user is None or message.chat.type != "private":
         await state.clear()
+        return
+    plan = PLANS.get((await state.get_data()).get("plan_code") or "")
+    if not plan:
+        await state.clear()
+        await app.gw.send_message(message.chat.id, "Выберите тариф заново.", kb.bot_cancel_kb("mb:add", "К тарифам"))
         return
     token = (message.text or "").strip()
     if token.startswith(("/", "!", ".")):
@@ -285,19 +359,22 @@ async def mb_token(message: Message, app: AppContext, state: FSMContext) -> None
     )
     app.tidy.junk(message.chat.id, status)
     await app.gw.send_message(
-        message.chat.id, texts.bot_confirm(info, BOT_PRICE, balance), kb.bot_confirm_kb(nonce, BOT_PRICE)
+        message.chat.id,
+        texts.bot_confirm(info, plan.price, balance, plan=plan.label),
+        kb.bot_confirm_kb(nonce, plan.price),
     )
 
 
 @router.callback_query(F.data.regexp(r"^mb:create(:|$)"))
 async def mb_create(cb: CallbackQuery, app: AppContext, state: FSMContext) -> None:
+    if not await _authorized(cb, app):
+        return
     if app.cipher is None:
         await cb.answer("Экран устарел. Откройте раздел заново.")
         return
-    if not await _authorized(cb, app):
-        return
     data = await state.get_data()
-    if not data.get("nonce") or cb.data != f"mb:create:{data['nonce']}":
+    plan = PLANS.get(data.get("plan_code") or "")
+    if not plan or not data.get("nonce") or cb.data != f"mb:create:{data['nonce']}":
         await cb.answer("Подтверждение устарело. Откройте последний экран.", show_alert=True)
         return
     if data.get("expires", 0) < time.monotonic():
@@ -311,12 +388,17 @@ async def mb_create(cb: CallbackQuery, app: AppContext, state: FSMContext) -> No
         await _render_home(cb, app, state, query="", page=0)
         return
     await cb.answer(texts.MB_CREATE_CHECKING)
-    result = await botmanager.create_personal_bot(app, cb.from_user.id, app.cipher.decrypt(token))
+    result = await botmanager.create_personal_bot(app, cb.from_user.id, app.cipher.decrypt(token), plan_code=plan.code)
     # Токен больше не нужен в состоянии.
     await state.clear()
     balance = await app.repo.luna_balance(cb.from_user.id)
     if result.ok and result.info is not None:
-        await _edit(cb, app, texts.bot_created(result.info, balance, BOT_PRICE), kb.bot_created_kb(result.bot_id))
+        await _edit(
+            cb,
+            app,
+            texts.bot_created(result.info, balance, plan.price, plan=plan.label),
+            kb.bot_created_kb(result.bot_id),
+        )
         return
     text = texts.bot_create_error(result.error, balance)
     if result.insufficient:
@@ -342,7 +424,7 @@ async def mb_bot(cb: CallbackQuery, app: AppContext, state: FSMContext) -> None:
     if bot is None:
         return
     groups = await app.repo.count_bot_groups(bot.id)
-    await _edit(cb, app, texts.bot_panel(bot, groups, BOT_PRICE), kb.bot_panel_kb(bot))
+    await _edit(cb, app, texts.bot_panel(bot, groups, BOT_PRICE, now=app.repo.now()), kb.bot_panel_kb(bot))
     await cb.answer()
 
 
@@ -379,7 +461,7 @@ async def mb_toggle(cb: CallbackQuery, app: AppContext, state: FSMContext) -> No
         await cb.answer(texts.MB_NOT_FOUND, show_alert=True)
         return
     groups = await app.repo.count_bot_groups(bot.id)
-    await _edit(cb, app, texts.bot_panel(bot, groups, BOT_PRICE), kb.bot_panel_kb(bot))
+    await _edit(cb, app, texts.bot_panel(bot, groups, BOT_PRICE, now=app.repo.now()), kb.bot_panel_kb(bot))
     await cb.answer(message, show_alert=not ok)
 
 
@@ -399,6 +481,9 @@ async def mb_retoken(cb: CallbackQuery, app: AppContext, state: FSMContext) -> N
 
 @router.message(StateFilter(BotFlow.retoken), F.chat.type == "private")
 async def mb_retoken_token(message: Message, app: AppContext, state: FSMContext) -> None:
+    if not is_main_bot(app):
+        await _redirect(message, app, state)
+        return
     data = await state.get_data()
     bot_id = data.get("retoken_bot_id")
     bot = await app.repo.get_personal_bot(bot_id) if bot_id is not None else None
@@ -414,7 +499,9 @@ async def mb_retoken_token(message: Message, app: AppContext, state: FSMContext)
     if token.startswith(("/", "!", ".")):
         await state.clear()
         groups = await app.repo.count_bot_groups(bot.id)
-        await app.gw.send_message(message.chat.id, texts.bot_panel(bot, groups, BOT_PRICE), kb.bot_panel_kb(bot))
+        await app.gw.send_message(
+            message.chat.id, texts.bot_panel(bot, groups, BOT_PRICE, now=app.repo.now()), kb.bot_panel_kb(bot)
+        )
         return
     try:
         removed = await app.gw.delete_message(message.chat.id, message.message_id)
@@ -458,6 +545,14 @@ async def mb_retoken_token(message: Message, app: AppContext, state: FSMContext)
             kb.bot_cancel_kb(f"mb:set:{bot.id}", "Назад"),
         )
         return
+    if info.id != bot.telegram_bot_id:
+        app.tidy.junk(message.chat.id, status)
+        await app.gw.send_message(
+            message.chat.id,
+            texts.bot_token_invalid(texts.TOKEN_WRONG_BOT),
+            kb.bot_cancel_kb(f"mb:set:{bot.id}", "Назад"),
+        )
+        return
     app.tidy.junk(message.chat.id, status)
     await state.set_state(BotFlow.retoken_confirm)
     nonce = secrets.token_urlsafe(9)
@@ -472,17 +567,17 @@ async def mb_retoken_token(message: Message, app: AppContext, state: FSMContext)
     )
     await app.gw.send_message(
         message.chat.id,
-        texts.bot_retoken_confirm(bot, info, bool(bot.is_active)),
+        texts.bot_retoken_confirm(bot, info, bot.is_active and entitled(bot.subscription_until, app.repo.now())),
         kb.bot_retoken_confirm_kb(bot.id, nonce),
     )
 
 
 @router.callback_query(F.data.startswith("mb:rtc:"))
 async def mb_retoken_confirm(cb: CallbackQuery, app: AppContext, state: FSMContext) -> None:
+    if not await _authorized(cb, app):
+        return
     if app.cipher is None:
         await cb.answer("Экран устарел. Откройте раздел заново.")
-        return
-    if not await _authorized(cb, app):
         return
     current = await state.get_state()
     data = await state.get_data()
@@ -507,7 +602,7 @@ async def mb_retoken_confirm(cb: CallbackQuery, app: AppContext, state: FSMConte
         return
     if ok:
         groups = await app.repo.count_bot_groups(bot.id)
-        await _edit(cb, app, texts.bot_panel(bot, groups, BOT_PRICE), kb.bot_panel_kb(bot))
+        await _edit(cb, app, texts.bot_panel(bot, groups, BOT_PRICE, now=app.repo.now()), kb.bot_panel_kb(bot))
         await cb.answer(message)
     else:
         await _edit(cb, app, texts.error(message) + "\n\n" + texts.bot_settings_view(bot), kb.bot_settings_kb(bot))
@@ -601,3 +696,92 @@ async def mb_delete(cb: CallbackQuery, app: AppContext, state: FSMContext) -> No
     text, markup = await _home_data(app, cb.from_user.id, query="", page=0)
     await _edit(cb, app, texts.bot_deleted(username) + "\n\n" + text, markup)
     await cb.answer(texts.MB_DELETED)
+
+
+class PersonalToken(Filter):
+    async def __call__(self, message: Message, app: AppContext) -> bool:
+        return not is_main_bot(app) and bool(_TOKENISH.fullmatch((message.text or "").strip()))
+
+
+@router.message(F.chat.type == "private", PersonalToken())
+async def personal_token(message: Message, app: AppContext, state: FSMContext) -> None:
+    try:
+        removed = await app.gw.delete_message(message.chat.id, message.message_id)
+    except (TelegramAPIError, OSError):
+        removed = False
+    if not removed:
+        await app.gw.send_message(message.chat.id, "Удалите сообщение с токеном из этого чата.")
+    await _redirect(message, app, state)
+
+
+@router.callback_query(F.data.regexp(r"^mb:plans:[0-9]{1,10}$"))
+async def mb_renew_plans(cb: CallbackQuery, app: AppContext) -> None:
+    if not await _authorized(cb, app) or (bot := await _owned_bot(cb, app)) is None:
+        return
+    if bot.subscription_until is None:
+        await cb.answer("У бота бессрочная подписка.", show_alert=True)
+        return
+    await _show_plans(cb, app, bot.id)
+    await cb.answer()
+
+
+@router.callback_query(F.data.regexp(r"^mb:renew:[0-9]{1,10}:[a-z0-9]+$"))
+async def mb_renew_quote(cb: CallbackQuery, app: AppContext) -> None:
+    if not await _authorized(cb, app) or (bot := await _owned_bot(cb, app)) is None:
+        return
+    plan = PLANS.get((cb.data or "").rsplit(":", 1)[-1])
+    if not plan or bot.subscription_until is None:
+        await cb.answer("Продление недоступно.", show_alert=True)
+        return
+    balance = await app.repo.luna_balance(cb.from_user.id)
+    if balance < plan.price:
+        await cb.answer(texts.mb_need_balance(plan.price, balance), show_alert=True)
+        return
+    nonce = secrets.token_urlsafe(9)
+    app.confirmations.set(("bot_subscription", cb.from_user.id, bot.id, nonce), plan.code, 300)
+    await _edit(
+        cb,
+        app,
+        f"<h4>Продлить @{esc(bot.bot_username)}?</h4><p>{plan.title}</p>"
+        f"<p>После оплаты · {balance - plan.price} Luna</p>",
+        kb._kb(
+            [
+                [kb._btn("Подтвердить оплату", callback_data=f"mb:renewpay:{bot.id}:{nonce}", style="success")],
+                [kb._btn("Назад", callback_data=f"mb:plans:{bot.id}")],
+            ]
+        ),
+    )
+    await cb.answer()
+
+
+@router.callback_query(F.data.regexp(r"^mb:renewpay:[0-9]{1,10}:[A-Za-z0-9_-]{12}$"))
+async def mb_renew_pay(cb: CallbackQuery, app: AppContext) -> None:
+    if not await _authorized(cb, app) or (bot := await _owned_bot(cb, app)) is None:
+        return
+    nonce = (cb.data or "").rsplit(":", 1)[-1]
+    key = ("bot_subscription", cb.from_user.id, bot.id, nonce)
+    code = app.confirmations.get(key)
+    if not code or not app.confirmations.consume(key, code):
+        await cb.answer("Подтверждение уже использовано или истекло.", show_alert=True)
+        return
+    try:
+        updated = await app.repo.renew_personal_bot(cb.from_user.id, bot.id, code, nonce)
+    except InsufficientFunds:
+        await cb.answer("Недостаточно Luna.", show_alert=True)
+        return
+    except SQLAlchemyError as exc:
+        log.warning("event=multibot_subscription_failed error_code=%s", type(exc).__name__)
+        await cb.answer("Не удалось проверить оплату. Посмотрите срок в карточке бота.", show_alert=True)
+        return
+    if not updated:
+        await cb.answer("Подписка уже бессрочная или операция уже выполнена.", show_alert=True)
+        return
+    await cb.answer("Подписка обновлена.")
+    if app.multibots:
+        try:
+            await app.multibots.refresh_subscription(bot.id)
+        except (SQLAlchemyError, TelegramAPIError, OSError) as exc:
+            log.warning("event=multibot_subscription_restart_failed error_code=%s", type(exc).__name__)
+    fresh = await app.repo.get_personal_bot(bot.id) or updated
+    groups = await app.repo.count_bot_groups(bot.id)
+    await _edit(cb, app, texts.bot_panel(fresh, groups, BOT_PRICE, now=app.repo.now()), kb.bot_panel_kb(fresh))

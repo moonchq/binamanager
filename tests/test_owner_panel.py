@@ -129,6 +129,9 @@ async def test_multibot_ui_creates_paid_bot(world, monkeypatch):
 
     await feed(_cb("mb:new"))
     await feed(_cb("mb:add"))
+    tariffs = session.of(EditMessageText)[-1]
+    assert "Выгодно" in tariffs.reply_markup.inline_keyboard[3][0].text
+    await feed(_cb("mb:plan:m3"))
     await feed(message(USER, USER, token))
     assert any(m.chat_id == USER for m in session.of(SendRichMessage))
     confirm = session.of(SendRichMessage)[-1].reply_markup.inline_keyboard[0][0].callback_data
@@ -139,10 +142,19 @@ async def test_multibot_ui_creates_paid_bot(world, monkeypatch):
 
     bots = await app.repo.list_personal_bots(USER)
     assert len(bots) == 1 and bots[0].bot_username == "ui_bot"
-    assert await app.repo.luna_balance(USER) == 500 - botmanager.BOT_PRICE
+    assert bots[0].subscription_until == bots[0].created_at + 90 * 86400
+    assert await app.repo.luna_balance(USER) == 251
+    bot_id = bots[0].id
+    await feed(_cb(f"mb:plans:{bot_id}"))
+    await feed(_cb(f"mb:renew:{bot_id}:m1"))
+    confirm_renewal = session.of(EditMessageText)[-1].reply_markup.inline_keyboard[0][0].callback_data
+    await feed(_cb(confirm_renewal))
+    await feed(_cb(confirm_renewal))
+    assert await app.repo.luna_balance(USER) == 152
+    assert (await app.repo.get_personal_bot(bot_id)).subscription_until == bots[0].created_at + 120 * 86400
 
 
-async def test_main_creator_gets_panel_in_personal_bot(world):
+async def test_personal_bot_redirects_multibot_and_rejects_tokens(world, monkeypatch):
     """Панель разработчика нельзя открыть из контекста персонального бота."""
     session, app, feed, message = world
     app.dev_id = USER  # совпадает с DEV_ID, но контекст персонального бота
@@ -157,10 +169,21 @@ async def test_main_creator_gets_panel_in_personal_bot(world):
     # Каждый callback разработчика также закрыт вне основного бота.
     await feed(_cb("ow:home"))
     assert session.of(EditMessageText) == []
-    await feed(_cb("mb:home"))
-    # Мультиботы — пользовательский раздел и открывает только собственные записи.
-    assert session.of(EditMessageText)
-    assert "Мультиботы" in session.of(EditMessageText)[-1].rich_message.html
+    app.main_bot_username = "BinaUpbot"
+
+    async def unexpected_validation(token):
+        raise AssertionError("Personal bot must not validate tokens")
+
+    monkeypatch.setattr(multibot_handler, "validate_token", unexpected_validation)
+    for action in ("mb:home", "mb:add", "mb:plan:m1", "mb:create:fake"):
+        await feed(_cb(action))
+        view = session.of(EditMessageText)[-1]
+        assert "Мультиботы" in view.rich_message.html
+        assert view.reply_markup.inline_keyboard[0][0].url == "https://t.me/BinaUpbot?start=multibot"
+
+    await feed(message(USER, USER, "123456789:AAH-ui-test-token-value_1234567890"))
+    assert session.of(SendRichMessage)[-1].reply_markup.inline_keyboard[0][0].url.endswith("?start=multibot")
+    assert await app.repo.list_personal_bots(USER) == []
 
 
 async def test_personal_bot_buyer_has_no_creator_panel(world):

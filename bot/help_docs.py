@@ -13,7 +13,7 @@ from functools import lru_cache
 
 from .commands import PUBLIC, find
 from .services.ads import normalize
-from .services.luna import BOT_PRICE
+from .services.bot_plans import BASE_PLAN
 from .services.moderation import ALIASES
 
 
@@ -715,7 +715,7 @@ SECTIONS: tuple[Section, ...] = (
                 "подтверждение. Токен не попадает в журналы и хранится в зашифрованном виде."
             ),
             (
-                f"Стоимость создания — <b>{BOT_PRICE} Luna</b>, списывается один раз после подтверждения. "
+                f"Подписка на одного бота — от <b>{BASE_PLAN.price} Luna</b> за 30 дней. "
                 "Luna пополняются в разделе <b>Купить Luna</b> за Telegram Stars."
             ),
             (
@@ -756,7 +756,7 @@ SECTIONS: tuple[Section, ...] = (
             "История показывает покупки и списания. Повторный платёж с тем же чеком не зачисляется дважды.",
             "Luna нельзя вывести или обменять на деньги. Баланс виден в профиле <code>/me</code>.",
             (
-                f"Цена создания персонального бота — <b>{BOT_PRICE} Luna</b>. Списание происходит только после "
+                f"Подписка на персонального бота — от <b>{BASE_PLAN.price} Luna</b> за 30 дней. Оплата после "
                 "проверки токена и подтверждения."
             ),
         ),
@@ -814,7 +814,7 @@ SECTIONS += (
                 "Проверьте доступ бота к каждому ресурсу. Журнал подключается в тех же настройках."
             ),
             (
-                "Для персонального бота получите токен через /newbot у @BotFather и откройте /multibot. "
+                "Для персонального бота получите токен через /newbot у @BotFather и откройте /multibot в основном Bina. "
                 "Недействительный токен замените через BotFather."
             ),
             (

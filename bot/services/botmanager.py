@@ -1,4 +1,4 @@
-"""Бизнес-логика персональных ботов: проверка токена, оплата 310 Luna,
+"""Бизнес-логика персональных ботов: проверка токена, оплата подписки,
 регистрация, безопасное хранение и возврат средств при сбое.
 
 Токен никогда не пишется в логи. Дубли ищутся по ключевому HMAC-SHA256
@@ -19,7 +19,9 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from .. import texts
 from ..repository import InsufficientFunds
-from .luna import BOT_PRICE
+from .bot_plans import BASE_PLAN, EXPIRED, PLANS, entitled
+
+BOT_PRICE = BASE_PLAN.price
 
 log = logging.getLogger(__name__)
 
@@ -90,8 +92,17 @@ async def create_personal_bot(
     owner_id: int,
     token: str,
     description: str | None = None,
+    *,
+    plan_code: str = BASE_PLAN.code,
 ) -> CreateResult:
     result = CreateResult()
+    if getattr(app, "main_bot_id", None) is not None and app.gw.bot_id != app.main_bot_id:
+        result.error = "Подключить бота можно только в основном Bina."
+        return result
+    plan = PLANS.get(plan_code)
+    if plan is None:
+        result.error = "Выберите тариф заново."
+        return result
     if app.cipher is None:
         result.error = texts.CIPHER_NOT_SET
         return result
@@ -128,15 +139,15 @@ async def create_personal_bot(
         return result
 
     balance = await app.repo.luna_balance(owner_id)
-    if balance < BOT_PRICE:
+    if balance < plan.price:
         result.insufficient = True
-        result.error = texts.bot_need_balance(BOT_PRICE, balance)
+        result.error = texts.bot_need_balance(plan.price, balance)
         return result
 
     try:
         tx = await app.repo.create_bot_transaction(
             owner_id,
-            -BOT_PRICE,
+            -plan.price,
             "bot_creation",
             external_id=external_id,
             status="pending",
@@ -157,12 +168,13 @@ async def create_personal_bot(
             telegram_bot_id=info.id,
             description=description,
             purchase_id=tx.id,
-            reason=texts.bot_created_charge(info.username),
+            reason=f"Подписка @{info.username} · {plan.label}",
+            plan_code=plan.code,
         )
     except InsufficientFunds:
         await app.repo.update_bot_transaction(tx.id, status="failed")
         result.insufficient = True
-        result.error = texts.bot_need_balance(BOT_PRICE, await app.repo.luna_balance(owner_id))
+        result.error = texts.bot_need_balance(plan.price, await app.repo.luna_balance(owner_id))
         return result
     except (SQLAlchemyError, RuntimeError, ValueError, OSError) as exc:
         # Баланс, регистрация и проводка откатываются вместе. Не начислять компенсацию повторно.
@@ -184,7 +196,7 @@ async def create_personal_bot(
             await _notify(app, owner_id, texts.bot_created_not_started(info.username))
     result.ok = True
     result.bot_id = bot.id
-    log.info("Создан персональный бот %s (@%s) для %s за %s Luna", bot.id, info.username, owner_id, BOT_PRICE)
+    log.info("Создан персональный бот %s (@%s) для %s за %s Luna", bot.id, info.username, owner_id, plan.price)
     return result
 
 
@@ -224,6 +236,8 @@ async def set_bot_active(app, owner_id: int, bot_id: int, active: bool) -> tuple
         else:
             await app.repo.set_bot_runtime(bot_id, "stopped", stopped=True)
         return True, texts.BOT_DISABLED
+    if not entitled(bot.subscription_until, app.repo.now()):
+        return False, EXPIRED
     await app.repo.update_personal_bot(bot_id, is_active=True)
     if app.multibots is not None:
         try:
@@ -264,9 +278,12 @@ async def change_personal_bot_token(app, owner_id: int, bot_id: int, new_token: 
     by_tg = await app.repo.get_personal_bot_by_telegram_id(info.id)
     if by_tg is not None and by_tg.id != bot_id:
         return False, texts.BOT_EXISTS_IN_BINA
+    if info.id != bot.telegram_bot_id:
+        return False, texts.TOKEN_WRONG_BOT
     if duplicate is not None and duplicate.id == bot_id and bot.bot_token_hash == digest:
         return False, texts.TOKEN_ALREADY_SET
 
+    running_allowed = bot.is_active and entitled(bot.subscription_until, app.repo.now())
     old = {
         "bot_token_hash": bot.bot_token_hash,
         "encrypted_token": bot.encrypted_token,
@@ -292,7 +309,7 @@ async def change_personal_bot_token(app, owner_id: int, bot_id: int, new_token: 
             last_error=None,
         )
         started = True
-        if bot.is_active and app.multibots is not None:
+        if running_allowed and app.multibots is not None:
             started = await app.multibots.start_by_id(bot_id)
         if not started:
             raise RuntimeError("не удалось запустить бота с новым токеном")
@@ -301,13 +318,13 @@ async def change_personal_bot_token(app, owner_id: int, bot_id: int, new_token: 
         # Возвращаем прежние данные, чтобы бот не остался с нерабочим токеном.
         try:
             await app.repo.update_personal_bot(bot_id, **old)
-            if bot.is_active and app.multibots is not None:
+            if running_allowed and app.multibots is not None:
                 await app.multibots.start_by_id(bot_id)
         except Exception as exc:  # noqa: BLE001
             log.warning("event=secondary_operation_failed error_code=%s", type(exc).__name__)
         return False, texts.TOKEN_APPLY_FAILED
     log.info("Токен персонального бота %s заменён владельцем %s", bot_id, owner_id)
-    if bot.is_active:
+    if running_allowed:
         return True, texts.TOKEN_REPLACED_RUNNING
     return True, texts.TOKEN_REPLACED_STOPPED
 

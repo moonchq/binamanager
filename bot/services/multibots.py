@@ -44,9 +44,11 @@ from aiogram.exceptions import (
     TelegramUnauthorizedError,
 )
 from aiogram.methods import GetUpdates
+from sqlalchemy.exc import SQLAlchemyError
 
 from .. import texts
 from ..telegram_gateway import AiogramGateway, RateLimitMiddleware
+from .bot_plans import EXPIRED, entitled
 
 log = logging.getLogger(__name__)
 
@@ -152,7 +154,7 @@ class MultiBotManager:
 
     def by_telegram_id(self, telegram_id: int) -> Bot | None:
         for entry in self._running.values():
-            if not entry.task.done() and entry.bot.id == telegram_id:
+            if not entry.task.done() and entry.bot.id == telegram_id and self._entitled(entry):
                 return entry.bot
         return None
 
@@ -162,6 +164,47 @@ class MultiBotManager:
     def is_running(self, bot_id: int) -> bool:
         entry = self._running.get(bot_id)
         return entry is not None and not entry.task.done()
+
+    def _entitled(self, entry: RunningBot) -> bool:
+        until = getattr(entry.app, "personal_subscription_until", None)
+        return until is None or entitled(until, self.repo.now())
+
+    async def refresh_subscription(self, bot_id: int) -> None:
+        async with self._lock:
+            row = await self.repo.get_personal_bot(bot_id)
+            active = bool(row and row.is_active and entitled(row.subscription_until, self.repo.now()))
+            existing = self._running.get(bot_id)
+            if row and existing and not existing.task.done():
+                if existing.app is not None:
+                    existing.app.personal_subscription_until = row.subscription_until
+                if active:
+                    return
+        if active:
+            await self.start_by_id(bot_id)
+
+    async def expire_subscriptions(self) -> None:
+        for bot_id, entry in tuple(self._running.items()):
+            if self._entitled(entry):
+                continue
+            async with self._lock:
+                if self._running.get(bot_id) is not entry:
+                    continue
+                row = await self.repo.get_personal_bot(bot_id)
+                if row and entitled(row.subscription_until, self.repo.now()):
+                    if entry.app is not None:
+                        entry.app.personal_subscription_until = row.subscription_until
+                    continue
+                await self._stop_locked(bot_id)
+            if row:
+                await self._notify(row.owner_id, f"@{row.bot_username}: {EXPIRED}")
+
+    async def watch_subscriptions(self) -> None:
+        while True:
+            try:
+                await self.expire_subscriptions()
+            except (SQLAlchemyError, TelegramAPIError, OSError) as exc:
+                log.warning("event=multibot_expiry_failed error_code=%s", type(exc).__name__)
+            await asyncio.sleep(10)
 
     async def start_all(self) -> None:
         bots = [b for b in await self.repo.list_all_active_personal_bots()]
@@ -175,6 +218,9 @@ class MultiBotManager:
 
     async def start_by_id(self, bot_id: int) -> bool:
         async with self._lock:
+            row = await self.repo.get_personal_bot(bot_id)
+            if row is None or not row.is_active or not entitled(row.subscription_until, self.repo.now()):
+                return False
             existing = self._running.get(bot_id)
             if existing is not None:
                 if not existing.task.done():
@@ -183,9 +229,6 @@ class MultiBotManager:
                 self._running.pop(bot_id, None)
                 await self._close(existing.bot, existing.app)
 
-            row = await self.repo.get_personal_bot(bot_id)
-            if row is None or not row.is_active:
-                return False
             if self.main_bot_id is not None and row.telegram_bot_id == self.main_bot_id:
                 await self._record_error(
                     bot_id,
@@ -294,6 +337,7 @@ class MultiBotManager:
                 app.main_bot_id = self.main_bot_id
                 app.multibots = self
                 app.cipher = self.cipher
+                app.personal_subscription_until = row.subscription_until
             try:
                 dp: Dispatcher = self._dispatcher_factory()
                 allowed = dp.resolve_used_update_types() if dp is not None else []
@@ -326,7 +370,10 @@ class MultiBotManager:
 
     async def stop_by_id(self, bot_id: int) -> None:
         async with self._lock:
-            running = self._running.pop(bot_id, None)
+            await self._stop_locked(bot_id)
+
+    async def _stop_locked(self, bot_id: int) -> None:
+        running = self._running.pop(bot_id, None)
         if running is None:
             return
         was_done = running.task.done()

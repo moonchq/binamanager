@@ -1038,6 +1038,7 @@ def me_help(bot_username: str) -> str:
 
 # ---------- Luna ----------
 LUNA_LABEL = {
+    "bot_subscription": "Подписка мультибота",
     "owner_adjustment": "Операция владельца",
     "duel_stake": "Ставка в дуэли",
     "duel_win": "Приз в дуэли",
@@ -1880,6 +1881,7 @@ BOT_ENABLED = "Бот включён."
 TOKEN_MAIN_RETOKEN = "Это токен основного бота Bina."
 TOKEN_ALREADY_SET = "Этот токен уже установлен у бота."
 TOKEN_APPLY_FAILED = "Не удалось применить новый токен. Оставлен прежний токен."
+TOKEN_WRONG_BOT = "Пришлите новый токен этого же бота. Для другого бота оформите отдельную подписку."
 TOKEN_REPLACED_RUNNING = "Токен заменён. Бот перезапущен с новым токеном."
 TOKEN_REPLACED_STOPPED = "Токен заменён. Бот остаётся выключенным."
 BOT_NOT_FOUND = "Бот не найден."
@@ -2091,7 +2093,7 @@ def my_bots(
         return (
             f"<h3>{ce.SHIELD} Мультиботы</h3>"
             f"<p>Пока нет персональных ботов.</p>"
-            f"<p>Создание одного бота стоит <b>{price} Luna</b>. Баланс: <b>{balance}</b>.</p>"
+            f"<p>Подписка на одного бота · от <b>{price} Luna</b> за 30 дней. Баланс: <b>{balance}</b>.</p>"
             "<p>Нажмите «Создать бота» — откроется @BotFather. Готовый токен "
             "добавьте кнопкой «Добавить бота».</p>"
             "<footer>Бот получит свой токен, группы и отдельную панель управления.</footer>"
@@ -2100,7 +2102,7 @@ def my_bots(
         return (
             f"<h3>{ce.SHIELD} Мультиботы</h3>"
             f"<p>По запросу «{esc(query or '')}» ботов не найдено.</p>"
-            f"<p>Баланс: <b>{balance}</b> · создание нового бота: <b>{price} Luna</b>.</p>"
+            f"<p>Баланс: <b>{balance}</b> · подписка от <b>{price} Luna</b> за 30 дней.</p>"
             "<footer>Измените запрос или сбросьте поиск кнопкой «Сбросить поиск».</footer>"
         )
     items = "".join(
@@ -2114,7 +2116,7 @@ def my_bots(
     page_line = f"<p>Страница {page + 1} из {max(1, pages)}.</p>" if pages > 1 else ""
     return (
         f"<h3>{ce.SHIELD} Мультиботы</h3>"
-        f"<p>Баланс: <b>{balance}</b> · создание нового бота: <b>{price} Luna</b>.</p>"
+        f"<p>Баланс: <b>{balance}</b> · подписка от <b>{price} Luna</b> за 30 дней.</p>"
         f"{filter_line}{page_line}"
         f"<ul>{items}</ul>"
         "<footer>Нажмите @username, чтобы открыть панель бота.</footer>"
@@ -2171,7 +2173,7 @@ def bot_create_instruction(price: int, balance: int) -> str:
         "<li>Вернитесь сюда и нажмите «Добавить созданного бота».</li>"
         "<li>Пришлите токен — я проверю его и покажу стоимость.</li>"
         "</ol>"
-        f"<p>Стоимость: <b>{price} Luna</b>. Баланс: <b>{balance}</b>. "
+        f"<p>Подписка от <b>{price} Luna</b> за 30 дней. Баланс: <b>{balance}</b>. "
         "Списание произойдёт только после проверки и подтверждения.</p>"
         "<footer>Токен хранится в зашифрованном виде и больше никому не показывается.</footer>"
     )
@@ -2185,7 +2187,7 @@ def bot_token_invalid(error: str) -> str:
     return f"{ce.WARN} {esc(error)}\nПришлите другой токен или нажмите «Отмена»."
 
 
-def bot_confirm(info, price: int, balance: int, description: str | None = None) -> str:
+def bot_confirm(info, price: int, balance: int, description: str | None = None, *, plan: str = "30 дней") -> str:
     desc = f"<p>Описание: {esc(description)}</p>" if description else ""
     return (
         f"<h3>{ce.BADGE} Подтверждение · 3/3</h3>"
@@ -2193,18 +2195,19 @@ def bot_confirm(info, price: int, balance: int, description: str | None = None) 
         f"<tr><td>Бот</td><td><b>@{esc(info.username)}</b></td></tr>"
         f"<tr><td>Имя</td><td>{esc(info.name)}</td></tr>"
         f"<tr><td>ID</td><td><code>{info.id}</code></td></tr>"
+        f"<tr><td>Тариф</td><td>{esc(plan)}</td></tr>"
         f"<tr><td>Стоимость</td><td><b>{price} Luna</b></td></tr>"
         f"<tr><td>Баланс</td><td>{balance}</td></tr>"
         "</table>"
         f"{desc}<p>После оплаты — {balance - price} Luna.</p>"
-        "<footer>Подтвердите создание — Luna спишутся один раз.</footer>"
+        "<footer>Подтвердите подключение — оплата за выбранный срок.</footer>"
     )
 
 
-def bot_created(info, balance: int, price: int) -> str:
+def bot_created(info, balance: int, price: int, *, plan: str = "1 месяц") -> str:
     return (
         f"<h3>{ce.BADGE} Бот создан</h3>"
-        f"<p><b>@{esc(info.username)}</b> добавлен в Bina. Списано {price} Luna, баланс: <b>{balance}</b>.</p>"
+        f"<p><b>@{esc(info.username)}</b> добавлен в Bina. Подписка · {esc(plan)}. Списано {price} Luna, баланс: <b>{balance}</b>.</p>"
         "<footer>Добавьте бота в группу кнопкой ниже и настройте его в разделе «Мультибот».</footer>"
     )
 
@@ -2213,8 +2216,17 @@ def bot_create_error(error: str, balance: int) -> str:
     return f"{ce.WARN} {esc(error)}\nБаланс: <b>{balance}</b>."
 
 
-def bot_panel(bot, groups: int, price: int) -> str:
-    status = f"{ce.BADGE if bot.is_active else ce.STOP} {runtime_label(bot)}"
+def bot_panel(bot, groups: int, price: int, *, now: int | None = None) -> str:
+    until = getattr(bot, "subscription_until", None)
+    if until is None:
+        plan = "Бессрочно · пока работает сервис"
+    else:
+        expires = datetime.fromtimestamp(until, UTC).strftime("%d.%m.%Y %H:%M UTC")
+        plan = f"Истекла {expires}" if now is not None and until <= now else f"До {expires}"
+    if until is not None and now is not None and until <= now:
+        status = f"{ce.STOP} Остановлен по подписке"
+    else:
+        status = f"{ce.BADGE if bot.is_active else ce.STOP} {runtime_label(bot)}"
     desc = f"<tr><td>Описание</td><td>{esc(bot.description)}</td></tr>" if bot.description else ""
     err = (
         f"<p>{ce.WARN} Последняя ошибка: <code>{esc((bot.last_error or '')[:300])}</code></p>"
@@ -2226,6 +2238,7 @@ def bot_panel(bot, groups: int, price: int) -> str:
         "<table bordered compact>"
         f"<tr><td>Имя</td><td>{esc(bot.bot_name)}</td></tr>"
         f"<tr><td>Состояние</td><td>{status}</td></tr>"
+        f"<tr><td>Подписка</td><td>{plan}</td></tr>"
         f"<tr><td>Групп</td><td>{groups}</td></tr>"
         f"<tr><td>Запусков после сбоев</td><td>{getattr(bot, 'restart_count', 0) or 0}</td></tr>"
         f"{desc}"
@@ -2239,7 +2252,7 @@ def bot_delete_ask(bot) -> str:
     return (
         f"<h4>{ce.TRASH} Удалить бота @{esc(bot.bot_username)}?</h4>"
         "<p>Бот будет остановлен и удалён из Bina. Его группы перестанут защищаться. "
-        "Luna за создание не возвращаются.</p>"
+        "Оплаченная подписка этого бота не переносится.</p>"
     )
 
 
@@ -2291,8 +2304,8 @@ def bot_token_wait() -> str:
 def bot_retoken_wait(bot) -> str:
     return (
         f"<h3>{ce.CLOCK} Смена токена @{esc(bot.bot_username)}</h3>"
-        "<p>Пришлите новый токен от @BotFather. Текущий бот будет остановлен, "
-        "новый токен проверен через <code>getMe</code> и сохранён только после подтверждения.</p>"
+        "<p>Пришлите новый токен этого бота от @BotFather. Токен будет "
+        "проверен через Telegram и сохранён после подтверждения.</p>"
         "<footer>Сообщение с токеном будет удалено автоматически.</footer>"
     )
 
@@ -2302,7 +2315,7 @@ def bot_retoken_confirm(bot, info, active: bool) -> str:
     return (
         f"<h4>{ce.BADGE} Новый токен для @{esc(bot.bot_username)}</h4>"
         "<table bordered compact>"
-        f"<tr><td>Новый бот</td><td><b>@{esc(info.username)}</b></td></tr>"
+        f"<tr><td>Бот</td><td><b>@{esc(info.username)}</b></td></tr>"
         f"<tr><td>Имя</td><td>{esc(info.name)}</td></tr>"
         f"<tr><td>ID</td><td><code>{info.id}</code></td></tr>"
         "</table>"
@@ -2392,9 +2405,9 @@ def economy_view(balance: int, price: int, txs) -> str:
         f"<h3>{ce.BADGE} Экономика и Luna</h3>"
         "<table bordered compact>"
         f"<tr><td>Баланс</td><td><b>{balance}</b></td></tr>"
-        f"<tr><td>Создание бота</td><td><b>{price} Luna</b></td></tr>"
+        f"<tr><td>Подписка на бота</td><td>от <b>{price} Luna</b> за 30 дней</td></tr>"
         "</table>"
-        f"<h4>История создания ботов</h4>"
+        f"<h4>История подписок на ботов</h4>"
         f"<table bordered striped compact><tr><th>Когда</th><th>Тип</th><th>Luna</th><th>Статус</th></tr>{rows}</table>"
         "<footer>Одна валюта Luna на всё. Все списания атомарные, повтор защищён.</footer>"
     )

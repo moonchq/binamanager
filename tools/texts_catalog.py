@@ -386,8 +386,11 @@ async def run() -> str:
     await c.say("Профиль", USER, "/me", chat=USER)
     c.section("Мультибот")
     await c.say("Мои боты", USER, "/multibot", chat=USER)
-    for action in ("new", "add", "cancel"):
-        await c.press("Подключение", USER, "mb:" + action, chat=USER)
+    await c.press("Как подключить бота", USER, "mb:new", chat=USER)
+    await c.press("Тарифы", USER, "mb:add", chat=USER)
+    await repo.luna_credit(KOLYA, BOT_PRICE + 100, "test")
+    await c.press("Выбор тарифа", KOLYA, "mb:plan:m1", chat=KOLYA)
+    await c.press("Отмена", KOLYA, "mb:cancel", chat=KOLYA)
     c.section(
         "Подключение с достаточным балансом",
         "Примеры экранов на тестовых данных. Запросы к BotFather и платежи не выполняются.",
@@ -395,7 +398,6 @@ async def run() -> str:
     info = BotInfo(123456789, "ExampleBot", "Пример")
     balance = BOT_PRICE + 100
     for label, body, markup in (
-        ("Ввод токена", texts.bot_token_wait(), keyboards.bot_cancel_kb()),
         ("Ошибка проверки", texts.bot_token_invalid(texts.MB_RT_TOKEN_REJECTED), None),
         ("Подтверждение", texts.bot_confirm(info, BOT_PRICE, balance), keyboards.bot_confirm_kb("example", BOT_PRICE)),
         ("Подключённый бот", texts.bot_created(info, balance - BOT_PRICE, BOT_PRICE), keyboards.bot_created_kb(1)),

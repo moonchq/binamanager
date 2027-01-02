@@ -161,6 +161,9 @@ def _clone_routers():
 def build_dispatcher(clone_routers: bool = False) -> Dispatcher:
 
     async def once(handler, event, data):
+        app = data.get("app")
+        if app and app.personal_subscription_until is not None and app.personal_subscription_until <= app.repo.now():
+            return
         # Повторный платёж проверяется по charge_id в самой транзакции.
         if event.pre_checkout_query or (event.message and event.message.successful_payment):
             return await handler(event, data)
@@ -260,11 +263,13 @@ async def main() -> None:
             vision=app.vision,
             dev_id=None,
         )
+        personal.main_bot_username = app.main_bot_username
         personal.stars = app.stars
         personal.duels = app.duels
         return personal
 
     app.main_bot_id = me.id
+    app.main_bot_username = me.username or ""
 
     async def _notify_owner(owner_id: int, text: str) -> None:
         await app.gw.send_message(owner_id, text)
@@ -285,6 +290,7 @@ async def main() -> None:
     log.info("Бот @%s запущен, updates: %s", me.username, ", ".join(allowed))
     _freeze_startup_objects()
     receipts = asyncio.create_task(app.stars.retry_receipts(), name="star-receipts")
+    subscriptions = asyncio.create_task(app.multibots.watch_subscriptions(), name="multibot-subscriptions")
     lookup_personal = app.multibots.by_telegram_id
     duel_timers = asyncio.create_task(
         app.duels.run(lambda bid: bot if bid == bot.id else lookup_personal(bid)), name="duel-timers"
@@ -299,10 +305,11 @@ async def main() -> None:
         await dp.start_polling(bot, app=app, allowed_updates=allowed, tasks_concurrency_limit=POLL_CONCURRENCY)
     finally:
         receipts.cancel()
+        subscriptions.cancel()
         detective.cancel()
         duel_timers.cancel()
         owner_jobs.cancel()
-        await asyncio.gather(receipts, detective, duel_timers, owner_jobs, return_exceptions=True)
+        await asyncio.gather(receipts, detective, duel_timers, owner_jobs, subscriptions, return_exceptions=True)
         if app.multibots is not None:
             try:
                 await app.multibots.stop_all()

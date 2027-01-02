@@ -47,6 +47,7 @@ from .models import (
     Warn,
 )
 from .owner_store import OwnerStore
+from .services.bot_plans import DAY, PLANS
 from .services.moderation import WARN_DEFAULT
 
 Clock = Callable[[], float]
@@ -2019,8 +2020,12 @@ class Repository:
         description: str | None = None,
         purchase_id: int | None = None,
         reason: str = "",
+        plan_code: str | None = None,
     ) -> PersonalBot:
         now = self.now()
+        plan = PLANS.get(plan_code) if plan_code is not None else None
+        if plan_code is not None and (plan is None or purchase_id is None):
+            raise ValueError("Недействительный тариф")
         async with self._sm() as s, s.begin():
             bot = PersonalBot(
                 owner_id=owner_id,
@@ -2031,6 +2036,7 @@ class Repository:
                 telegram_bot_id=telegram_bot_id,
                 description=description,
                 is_active=True,
+                subscription_until=now + plan.days * DAY if plan and plan.days else None,
                 created_at=now,
                 updated_at=now,
             )
@@ -2049,7 +2055,7 @@ class Repository:
                     )
                     .with_for_update()
                 )
-                if not tx:
+                if not tx or (plan is not None and tx.amount != -plan.price):
                     raise ValueError("Недействительная операция")
                 wallet = await s.scalar(
                     update(Wallet)
@@ -2071,6 +2077,61 @@ class Repository:
                 )
                 tx.bot_id, tx.status = bot.id, "completed"
         return bot
+
+    async def renew_personal_bot(self, owner_id: int, bot_id: int, plan_code: str, nonce: str) -> PersonalBot | None:
+        plan = PLANS.get(plan_code)
+        if plan is None:
+            return None
+        external_id = f"botrenew:{bot_id}:{nonce}"
+        async with self._sm() as s, s.begin():
+            # Первая операция записи сериализует продления и в SQLite, и в PostgreSQL.
+            row = await s.scalar(
+                update(PersonalBot)
+                .where(
+                    PersonalBot.id == bot_id,
+                    PersonalBot.owner_id == owner_id,
+                    PersonalBot.subscription_until.is_not(None),
+                )
+                .values(updated_at=PersonalBot.updated_at)
+                .returning(PersonalBot)
+            )
+            if row is None or row.subscription_until is None:
+                return None
+            if await s.scalar(select(BotTransaction.id).where(BotTransaction.external_id == external_id)):
+                return None
+            now = self.now()
+            wallet = await s.scalar(
+                update(Wallet)
+                .where(Wallet.user_id == owner_id, Wallet.balance >= plan.price)
+                .values(balance=Wallet.balance - plan.price, updated_at=now)
+                .returning(Wallet.user_id)
+            )
+            if wallet is None:
+                raise InsufficientFunds()
+            row.subscription_until = max(row.subscription_until, now) + plan.days * DAY if plan.days else None
+            row.updated_at = now
+            s.add(
+                BotTransaction(
+                    user_id=owner_id,
+                    amount=-plan.price,
+                    kind="bot_subscription",
+                    bot_id=bot_id,
+                    status="completed",
+                    external_id=external_id,
+                    created_at=now,
+                )
+            )
+            s.add(
+                LunaTx(
+                    user_id=owner_id,
+                    amount=-plan.price,
+                    kind="bot_subscription",
+                    reason=f"Подписка @{row.bot_username} · {plan.label}",
+                    external_id=external_id,
+                    created_at=now,
+                )
+            )
+            return row
 
     async def get_personal_bot(self, bot_id: int) -> PersonalBot | None:
         async with self._sm() as s:

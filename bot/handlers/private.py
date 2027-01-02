@@ -116,6 +116,11 @@ async def start(message: Message, command: CommandObject, app: AppContext, state
         text = await protection_view(app, group) if parts[1] == "spam" else view(group)
         await app.gw.send_message(user_id, text, keyboard(group))
         return
+    if payload == "multibot" and message.chat.type == "private":
+        from .multibots import open_my_bots
+
+        await open_my_bots(message, app, state)
+        return
     if payload == "setup":
         await my_groups(message, app, state)
         return

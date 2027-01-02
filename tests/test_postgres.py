@@ -152,5 +152,19 @@ async def test_transfer(tmp_path, monkeypatch):
         assert delivery.chat_id == gid
         await repo.owner.delivery_result(delivery, "sent", [45], 0)
         assert await repo.owner.complete_broadcast(pending) == {"sent": 1}
+
+        assert (await repo.get_personal_bot_by_telegram_id(9000000000)).subscription_until is None
+        await repo.luna_credit(42, 300, "subscription-check")
+        tx = await repo.create_bot_transaction(42, -99, "bot_creation", external_id="pg-plan")
+        subscribed = await repo.create_personal_bot(
+            42, "fixture4", "Test", "subscribed", "opaque4", 9000000003, purchase_id=tx.id, plan_code="m1"
+        )
+        assert subscribed.subscription_until == now + 30 * 86400
+        renewals = await asyncio.gather(
+            *(repo.renew_personal_bot(42, subscribed.id, "m1", "pg-renew") for _ in range(5))
+        )
+        assert sum(row is not None for row in renewals) == 1
+        assert (await repo.get_personal_bot(subscribed.id)).subscription_until == now + 60 * 86400
+        assert await repo.luna_balance(42) == 108
     finally:
         await engine.dispose()

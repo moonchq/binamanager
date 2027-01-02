@@ -54,6 +54,8 @@ class AppContext:
     panel_owner_id: int = 0
     panel_bot_id: int = 0
     owner_confirm: TTLCache[tuple[str, tuple]] = field(default_factory=lambda: TTLCache(max_size=2000))
+    main_bot_username: str = ""
+    personal_subscription_until: int | None = None
     main_bot_id: int | None = None  # ID основного бота (для изоляции групп)
     dev_id: int | None = None  # фиксированный ID разработчика (только основной бот)
     multibots: MultiBotManager | None = None  # services.multibots.MultiBotManager
